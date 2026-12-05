@@ -132,10 +132,10 @@
   }
 
   // Track background, PiP, and fullscreen-exit transitions vs intentional user pauses
+  let shouldBePlaying = false;
   let lastBackgroundTime = 0;
   let lastFullscreenExitTime = 0;
   let lastPipTransitionTime = 0;
-  let lastPlayingTick = 0;
   let lastPauseControlTapTime = 0;
   let resumeAttemptsForCycle = 0;
   let intentionalMediaSessionPause = false;
@@ -151,6 +151,9 @@
       return true;
     }
     const label = String(btn.getAttribute?.('aria-label') || '').toLowerCase();
+    if (/full\s*screen|toàn màn hình|miniplayer|thu nhỏ|pip/.test(label)) {
+      return false;
+    }
     return /pause|tạm dừng|dừng phát|play video|phát video/.test(label);
   }
 
@@ -171,18 +174,17 @@
   }
 
   function shouldProtectPlayback(video, now) {
-    if (!enabled || !video || video.ended) return false;
+    if (!enabled || !video || video.ended || !shouldBePlaying) return false;
     if (isUserIntentionalPause(now)) return false;
 
     const inPip =
       video.webkitPresentationMode === 'picture-in-picture' ||
       document.pictureInPictureElement === video;
-    const recentlyBg = getRealHidden() || (now - lastBackgroundTime < 2200);
-    const recentlyExitedFs = now - lastFullscreenExitTime < 1400;
-    const recentlyEnteredPip = now - lastPipTransitionTime < 2200;
-    const wasRecentlyPlaying = lastPlayingTick === 0 || (now - lastPlayingTick < 2500);
+    const recentlyBg = getRealHidden() || (now - lastBackgroundTime < 2500);
+    const recentlyExitedFs = now - lastFullscreenExitTime < 1600;
+    const recentlyEnteredPip = now - lastPipTransitionTime < 2500;
 
-    return (inPip || recentlyBg || recentlyExitedFs || recentlyEnteredPip) && wasRecentlyPlaying;
+    return inPip || recentlyBg || recentlyExitedFs || recentlyEnteredPip;
   }
 
   const origMediaPause =
@@ -201,11 +203,26 @@
     }
   }
 
+  function tryPlaySync(video) {
+    if (!enabled || !video || !video.paused || video.ended || !shouldBePlaying) return;
+    if (isUserIntentionalPause(Date.now())) return;
+    try {
+      const p = video.play();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (err) {
+      // Ignore
+    }
+  }
+
   function handleBackgroundEvent(event) {
     if (!enabled) return;
-    if (event.type === 'pagehide' || event.type === 'freeze' || getRealHidden()) {
+    if (event.type === 'pagehide' || event.type === 'freeze' || event.type === 'blur' || getRealHidden()) {
       lastBackgroundTime = Date.now();
       resumeAttemptsForCycle = 0;
+      const v = getActiveVideo();
+      if (v && shouldBePlaying && v.paused && !v.ended) {
+        tryPlaySync(v);
+      }
     }
     event.stopImmediatePropagation();
   }
@@ -214,7 +231,8 @@
     'visibilitychange',
     'webkitvisibilitychange',
     'pagehide',
-    'freeze'
+    'freeze',
+    'blur'
   ];
 
   BLOCKED_BG_EVENTS.forEach((evtType) => {
@@ -233,18 +251,9 @@
   }
 
   function safeResumeVideo(video, delays) {
-    if (!video || video.ended) return;
-    const tryPlay = () => {
-      if (!enabled || !video.paused || video.ended) return;
-      if (isUserIntentionalPause(Date.now())) return;
-      try {
-        const p = video.play();
-        if (p && typeof p.catch === 'function') p.catch(() => {});
-      } catch (err) {
-        // Ignore
-      }
-    };
-    delays.forEach((ms) => setTimeout(tryPlay, ms));
+    if (!video || video.ended || !shouldBePlaying) return;
+    tryPlaySync(video);
+    delays.forEach((ms) => setTimeout(() => tryPlaySync(video), ms));
   }
 
   function hookVideoForBgPlay(video) {
@@ -260,6 +269,10 @@
       // Ignore
     }
 
+    if (!video.paused && !video.ended) {
+      shouldBePlaying = true;
+    }
+
     video.addEventListener(
       'webkitpresentationmodechanged',
       (evt) => {
@@ -272,13 +285,13 @@
           if (enabled && evt && typeof evt.stopImmediatePropagation === 'function') {
             evt.stopImmediatePropagation();
           }
-          if (lastPlayingTick === 0 || Date.now() - lastPlayingTick < 2500) {
+          if (shouldBePlaying) {
             safeResumeVideo(video, [60, 260]);
           }
         } else if (mode === 'inline' && (prev === 'fullscreen' || prev === 'picture-in-picture')) {
           lastFullscreenExitTime = Date.now();
-          if (lastPlayingTick === 0 || Date.now() - lastPlayingTick < 2500) {
-            safeResumeVideo(video, [50, 220, 500]);
+          if (shouldBePlaying) {
+            safeResumeVideo(video, [60, 220, 480]);
           }
         }
       },
@@ -289,41 +302,55 @@
       'webkitendfullscreen',
       () => {
         lastFullscreenExitTime = Date.now();
-        if (lastPlayingTick === 0 || Date.now() - lastPlayingTick < 2500) {
-          safeResumeVideo(video, [50, 220, 500]);
+        if (shouldBePlaying) {
+          safeResumeVideo(video, [60, 220, 480]);
         }
       },
       true
     );
 
-    video.addEventListener('pause', () => {
-      if (!enabled || video.ended) return;
-      if (intentionalMediaSessionPause) {
-        intentionalMediaSessionPause = false;
-        return;
-      }
-
-      const now = Date.now();
-      if (shouldProtectPlayback(video, now) && resumeAttemptsForCycle < 3) {
-        resumeAttemptsForCycle++;
-        safeResumeVideo(video, [80, 280]);
-      }
-    });
+    video.addEventListener(
+      'pause',
+      (evt) => {
+        if (!enabled || video.ended) {
+          shouldBePlaying = false;
+          return;
+        }
+        if (intentionalMediaSessionPause) {
+          intentionalMediaSessionPause = false;
+          shouldBePlaying = false;
+          return;
+        }
+        const now = Date.now();
+        if (isUserIntentionalPause(now)) {
+          shouldBePlaying = false;
+          return;
+        }
+        if (shouldProtectPlayback(video, now) && resumeAttemptsForCycle < 4) {
+          resumeAttemptsForCycle++;
+          if (evt && typeof evt.stopImmediatePropagation === 'function') {
+            evt.stopImmediatePropagation();
+          }
+          safeResumeVideo(video, [50, 200]);
+        } else if (!getRealHidden() && video.webkitPresentationMode !== 'picture-in-picture') {
+          shouldBePlaying = false;
+        }
+      },
+      true
+    );
 
     video.addEventListener('play', () => {
       resumeAttemptsForCycle = 0;
-      lastPlayingTick = Date.now();
+      shouldBePlaying = true;
     });
 
     video.addEventListener('playing', () => {
       resumeAttemptsForCycle = 0;
-      lastPlayingTick = Date.now();
+      shouldBePlaying = true;
     });
 
-    video.addEventListener('timeupdate', () => {
-      if (!video.paused && !video.ended) {
-        lastPlayingTick = Date.now();
-      }
+    video.addEventListener('ended', () => {
+      shouldBePlaying = false;
     });
   }
 
@@ -332,7 +359,7 @@
     if (!fsEl) {
       lastFullscreenExitTime = Date.now();
       const v = getActiveVideo();
-      if (v && (lastPlayingTick === 0 || Date.now() - lastPlayingTick < 2500)) {
+      if (v && shouldBePlaying) {
         safeResumeVideo(v, [60, 250]);
       }
     }
@@ -356,7 +383,7 @@
     safeSetHandler('play', () => {
       const video = getActiveVideo();
       if (video) {
-        lastPlayingTick = Date.now();
+        shouldBePlaying = true;
         const p = video.play();
         if (p && typeof p.catch === 'function') p.catch(() => {});
       }
@@ -364,6 +391,7 @@
 
     safeSetHandler('pause', () => {
       intentionalMediaSessionPause = true;
+      shouldBePlaying = false;
       const video = getActiveVideo();
       if (video) {
         if (typeof origMediaPause === 'function') origMediaPause.call(video);
@@ -395,7 +423,6 @@
     const video = getActiveVideo();
     if (video && !video.paused) {
       window._lact = Date.now();
-      lastPlayingTick = Date.now();
     }
   }
 
