@@ -21,3 +21,13 @@ desktop.ini
 .idea/
 *.swp
 *.swo
+
+# Android build outputs & local SDK paths
+android-app/.gradle/
+android-app/local.properties
+android-app/**/build/
+*.apk
+*.aab
+*.keystore
+*.jks
+

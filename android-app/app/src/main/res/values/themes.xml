@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.YouTubePremiumShield" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/yt_bg_dark</item>
+        <item name="colorPrimary">@color/yt_red</item>
+        <item name="colorSurface">@color/yt_surface_dark</item>
+    </style>
+
+    <style name="Theme.ShieldBottomSheet" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/Widget.ShieldBottomSheetModal</item>
+    </style>
+
+    <style name="Widget.ShieldBottomSheetModal" parent="Widget.Material3.BottomSheet.Modal">
+        <item name="android:background">@android:color/transparent</item>
+    </style>
+
+    <style name="Widget.ShieldPresetButton" parent="Widget.AppCompat.Button">
+        <item name="android:background">@drawable/bg_preset_btn</item>
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:padding">0dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:minHeight">0dp</item>
+    </style>
+</resources>

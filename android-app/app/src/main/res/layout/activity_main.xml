@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0F0F0F">
+
+    <com.ytpremium.shield.BgPlayWebView
+        android:id="@+id/webView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <FrameLayout
+        android:id="@+id/fullscreenContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/fabSpeedPill"
+        android:layout_width="wrap_content"
+        android:layout_height="36dp"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="14dp"
+        android:layout_marginBottom="70dp"
+        android:background="@drawable/bg_speed_pill"
+        android:clickable="true"
+        android:contentDescription="@string/cd_open_controls"
+        android:elevation="6dp"
+        android:focusable="true"
+        android:gravity="center"
+        android:minWidth="52dp"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:text="1x"
+        android:textColor="#FFFFFF"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+</FrameLayout>
