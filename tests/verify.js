@@ -1361,6 +1361,7 @@ async function testSafariBgPlayRuntime() {
     const fetchedUrls = [];
     const ctx = {
       console,
+      Date,
       URL: MockURL,
       CustomEvent: class CustomEvent {
         constructor(type, opts) {
@@ -1394,6 +1395,13 @@ async function testSafariBgPlayRuntime() {
       setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms || 0, 25)),
       clearTimeout,
       setInterval: () => 0,
+      clearInterval: () => {},
+      sessionStorage: {
+        _m: {},
+        getItem(k) { return this._m[k] || null; },
+        setItem(k, v) { this._m[k] = String(v); },
+        removeItem(k) { delete this._m[k]; }
+      },
       localStorage: {
         _m: {},
         getItem(k) { return this._m[k] || null; },
@@ -1537,6 +1545,55 @@ async function testSafariBgPlayRuntime() {
     await new Promise((r) => setTimeout(r, 60));
     assert.strictEqual(video.paused, true, 'Manual pause inside floating PiP must stay paused');
     assert.strictEqual(playCalls, playCallsBeforeManualPause, 'Manual pause inside PiP must NOT auto-resume');
+
+    // Sleep Timer UI: preset 15/30/60 min + custom minutes input + lock-screen/PiP timeupdate stop
+    const sleepBtn = doc.getElementById('ytp-safari-sleep-btn');
+    assert.ok(sleepBtn, 'Sleep timer button must appear in inline watch bar');
+    sleepBtn.click();
+    const sleepSheet = doc.getElementById('ytp-safari-sleep-sheet');
+    assert.ok(sleepSheet, 'Sleep timer bottom sheet must open on tap');
+    const presetBtns = sleepSheet.querySelectorAll('.ytp-sleep-preset-btn');
+    assert.deepStrictEqual(
+      presetBtns.map((b) => b.dataset.minutes),
+      ['15', '30', '60'],
+      'Sleep timer must provide 15, 30, and 60 minute presets'
+    );
+    // Tap 30-min preset -> pill becomes active with live countdown
+    presetBtns[1].click();
+    assert.ok(sleepBtn.classList.contains('active'), 'Sleep pill must become active after choosing 30 min');
+    assert.ok(/🌙\s+(?:29|30):\d\d/.test(sleepBtn.textContent), `Expected ~30:00 countdown, got: ${sleepBtn.textContent}`);
+
+    // Reopen sheet and enter custom minutes (e.g. 45), then verify expiry pauses video cleanly
+    sleepBtn.click();
+    const customInput = doc.getElementById('ytp-safari-sleep-input');
+    customInput.value = '45';
+    doc.getElementById('ytp-safari-sleep-start').click();
+    assert.ok(/🌙\s+(?:44|45):\d\d/.test(sleepBtn.textContent), `Expected ~45:00 countdown, got: ${sleepBtn.textContent}`);
+
+    // Simulate Sleep Timer expiring via 'timeupdate' (exact lock-screen / PiP path) -> pauses video & shows toast!
+    let sleepPauseCalls = 0;
+    video.paused = false;
+    video.pause = () => { sleepPauseCalls++; video.paused = true; };
+    const origDateNow = Date.now;
+    try {
+      Date.now = () => origDateNow() + 46 * 60 * 1000;
+      video.dispatchEvent({ type: 'timeupdate' });
+    } finally {
+      Date.now = origDateNow;
+    }
+    assert.strictEqual(sleepPauseCalls, 1, 'Expired sleep timer must pause active video on timeupdate');
+    assert.strictEqual(video.paused, true, 'Video must be paused when sleep timer expires');
+    assert.strictEqual(sleepBtn.classList.contains('active'), false, 'Sleep pill must reset after expiry');
+    assert.ok(doc.getElementById('ytp-safari-sleep-toast'), 'Sleep timer expiry must display toast notification');
+
+    // Also test manual Cancel button resets active timer cleanly
+    sleepBtn.click();
+    doc.querySelectorAll('.ytp-sleep-preset-btn')[0].click(); // 15 min
+    assert.strictEqual(sleepBtn.classList.contains('active'), true);
+    sleepBtn.click();
+    doc.getElementById('ytp-safari-sleep-cancel').click();
+    assert.strictEqual(sleepBtn.classList.contains('active'), false, 'Cancel button must turn off Sleep Timer');
+    assert.strictEqual(sleepBtn.textContent, '🌙 Hẹn giờ');
 
     // Auto-update checker uses commit SHA URL (zero Fastly 5-min lag!) and shows popup for v9.9.9
     assert.ok(fetchedUrls.some((u) => u.includes('/abcdef1234567890/safari/youtube-premium-shield.user.js')), 'Update checker must fetch SHA-pinned raw URL to bypass CDN cache');

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.0.3
-// @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x & PiP nổi bật ngay dưới video, vuốt video xuống hoặc bấm logo Premium để thu nhỏ PiP và về Trang chủ, phát tắt màn hình Safari và báo cập nhật tức thì từ GitHub.
+// @version      2.1.0
+// @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x, PiP & Hẹn giờ ngủ (15/30/60 phút hoặc tự nhập) ngay dưới video, vuốt video xuống hoặc bấm logo Premium để thu nhỏ PiP và về Trang chủ, phát tắt màn hình Safari và báo cập nhật tức thì từ GitHub.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
 // @match        https://m.youtube.com/*
@@ -16,7 +16,8 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '2.0.3';
+  const SCRIPT_VERSION = '2.1.0';
+  const SLEEP_STORAGE_KEY = '__ytp_safari_sleep_end_v1';
   const UPDATE_COMMITS_API_URL =
     'https://api.github.com/repos/Huynguyen382/adsBlockYoutube/commits/feat/safari-background-play';
   const UPDATE_RAW_URL =
@@ -181,7 +182,179 @@
   let protectedPipVideo = null;
   let protectedWatchVideoId = '';
   let hookVideoRef = null;
+  let origMediaPauseRef = null;
+  let markIntentionalStopForSleep = null;
   const videoPrevPresentationMode = new WeakMap();
+
+  // Sleep Timer state (wall-clock timestamp so it stays accurate even when iOS throttles timers in background/lock-screen)
+  let sleepEndAt = 0;
+  let sleepTimeoutId = null;
+  let sleepIntervalId = null;
+
+  function loadSleepEndAt() {
+    try {
+      const raw = window.sessionStorage && window.sessionStorage.getItem(SLEEP_STORAGE_KEY);
+      const ts = Number(raw);
+      if (Number.isFinite(ts) && ts > Date.now()) {
+        return ts;
+      }
+      if (raw && window.sessionStorage) {
+        window.sessionStorage.removeItem(SLEEP_STORAGE_KEY);
+      }
+    } catch (e) {}
+    return 0;
+  }
+
+  function saveSleepEndAt(ts) {
+    try {
+      if (!window.sessionStorage) return;
+      if (ts > 0) window.sessionStorage.setItem(SLEEP_STORAGE_KEY, String(ts));
+      else window.sessionStorage.removeItem(SLEEP_STORAGE_KEY);
+    } catch (e) {}
+  }
+
+  function formatSleepCountdown(ms) {
+    const totalSec = Math.max(0, Math.ceil(ms / 1000));
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const pad = (n) => (n < 10 ? `0${n}` : String(n));
+    return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+  }
+
+  function refreshSleepTimerUi() {
+    const remaining = sleepEndAt > 0 ? Math.max(0, sleepEndAt - Date.now()) : 0;
+    const isActive = remaining > 0;
+
+    const pill = document.getElementById('ytp-safari-sleep-btn');
+    if (pill) {
+      pill.textContent = isActive ? `🌙 ${formatSleepCountdown(remaining)}` : '🌙 Hẹn giờ';
+      pill.classList.toggle('active', isActive);
+    }
+
+    const sheetVal = document.getElementById('ytp-safari-sleep-readout');
+    if (sheetVal) {
+      sheetVal.textContent = isActive ? formatSleepCountdown(remaining) : 'Đang tắt';
+      sheetVal.classList.toggle('active', isActive);
+    }
+
+    const cancelBtn = document.getElementById('ytp-safari-sleep-cancel');
+    if (cancelBtn) {
+      cancelBtn.style.display = isActive ? 'block' : 'none';
+    }
+
+    const ctrlSleepBtn = document.getElementById('ytp-safari-ctrl-sleep-btn');
+    if (ctrlSleepBtn) {
+      ctrlSleepBtn.textContent = isActive ? `🌙 Hẹn giờ ngủ: ${formatSleepCountdown(remaining)}` : '🌙 Hẹn giờ dừng video';
+      ctrlSleepBtn.classList.toggle('active', isActive);
+    }
+  }
+
+  function showSleepStoppedToast() {
+    try {
+      const old = document.getElementById('ytp-safari-sleep-toast');
+      if (old) old.remove();
+      const toast = document.createElement('div');
+      toast.id = 'ytp-safari-sleep-toast';
+      toast.textContent = '🌙 Đã tự động dừng video theo hẹn giờ ngủ';
+      toast.addEventListener('click', () => toast.remove());
+      (document.body || document.documentElement).appendChild(toast);
+      setTimeout(() => {
+        if (toast.parentNode) toast.remove();
+      }, 6000);
+    } catch (e) {}
+  }
+
+  function clearSleepSchedulers() {
+    if (sleepTimeoutId) {
+      clearTimeout(sleepTimeoutId);
+      sleepTimeoutId = null;
+    }
+    if (sleepIntervalId) {
+      clearInterval(sleepIntervalId);
+      sleepIntervalId = null;
+    }
+  }
+
+  function cancelSleepTimer() {
+    sleepEndAt = 0;
+    saveSleepEndAt(0);
+    clearSleepSchedulers();
+    refreshSleepTimerUi();
+  }
+
+  function triggerSleepTimerStop(activeVideo) {
+    if (sleepEndAt <= 0) return;
+    sleepEndAt = 0;
+    saveSleepEndAt(0);
+    clearSleepSchedulers();
+    shouldBePlaying = false;
+    if (typeof markIntentionalStopForSleep === 'function') {
+      markIntentionalStopForSleep();
+    }
+
+    const targets = new Set();
+    if (activeVideo) targets.add(activeVideo);
+    try {
+      const allVids = document.querySelectorAll('video');
+      for (let i = 0; i < allVids.length; i++) targets.add(allVids[i]);
+    } catch (e) {}
+
+    targets.forEach((v) => {
+      try {
+        if (typeof origMediaPauseRef === 'function') origMediaPauseRef.call(v);
+        else if (typeof v.pause === 'function') v.pause();
+      } catch (e) {}
+    });
+
+    try {
+      if (navigator.mediaSession) {
+        navigator.mediaSession.playbackState = 'paused';
+      }
+    } catch (e) {}
+
+    const sleepSheet = document.getElementById('ytp-safari-sleep-backdrop');
+    if (sleepSheet) sleepSheet.remove();
+    refreshSleepTimerUi();
+    showSleepStoppedToast();
+  }
+
+  function checkSleepTimerTick(video) {
+    if (sleepEndAt <= 0) return false;
+    if (Date.now() >= sleepEndAt) {
+      triggerSleepTimerStop(video || getActiveVideo());
+      return true;
+    }
+    refreshSleepTimerUi();
+    return false;
+  }
+
+  function startSleepSchedulers() {
+    clearSleepSchedulers();
+    if (sleepEndAt <= 0) return;
+    const remaining = Math.max(0, sleepEndAt - Date.now());
+    if (remaining === 0) {
+      triggerSleepTimerStop(getActiveVideo());
+      return;
+    }
+    sleepTimeoutId = setTimeout(() => checkSleepTimerTick(getActiveVideo()), remaining + 50);
+    sleepIntervalId = setInterval(() => checkSleepTimerTick(getActiveVideo()), 1000);
+    refreshSleepTimerUi();
+  }
+
+  function setSleepTimerMinutes(minutes) {
+    const mins = Number(minutes);
+    if (!Number.isFinite(mins) || mins <= 0 || mins > 720) return false;
+    sleepEndAt = Date.now() + Math.round(mins * 60 * 1000);
+    saveSleepEndAt(sleepEndAt);
+    startSleepSchedulers();
+    return true;
+  }
+
+  sleepEndAt = loadSleepEndAt();
+  if (sleepEndAt > 0) {
+    startSleepSchedulers();
+  }
 
   function getWatchVideoId(href) {
     try {
@@ -791,6 +964,11 @@
 
     const origMediaPause =
       typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && HTMLMediaElement.prototype.pause;
+    origMediaPauseRef = origMediaPause || null;
+    markIntentionalStopForSleep = () => {
+      intentionalMediaSessionPause = true;
+      shouldBePlaying = false;
+    };
     if (typeof origMediaPause === 'function') {
       try {
         HTMLMediaElement.prototype.pause = function () {
@@ -1006,6 +1184,12 @@
       });
       addInternalListener(video, 'ended', () => {
         shouldBePlaying = false;
+      });
+      // iOS keeps firing 'timeupdate' during lock-screen & PiP playback even when setInterval is throttled!
+      addInternalListener(video, 'timeupdate', () => {
+        if (sleepEndAt > 0 && Date.now() >= sleepEndAt) {
+          triggerSleepTimerStop(video);
+        }
       });
       addInternalListener(video, 'ratechange', () => {
         if (cfg.speed > 2 && Math.abs(video.playbackRate - cfg.speed) > 0.01 && video.playbackRate <= 2) {
@@ -1848,6 +2032,113 @@
     if (pill) pill.textContent = label;
   }
 
+  function openSleepTimerSheet() {
+    const oldCtrl = document.getElementById('ytp-safari-sheet-backdrop');
+    if (oldCtrl) oldCtrl.remove();
+    const old = document.getElementById('ytp-safari-sleep-backdrop');
+    if (old) old.remove();
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'ytp-safari-sleep-backdrop';
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) backdrop.remove();
+    });
+
+    const sheet = document.createElement('div');
+    sheet.id = 'ytp-safari-sleep-sheet';
+
+    const title = document.createElement('div');
+    title.className = 'ytp-ss-title';
+    title.textContent = '🌙 Hẹn giờ dừng video (Tự tắt khi ngủ quên)';
+    sheet.appendChild(title);
+
+    const readout = document.createElement('div');
+    readout.id = 'ytp-safari-sleep-readout';
+    readout.className = 'ytp-ss-speed-val ytp-sleep-readout';
+    sheet.appendChild(readout);
+
+    const presetRow = document.createElement('div');
+    presetRow.className = 'ytp-sleep-presets';
+    [15, 30, 60].forEach((mins) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ytp-sleep-preset-btn';
+      btn.dataset.minutes = String(mins);
+      btn.textContent = `${mins} phút`;
+      btn.addEventListener('click', () => {
+        setSleepTimerMinutes(mins);
+        backdrop.remove();
+      });
+      presetRow.appendChild(btn);
+    });
+    sheet.appendChild(presetRow);
+
+    const customRow = document.createElement('div');
+    customRow.className = 'ytp-sleep-custom-row';
+
+    const input = document.createElement('input');
+    input.id = 'ytp-safari-sleep-input';
+    input.type = 'number';
+    input.inputMode = 'numeric';
+    input.min = '1';
+    input.max = '720';
+    input.step = '1';
+    input.placeholder = 'Nhập số phút (vd: 45)';
+    customRow.appendChild(input);
+
+    const startBtn = document.createElement('button');
+    startBtn.id = 'ytp-safari-sleep-start';
+    startBtn.type = 'button';
+    startBtn.textContent = 'Đặt giờ';
+    customRow.appendChild(startBtn);
+    sheet.appendChild(customRow);
+
+    const errMsg = document.createElement('div');
+    errMsg.id = 'ytp-safari-sleep-err';
+    errMsg.className = 'ytp-sleep-err';
+    sheet.appendChild(errMsg);
+
+    const submitCustom = () => {
+      const val = Number(input.value);
+      if (!Number.isFinite(val) || val < 1 || val > 720) {
+        errMsg.textContent = 'Vui lòng nhập số phút từ 1 đến 720.';
+        return;
+      }
+      errMsg.textContent = '';
+      setSleepTimerMinutes(val);
+      backdrop.remove();
+    };
+    startBtn.addEventListener('click', submitCustom);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitCustom();
+      }
+    });
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.id = 'ytp-safari-sleep-cancel';
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'ytp-sleep-cancel-btn';
+    cancelBtn.textContent = 'Hủy hẹn giờ';
+    cancelBtn.addEventListener('click', () => {
+      cancelSleepTimer();
+      backdrop.remove();
+    });
+    sheet.appendChild(cancelBtn);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'ytp-ss-close';
+    closeBtn.textContent = 'Đóng';
+    closeBtn.addEventListener('click', () => backdrop.remove());
+    sheet.appendChild(closeBtn);
+
+    backdrop.appendChild(sheet);
+    (document.body || document.documentElement).appendChild(backdrop);
+    refreshSleepTimerUi();
+  }
+
   function openControlSheet() {
     const old = document.getElementById('ytp-safari-sheet-backdrop');
     if (old) old.remove();
@@ -1942,6 +2233,16 @@
 
     sheet.appendChild(actions);
 
+    const ctrlSleepBtn = document.createElement('button');
+    ctrlSleepBtn.id = 'ytp-safari-ctrl-sleep-btn';
+    ctrlSleepBtn.type = 'button';
+    ctrlSleepBtn.className = 'ytp-ss-sleep-btn';
+    ctrlSleepBtn.addEventListener('click', () => {
+      backdrop.remove();
+      openSleepTimerSheet();
+    });
+    sheet.appendChild(ctrlSleepBtn);
+
     const checkUpdBtn = document.createElement('button');
     checkUpdBtn.type = 'button';
     checkUpdBtn.className = 'ytp-ss-update-btn';
@@ -1968,6 +2269,7 @@
 
     backdrop.appendChild(sheet);
     (document.body || document.documentElement).appendChild(backdrop);
+    refreshSleepTimerUi();
   }
 
   function createControlBarElement() {
@@ -1995,8 +2297,19 @@
       triggerIosPip(false);
     });
 
+    const sleepBtn = document.createElement('button');
+    sleepBtn.id = 'ytp-safari-sleep-btn';
+    sleepBtn.type = 'button';
+    sleepBtn.textContent = '🌙 Hẹn giờ';
+    sleepBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openSleepTimerSheet();
+    });
+
     bar.appendChild(speedBtn);
     bar.appendChild(pipBtn);
+    bar.appendChild(sleepBtn);
     return bar;
   }
 
@@ -2021,6 +2334,7 @@
 
     const speedBtn = bar.querySelector('#ytp-safari-speed-btn');
     if (speedBtn) speedBtn.textContent = `⚡ ${formatSpeed(cfg.speed)}`;
+    refreshSleepTimerUi();
 
     if (isWatchPage) {
       const mountTarget =
@@ -2048,13 +2362,13 @@
   }
 
   const injectStyle = () => {
-    ['ytp-shield-safari-css', 'ytp-shield-safari-css-v18', 'ytp-shield-safari-css-v19'].forEach((oldId) => {
+    ['ytp-shield-safari-css', 'ytp-shield-safari-css-v18', 'ytp-shield-safari-css-v19', 'ytp-shield-safari-css-v20'].forEach((oldId) => {
       const old = document.getElementById(oldId);
       if (old) old.remove();
     });
-    if (document.getElementById('ytp-shield-safari-css-v20')) return;
+    if (document.getElementById('ytp-shield-safari-css-v21')) return;
     const style = document.createElement('style');
-    style.id = 'ytp-shield-safari-css-v20';
+    style.id = 'ytp-shield-safari-css-v21';
     style.textContent = [
       // Hide ads + all in-page "Open in YouTube App" banners/dialogs/buttons
       'ytd-ad-slot-renderer, ytm-promoted-sparkles-web-renderer, ytm-promoted-video-renderer,',
@@ -2085,6 +2399,24 @@
       '#ytp-safari-watch-bar.ytp-safari-bar-floating { position: fixed; top: 56px; right: 10px; z-index: 2147483640; display: flex !important; gap: 8px; }',
       '#ytp-safari-speed-btn { background: #FF0000 !important; color: #FFFFFF !important; border: none !important; border-radius: 20px; padding: 8px 15px; font: 800 13px -apple-system, sans-serif; box-shadow: 0 2px 10px rgba(255,0,0,0.4); letter-spacing: 0.2px; }',
       '#ytp-safari-pip-btn { background: #0A84FF !important; color: #FFFFFF !important; border: none !important; border-radius: 20px; padding: 8px 15px; font: 800 13px -apple-system, sans-serif; box-shadow: 0 2px 10px rgba(10,132,255,0.4); letter-spacing: 0.2px; }',
+      '#ytp-safari-sleep-btn { background: #2C2C2E !important; color: #FFFFFF !important; border: 1px solid rgba(255,255,255,0.22) !important; border-radius: 20px; padding: 8px 14px; font: 800 13px -apple-system, sans-serif; letter-spacing: 0.2px; }',
+      '#ytp-safari-sleep-btn.active { background: #5E5CE6 !important; border-color: #818CF8 !important; box-shadow: 0 2px 10px rgba(94,92,230,0.45); }',
+
+      // Sleep Timer Bottom Sheet & Toast
+      '#ytp-safari-sleep-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.62); z-index: 2147483647; display: flex; align-items: flex-end; justify-content: center; }',
+      '#ytp-safari-sleep-sheet { width: 100%; max-width: 440px; background: #181818; color: #fff; border-radius: 18px 18px 0 0; padding: 18px 16px 26px; font-family: -apple-system, sans-serif; box-sizing: border-box; }',
+      '.ytp-sleep-readout { color: #A5B4FC; }',
+      '.ytp-sleep-readout.active { color: #C4B5FD; }',
+      '.ytp-sleep-presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }',
+      '.ytp-sleep-preset-btn { background: #2A2A2E; color: #FFFFFF; border: 1px solid rgba(255,255,255,0.16); border-radius: 12px; padding: 12px 6px; font-size: 14px; font-weight: 800; }',
+      '.ytp-sleep-custom-row { display: flex; gap: 8px; margin-bottom: 8px; }',
+      '#ytp-safari-sleep-input { flex: 1; background: #242426; color: #FFFFFF; border: 1px solid rgba(255,255,255,0.22); border-radius: 10px; padding: 11px 12px; font-size: 15px; font-weight: 600; outline: none; box-sizing: border-box; }',
+      '#ytp-safari-sleep-start { background: #5E5CE6; color: #FFFFFF; border: none; border-radius: 10px; padding: 11px 18px; font-size: 14px; font-weight: 800; }',
+      '.ytp-sleep-err { min-height: 16px; font-size: 12px; color: #FCA5A5; margin-bottom: 8px; }',
+      '.ytp-sleep-cancel-btn { width: 100%; background: rgba(239,68,68,0.18); color: #FCA5A5; border: 1px solid rgba(239,68,68,0.45); border-radius: 10px; padding: 11px; font-size: 14px; font-weight: 800; margin-bottom: 10px; display: none; }',
+      '.ytp-ss-sleep-btn { width: 100%; background: #26263A; color: #C4B5FD; border: 1px solid rgba(165,180,252,0.35); border-radius: 10px; padding: 10px; font-size: 13px; font-weight: 700; margin-bottom: 10px; }',
+      '.ytp-ss-sleep-btn.active { background: #5E5CE6; color: #FFFFFF; border-color: #818CF8; }',
+      '#ytp-safari-sleep-toast { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 2147483647; background: rgba(28,28,30,0.96); color: #E0E7FF; border: 1px solid rgba(165,180,252,0.45); border-radius: 18px; padding: 10px 16px; font: 700 13px -apple-system, sans-serif; box-shadow: 0 8px 24px rgba(0,0,0,0.55); white-space: nowrap; }',
 
       // GitHub Auto-Update Popup Banner
       '#ytp-safari-update-popup { position: fixed; left: 12px; right: 12px; bottom: 18px; z-index: 2147483647; background: #1C1C1E; color: #FFFFFF; border: 1px solid rgba(255,255,255,0.18); border-radius: 16px; padding: 14px 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.65); font-family: -apple-system, sans-serif; display: flex; flex-direction: column; gap: 10px; }',
