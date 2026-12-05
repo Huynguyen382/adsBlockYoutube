@@ -31,21 +31,24 @@ class NativeShieldUnitTest {
     }
 
     @Test
-    fun sapisidExtraction_prefersSecure3pAndFallsBack() {
+    fun sapisidExtraction_prefersSapisidAndChecksCompleteSession() {
         assertNull(ShieldPreferences.extractSapisid(""))
         assertNull(ShieldPreferences.extractSapisid("VISITOR_INFO1_LIVE=abc; YSC=def"))
         assertEquals(
-            "secureVal123",
-            ShieldPreferences.extractSapisid("SAPISID=oldVal; __Secure-3PAPISID=secureVal123; PREF=f6")
+            "primaryVal",
+            ShieldPreferences.extractSapisid("SAPISID=primaryVal; __Secure-3PAPISID=secureVal123; PREF=f6")
         )
         assertEquals(
-            "fallbackVal456",
-            ShieldPreferences.extractSapisid("SID=x; SAPISID=fallbackVal456; HSID=y")
+            "secureOnly",
+            ShieldPreferences.extractSapisid("__Secure-3PAPISID=secureOnly; PREF=f6")
         )
+        assertFalse(ShieldPreferences.hasCompleteAuthSession("SAPISID=onlyApiSid"))
+        assertTrue(ShieldPreferences.hasCompleteAuthSession("SAPISID=abc; LOGIN_INFO=xyz"))
+        assertTrue(ShieldPreferences.hasCompleteAuthSession("__Secure-3PAPISID=abc; __Secure-3PSID=xyz"))
     }
 
     @Test
-    fun sapisidHashHeader_matchesExpectedSha1Format() {
+    fun sapisidHashHeader_andCombinedAuthHeader_matchExpectedFormat() {
         val header = InnerTubeClient.buildSapisidHashHeader(
             sapisid = "test_sapisid_value",
             origin = "https://www.youtube.com",
@@ -55,6 +58,120 @@ class NativeShieldUnitTest {
         val hashPart = header.substringAfter("_")
         assertEquals(40, hashPart.length)
         assertTrue(hashPart.matches(Regex("[0-9a-f]{40}")))
+
+        val combined = InnerTubeClient.buildAuthorizationHeader(
+            cookieHeader = "SAPISID=val0; __Secure-1PAPISID=val1; __Secure-3PAPISID=val3",
+            origin = "https://www.youtube.com",
+            timestampSec = 1700000000L
+        )!!
+        assertTrue(combined.contains("SAPISIDHASH 1700000000_"))
+        assertTrue(combined.contains("SAPISID1PHASH 1700000000_"))
+        assertTrue(combined.contains("SAPISID3PHASH 1700000000_"))
+    }
+
+    @Test
+    fun innerTubeParser_parsesModernLockupViewModelHistoryAndSkipsPlaylists() {
+        val historyJson = JSONObject(
+            """
+            {
+              "contents": {
+                "twoColumnBrowseResultsRenderer": {
+                  "tabs": [
+                    {
+                      "tabRenderer": {
+                        "content": {
+                          "sectionListRenderer": {
+                            "contents": [
+                              {
+                                "itemSectionRenderer": {
+                                  "contents": [
+                                    {
+                                      "lockupViewModel": {
+                                        "contentId": "xYz12345678",
+                                        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                                        "contentImage": {
+                                          "thumbnailViewModel": {
+                                            "image": {
+                                              "sources": [
+                                                { "url": "https://i.ytimg.com/vi/xYz12345678/hqdefault.jpg" }
+                                              ]
+                                            },
+                                            "overlays": [
+                                              {
+                                                "thumbnailOverlayBadgeViewModel": {
+                                                  "thumbnailBadges": [
+                                                    { "thumbnailBadgeViewModel": { "text": "14:22" } }
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "metadata": {
+                                          "lockupMetadataViewModel": {
+                                            "title": { "content": "Google Account History Video" },
+                                            "metadata": {
+                                              "contentMetadataViewModel": {
+                                                "metadataRows": [
+                                                  { "metadataParts": [{ "text": { "content": "Tech Channel" } }] },
+                                                  { "metadataParts": [{ "text": { "content": "500N lượt xem" } }, { "text": { "content": "3 ngày trước" } }] }
+                                                ]
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "lockupViewModel": {
+                                        "contentId": "PL1234567890",
+                                        "contentType": "LOCKUP_CONTENT_TYPE_PLAYLIST",
+                                        "metadata": {
+                                          "lockupMetadataViewModel": {
+                                            "title": { "content": "Should Skip Playlist" }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+            """.trimIndent()
+        )
+
+        val parsed = InnerTubeClient.parseVideosRecursively(historyJson)
+        assertEquals(1, parsed.size)
+        assertEquals("xYz12345678", parsed[0].videoId)
+        assertEquals("Google Account History Video", parsed[0].title)
+        assertEquals("Tech Channel", parsed[0].channelName)
+        assertEquals("14:22", parsed[0].durationText)
+        assertEquals("500N lượt xem • 3 ngày trước", parsed[0].metaText)
+        assertEquals("https://i.ytimg.com/vi/xYz12345678/hqdefault.jpg", parsed[0].thumbnailUrl)
+    }
+
+    @Test
+    fun extractYtInitialData_extractsBalancedJsonFromHtml() {
+        val html = """
+            <html><head><script>
+            var ytInitialData = {"contents":{"videoRenderer":{"videoId":"dQw4w9WgXcQ","title":{"simpleText":"Title with {braces}"}}}};
+            </script></head></html>
+        """.trimIndent()
+
+        val initialData = InnerTubeClient.extractYtInitialData(html)
+        assertTrue(initialData != null)
+        val parsed = InnerTubeClient.parseVideosRecursively(initialData!!)
+        assertEquals(1, parsed.size)
+        assertEquals("dQw4w9WgXcQ", parsed[0].videoId)
+        assertEquals("Title with {braces}", parsed[0].title)
     }
 
     @Test

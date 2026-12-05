@@ -432,12 +432,20 @@ class MainActivity : AppCompatActivity() {
 
             if (videos.isEmpty()) {
                 tvEmptyState.visibility = View.VISIBLE
-                if (currentTabId == R.id.nav_subscriptions && !prefs.isSignedIn) {
-                    tvEmptyState.text = "Đăng nhập tài khoản Google để xem danh sách Kênh đăng ký và Đề xuất cá nhân hóa."
+                if ((currentTabId == R.id.nav_subscriptions || currentTabId == R.id.nav_history) && !prefs.isSignedIn) {
+                    tvEmptyState.text = if (currentTabId == R.id.nav_history) {
+                        "Đăng nhập tài khoản Google để đồng bộ Lịch sử xem từ YouTube."
+                    } else {
+                        "Đăng nhập tài khoản Google để xem danh sách Kênh đăng ký và Đề xuất cá nhân hóa."
+                    }
                     btnEmptyAction.text = "Đăng nhập Google"
                     btnEmptyAction.visibility = View.VISIBLE
                 } else {
-                    tvEmptyState.text = "Chưa có video nào ở mục này."
+                    tvEmptyState.text = if (currentTabId == R.id.nav_history) {
+                        "Không có video trong lịch sử (hoặc bạn đang tạm dừng Lịch sử xem trên tài khoản Google)."
+                    } else {
+                        "Chưa có video nào ở mục này."
+                    }
                     btnEmptyAction.text = "Tải lại"
                     btnEmptyAction.visibility = View.VISIBLE
                 }

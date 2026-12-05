@@ -122,19 +122,36 @@ class ShieldPreferences(context: Context) {
             return if (trimmed.isEmpty()) DEFAULT_LOGO_TEXT else trimmed.take(MAX_LOGO_LENGTH)
         }
 
-        fun extractSapisid(cookieHeader: String?): String? {
-            if (cookieHeader.isNullOrBlank()) return null
-            val parts = cookieHeader.split(";")
-            var fallback: String? = null
-            for (part in parts) {
+        fun parseCookies(cookieHeader: String?): Map<String, String> {
+            if (cookieHeader.isNullOrBlank()) return emptyMap()
+            val map = linkedMapOf<String, String>()
+            for (part in cookieHeader.split(";")) {
                 val idx = part.indexOf('=')
                 if (idx <= 0) continue
                 val key = part.substring(0, idx).trim()
                 val value = part.substring(idx + 1).trim()
-                if (key == "__Secure-3PAPISID" && value.isNotEmpty()) return value
-                if (key == "SAPISID" && value.isNotEmpty()) fallback = value
+                if (key.isNotEmpty() && value.isNotEmpty()) {
+                    map[key] = value
+                }
             }
-            return fallback
+            return map
+        }
+
+        fun extractSapisid(cookieHeader: String?): String? {
+            val map = parseCookies(cookieHeader)
+            return map["SAPISID"] ?: map["__Secure-3PAPISID"] ?: map["__Secure-1PAPISID"]
+        }
+
+        fun hasCompleteAuthSession(cookieHeader: String?): Boolean {
+            val map = parseCookies(cookieHeader)
+            val hasApiSid = map.containsKey("SAPISID") ||
+                map.containsKey("__Secure-3PAPISID") ||
+                map.containsKey("__Secure-1PAPISID")
+            val hasLogin = map.containsKey("LOGIN_INFO") ||
+                map.containsKey("SID") ||
+                map.containsKey("__Secure-1PSID") ||
+                map.containsKey("__Secure-3PSID")
+            return hasApiSid && hasLogin
         }
     }
 }

@@ -79,15 +79,25 @@ class GoogleLoginActivity : AppCompatActivity() {
         val url = currentUrl.orEmpty()
         if (!url.contains("youtube.com")) return
 
-        val cookies = CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty()
-        if (ShieldPreferences.extractSapisid(cookies) != null) {
+        val cm = CookieManager.getInstance()
+        val wwwCookies = cm.getCookie("https://www.youtube.com").orEmpty()
+        val mCookies = cm.getCookie("https://m.youtube.com").orEmpty()
+        val merged = mergeCookies(wwwCookies, mCookies)
+        if (ShieldPreferences.hasCompleteAuthSession(merged)) {
             completed = true
-            prefs.googleCookie = cookies
-            CookieManager.getInstance().flush()
+            prefs.googleCookie = merged
+            cm.flush()
             Toast.makeText(this, "Đăng nhập tài khoản Google thành công!", Toast.LENGTH_SHORT).show()
             setResult(Activity.RESULT_OK)
             finish()
         }
+    }
+
+    private fun mergeCookies(primary: String, secondary: String): String {
+        val map = linkedMapOf<String, String>()
+        map.putAll(ShieldPreferences.parseCookies(secondary))
+        map.putAll(ShieldPreferences.parseCookies(primary))
+        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     override fun onDestroy() {
