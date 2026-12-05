@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      1.9.0
+// @version      1.9.1
 // @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x & PiP nổi bật ngay dưới video, bấm logo Premium về trang chủ giữ PiP, phát tắt màn hình Safari và tự động báo cập nhật từ GitHub.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '1.9.0';
+  const SCRIPT_VERSION = '1.9.1';
   const UPDATE_RAW_URL =
     'https://raw.githubusercontent.com/Huynguyen382/adsBlockYoutube/feat/safari-background-play/safari/youtube-premium-shield.user.js';
   const UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
@@ -171,8 +171,7 @@
   let shouldBePlaying = false;
   let lastPipTransitionTime = 0;
   let lastHomePipNavTime = 0;
-  let lastSpaNavEventTime = 0;
-  let lastSpaBrowseFetchTime = 0;
+  let lastSpaHomeNavTime = 0;
   let allowExitPip = false;
   let pipProtectionReleasedForNewVideo = 0;
   let protectedPipVideo = null;
@@ -428,23 +427,35 @@
       }
     } catch (e) {}
 
-    // Track SPA history transitions so Home fallback NEVER force-reloads while SPA is navigating
+    // Track SPA history transitions to Home ('/') only — ignore Safari's ?ra=m replaceState on /watch!
     try {
       if (window.history) {
         const origPushState = typeof window.history.pushState === 'function' ? window.history.pushState.bind(window.history) : null;
         const origReplaceState = typeof window.history.replaceState === 'function' ? window.history.replaceState.bind(window.history) : null;
+        const checkHomeTransition = (beforePath, nextUrl) => {
+          try {
+            const afterPath = nextUrl !== undefined && nextUrl !== null
+              ? new URL(String(nextUrl), window.location.href).pathname
+              : (window.location.pathname || '');
+            if (afterPath === '/' && beforePath !== '/') {
+              lastSpaHomeNavTime = Date.now();
+            }
+          } catch (e) {}
+        };
         if (origPushState) {
-          window.history.pushState = function () {
-            lastSpaNavEventTime = Date.now();
+          window.history.pushState = function (state, title, url) {
+            const beforePath = window.location.pathname || '';
             const res = origPushState.apply(window.history, arguments);
+            checkHomeTransition(beforePath, url);
             syncPipHomeOverlayClass();
             return res;
           };
         }
         if (origReplaceState) {
-          window.history.replaceState = function () {
-            lastSpaNavEventTime = Date.now();
+          window.history.replaceState = function (state, title, url) {
+            const beforePath = window.location.pathname || '';
             const res = origReplaceState.apply(window.history, arguments);
+            checkHomeTransition(beforePath, url);
             syncPipHomeOverlayClass();
             return res;
           };
@@ -1113,9 +1124,6 @@
   if (origFetch) {
     window.fetch = async function (input, init) {
       const reqUrl = typeof input === 'string' ? input : (input instanceof URL ? input.href : (input && input.url) || '');
-      if (/\/youtubei\/v1\/browse/.test(reqUrl)) {
-        lastSpaBrowseFetchTime = Date.now();
-      }
       const response = await origFetch(input, init);
       if (!cfg.adblockEnabled) return response;
       const url = reqUrl || response.url || '';
@@ -1229,7 +1237,7 @@
     svg.style.setProperty('vertical-align', 'middle', 'important');
     svg.style.setProperty('flex-shrink', '0', 'important');
     svg.style.setProperty('overflow', 'visible', 'important');
-    svg.style.setProperty('pointer-events', 'none', 'important');
+    svg.style.setProperty('pointer-events', 'auto', 'important');
     svg.classList.add('ytp-safari-premium-svg');
 
     const bg = document.createElementNS(SVG_NS, 'path');
@@ -1327,18 +1335,58 @@
     return false;
   }
 
-  function fallbackNavigateHome(beforeHref, tapTime) {
-    // Abort fallback if YouTube's SPA already navigated or started fetching Home browse data
-    if (
-      window.location.href !== beforeHref ||
-      (window.location.pathname || '') === '/' ||
-      lastSpaNavEventTime >= tapTime ||
-      lastSpaBrowseFetchTime >= tapTime
-    ) {
+  function dispatchMobileYouTubeHomeSpa() {
+    const homeEndpoint = {
+      browseEndpoint: { browseId: 'FEwhat_to_watch' },
+      commandMetadata: {
+        webCommandMetadata: {
+          url: '/',
+          webPageType: 'WEB_PAGE_TYPE_BROWSE',
+          rootVe: 3854,
+          apiUrl: '/youtubei/v1/browse'
+        }
+      }
+    };
+    try {
+      if (typeof CustomEvent === 'function' && typeof window.dispatchEvent === 'function') {
+        // Official m.youtube.com (ytmweb.c3_base) SPA router event: _.oq({ href: '/', pushState: true, endpoint })
+        window.dispatchEvent(
+          new CustomEvent('navigate', {
+            detail: {
+              href: '/',
+              Vd: 3854,
+              pushState: true,
+              endpoint: homeEndpoint
+            }
+          })
+        );
+      }
+    } catch (e) {}
+
+    // Desktop YouTube SPA fallback (www.youtube.com)
+    try {
+      const ytdApp = document.querySelector('ytd-app');
+      if (ytdApp && typeof CustomEvent === 'function') {
+        ytdApp.dispatchEvent(
+          new CustomEvent('yt-navigate', {
+            bubbles: true,
+            composed: true,
+            detail: { endpoint: homeEndpoint }
+          })
+        );
+      }
+    } catch (e) {}
+  }
+
+  function ensureNavigateHomeAfterLogoTap(beforeHref, tapTime) {
+    if ((window.location.pathname || '') === '/' || lastSpaHomeNavTime >= tapTime) {
+      syncPipHomeOverlayClass();
       return;
     }
 
-    // 1. Try YouTube SPA Home tab first (preserves active PiP without full page reload)
+    // Step 1 (at 350ms): Trigger m.youtube.com's official pure-SPA Home navigation (zero page reload, keeps PiP alive!)
+    dispatchMobileYouTubeHomeSpa();
+
     const spaHomeTab =
       document.querySelector('ytm-pivot-bar-item-renderer .pivot-w2w') ||
       document.querySelector('ytm-pivot-bar-item-renderer[tab-identifier="FEwhat_to_watch"]') ||
@@ -1347,55 +1395,64 @@
       dispatchRealSpaClick(spaHomeTab);
     }
 
-    // 2. Last-resort fallback only if ZERO SPA navigation occurred
+    // Step 2 (at 1800ms): Last-resort full navigation ONLY if SPA still did not leave /watch
     setTimeout(() => {
       if (
         window.location.href === beforeHref &&
         (window.location.pathname || '') !== '/' &&
-        lastSpaNavEventTime < tapTime &&
-        lastSpaBrowseFetchTime < tapTime
+        lastSpaHomeNavTime < tapTime
       ) {
         window.location.assign('/');
       }
-    }, 400);
+    }, 1450);
+  }
+
+  let globalLogoClickDelegated = false;
+  let lastLogoTapHandledAt = 0;
+
+  function handleLogoHomeTap(evt) {
+    const target = evt && evt.target;
+    if (!target || typeof target.closest !== 'function') return;
+    const logoHit = target.closest(
+      '.ytp-safari-premium-svg, .ytp-safari-logo-host, ytm-home-logo, button.mobile-topbar-header-endpoint, a.mobile-topbar-header-endpoint, ytd-topbar-logo-renderer a#logo'
+    );
+    if (!logoHit) return;
+
+    const tapTime = Date.now();
+    if (tapTime - lastLogoTapHandledAt < 300) return;
+    lastLogoTapHandledAt = tapTime;
+
+    const beforeHref = window.location.href;
+    const beforePath = window.location.pathname || '';
+    const isWatch = /\/(?:watch|shorts)/.test(beforePath);
+    const v = getActiveVideo();
+    const hasActiveVideo = Boolean(v && !v.ended && (!v.paused || shouldBePlaying));
+
+    if (isWatch && hasActiveVideo) {
+      pipProtectionReleasedForNewVideo = 0;
+      protectedPipVideo = v;
+      protectedWatchVideoId = getWatchVideoId(beforeHref);
+      lastHomePipNavTime = tapTime;
+      lastPipTransitionTime = tapTime;
+      if (v.classList) v.classList.add('ytp-safari-pip-video');
+      triggerIosPip(true);
+    }
+
+    if (beforePath !== '/') {
+      setTimeout(() => ensureNavigateHomeAfterLogoTap(beforeHref, tapTime), 350);
+    }
   }
 
   function bindLogoHomeWithPip(host) {
+    if (!globalLogoClickDelegated) {
+      globalLogoClickDelegated = true;
+      document.addEventListener('click', handleLogoHomeTap, true);
+    }
     if (!host) return;
+    host.style.cursor = 'pointer';
     if (host.dataset.ytpHomePipBound === '1') return;
     host.dataset.ytpHomePipBound = '1';
-    host.style.cursor = 'pointer';
-
-    // Capture-phase listener WITHOUT preventDefault/stopImmediatePropagation:
-    // 1) Synchronously enters iOS PiP + arms DOM/media/MediaSource guards inside the user tap gesture
-    // 2) Lets the real trusted tap proceed straight into YouTube's own SPA Home router (zero full reload!)
-    // 3) Runs a delayed fallback ONLY if YouTube's SPA router never started navigating
-    host.addEventListener(
-      'click',
-      () => {
-        const tapTime = Date.now();
-        const beforeHref = window.location.href;
-        const beforePath = window.location.pathname || '';
-        const isWatch = /\/(?:watch|shorts)/.test(beforePath);
-        const v = getActiveVideo();
-        const hasActiveVideo = Boolean(v && !v.ended && (!v.paused || shouldBePlaying));
-
-        if (isWatch && hasActiveVideo) {
-          pipProtectionReleasedForNewVideo = 0;
-          protectedPipVideo = v;
-          protectedWatchVideoId = getWatchVideoId(beforeHref);
-          lastHomePipNavTime = tapTime;
-          lastPipTransitionTime = tapTime;
-          if (v.classList) v.classList.add('ytp-safari-pip-video');
-          triggerIosPip(true);
-        }
-
-        if (beforePath !== '/') {
-          setTimeout(() => fallbackNavigateHome(beforeHref, tapTime), 1500);
-        }
-      },
-      true
-    );
+    host.addEventListener('click', handleLogoHomeTap, true);
   }
 
   function applyPremiumLogo() {
@@ -1688,9 +1745,9 @@
       'html.ytp-safari-pip-home-active .html5-video-container, html.ytp-safari-pip-home-active video.ytp-safari-pip-video { display: block !important; visibility: visible !important; }',
       'html.ytp-safari-pip-home-active #player-container-id { position: fixed !important; top: 0 !important; left: 0 !important; width: 2px !important; height: 2px !important; opacity: 0.01 !important; pointer-events: none !important; overflow: hidden !important; z-index: -1 !important; }',
 
-      // Single crisp Premium logo (clickable area stays intact on button/anchor)
+      // Single crisp Premium logo (reliable touch target on iOS Safari)
       '.ytp-safari-orig-logo-hidden { display: none !important; }',
-      '.ytp-safari-logo-host { display: inline-flex !important; align-items: center !important; width: auto !important; max-width: none !important; overflow: visible !important; pointer-events: auto !important; cursor: pointer !important; }',
+      '.ytp-safari-logo-host { display: inline-flex !important; align-items: center !important; min-width: 97px !important; min-height: 36px !important; width: auto !important; max-width: none !important; overflow: visible !important; pointer-events: auto !important; cursor: pointer !important; touch-action: manipulation !important; }',
 
       // Inline bar directly below the video player
       '#ytp-safari-watch-bar.ytp-safari-bar-inline { display: flex !important; align-items: center; gap: 10px; padding: 10px 14px 6px; width: 100%; box-sizing: border-box; position: relative; z-index: 20; }',

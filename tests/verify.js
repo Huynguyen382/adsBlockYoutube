@@ -361,9 +361,10 @@ function createMockElement(tagName, id = '') {
       this.parentNode = null;
     },
     closest(selector) {
+      const parts = String(selector || '').split(',').map((s) => s.trim()).filter(Boolean);
       let cur = this;
       while (cur) {
-        if (matchesSimpleSelector(cur, selector)) return cur;
+        if (parts.some((sel) => matchesSelectorChain(cur, sel))) return cur;
         cur = cur.parentNode;
       }
       return null;
@@ -1341,6 +1342,13 @@ async function testSafariBgPlayRuntime() {
     const ctx = {
       console,
       URL: MockURL,
+      CustomEvent: class CustomEvent {
+        constructor(type, opts) {
+          this.type = type;
+          this.detail = opts && opts.detail;
+          this.bubbles = Boolean(opts && opts.bubbles);
+        }
+      },
       HTMLVideoElement: MockHTMLVideoElement,
       ManagedMediaSource: MockManagedMediaSource,
       SourceBuffer: MockSourceBuffer,
@@ -1406,16 +1414,28 @@ async function testSafariBgPlayRuntime() {
     doc.dispatchEvent({ type: 'visibilitychange', stopImmediatePropagation() {} });
     assert.strictEqual(video.videoTracks[0].selected, true, 'Background transition must NEVER disable videoTracks');
 
-    // Tapping clickable endpoint inside Premium logo while watching:
-    // 1) enters PiP synchronously, 2) lets YouTube SPA pushState('/') run, 3) does NOT force full reload
-    let nativeEndpointClicked = false;
-    endpoint.addEventListener('click', () => {
-      nativeEndpointClicked = true;
-      ctx.history.pushState({}, '', '/');
+    // Simulate Safari's ?ra=m replaceState on /watch (must NOT falsely block Home navigation!)
+    ctx.history.replaceState({}, '', '/watch?v=abc123&ra=m');
+
+    // Simulate m.youtube.com's official window 'navigate' SPA listener (ytmweb.c3_base)
+    let spaNavigateDetail = null;
+    winEvents.addEventListener('navigate', (e) => {
+      spaNavigateDetail = e && e.detail;
+      if (spaNavigateDetail && spaNavigateDetail.href === '/') {
+        ctx.history.pushState({}, '', '/');
+      }
     });
+
+    // Tapping clickable endpoint inside Premium logo while watching:
+    // 1) enters PiP synchronously, 2) even if button's own handler didn't navigate, dispatches official m.youtube.com 'navigate' SPA event!
+    let nativeEndpointClicked = false;
+    endpoint.addEventListener('click', () => { nativeEndpointClicked = true; });
     endpoint.click();
     assert.strictEqual(modeCalls[modeCalls.length - 1], 'picture-in-picture');
     assert.strictEqual(nativeEndpointClicked, true, 'Tapping Premium logo must NOT block YouTube native click handler');
+    await new Promise((r) => setTimeout(r, 40));
+    assert.ok(spaNavigateDetail && spaNavigateDetail.href === '/' && spaNavigateDetail.endpoint?.browseEndpoint?.browseId === 'FEwhat_to_watch', 'Must dispatch official m.youtube.com navigate SPA event to Home');
+    assert.strictEqual(mockLocation.pathname, '/', 'SPA navigate event must transition pathname to Home /');
     assert.ok(doc.documentElement.classList.contains('ytp-safari-pip-home-active'), 'Home PiP CSS keep-alive class must activate on Home');
 
     // YouTube SPA teardown attempts during PiP on Home MUST be blocked:
