@@ -1,0 +1,237 @@
+/* =========================================================
+   YouTube Premium Shield - Cosmetic Adblock, Logo & Speed UI
+   ========================================================= */
+
+/* 1. Cosmetic Ad Blocking */
+html:not([data-ytp-adblock="off"]) ytd-ad-slot-renderer,
+html:not([data-ytp-adblock="off"]) ytd-in-feed-ad-layout-renderer,
+html:not([data-ytp-adblock="off"]) ytd-banner-promo-renderer,
+html:not([data-ytp-adblock="off"]) ytd-statement-banner-renderer,
+html:not([data-ytp-adblock="off"]) ytd-video-masthead-ad-v3-renderer,
+html:not([data-ytp-adblock="off"]) ytd-primetime-promo-renderer,
+html:not([data-ytp-adblock="off"]) ytd-action-companion-ad-renderer,
+html:not([data-ytp-adblock="off"]) ytd-display-ad-renderer,
+html:not([data-ytp-adblock="off"]) ytd-promoted-sparkles-web-renderer,
+html:not([data-ytp-adblock="off"]) ytd-promoted-sparkles-text-search-renderer,
+html:not([data-ytp-adblock="off"]) ytd-promoted-video-renderer,
+html:not([data-ytp-adblock="off"]) ytd-compact-promoted-video-renderer,
+html:not([data-ytp-adblock="off"]) ytd-merch-shelf-renderer,
+html:not([data-ytp-adblock="off"]) ytd-mealbar-promo-renderer,
+html:not([data-ytp-adblock="off"]) yt-mealbar-promo-renderer,
+html:not([data-ytp-adblock="off"]) #masthead-ad,
+html:not([data-ytp-adblock="off"]) #player-ads,
+html:not([data-ytp-adblock="off"]) #panels ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"],
+html:not([data-ytp-adblock="off"]) .ytp-ad-overlay-container,
+html:not([data-ytp-adblock="off"]) .ytp-ad-message-container,
+html:not([data-ytp-adblock="off"]) .ytp-ad-text-overlay,
+html:not([data-ytp-adblock="off"]) .ytp-ad-image-overlay,
+html:not([data-ytp-adblock="off"]) ytd-rich-item-renderer:has(ytd-ad-slot-renderer),
+html:not([data-ytp-adblock="off"]) ytd-reel-video-renderer:has(ytd-ad-slot-renderer) {
+  display: none !important;
+}
+
+/* 2. Anti-Adblock Enforcement Dialog Hiding */
+html:not([data-ytp-adblock="off"]):not([data-ytp-anti-adblock="off"]) ytd-enforcement-message-view-model,
+html:not([data-ytp-adblock="off"]):not([data-ytp-anti-adblock="off"]) tp-yt-paper-dialog:has(ytd-enforcement-message-view-model) {
+  display: none !important;
+}
+
+html.ytp-ext-hide-backdrop tp-yt-iron-overlay-backdrop.opened {
+  display: none !important;
+}
+
+/* 3. Custom YouTube Logo Replacement */
+.ytp-ext-logo-hidden {
+  display: none !important;
+}
+
+ytd-topbar-logo-renderer a#logo .ytp-ext-custom-logo,
+ytd-topbar-logo-renderer a#endpoint .ytp-ext-custom-logo {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 18px 14px 18px 16px;
+  box-sizing: content-box;
+  vertical-align: middle;
+  user-select: none;
+  text-decoration: none;
+  color: var(--yt-spec-wordmark-text, #212121);
+}
+
+.ytp-ext-custom-logo {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  line-height: 20px;
+  vertical-align: middle;
+  user-select: none;
+  text-decoration: none;
+  color: var(--yt-spec-wordmark-text, #212121);
+}
+
+.ytp-ext-premium-svg,
+.ytp-ext-custom-svg {
+  display: block;
+  height: 20px;
+  flex-shrink: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.ytp-ext-logo-wordmark-paths,
+.ytp-ext-logo-wordmark-text {
+  fill: currentColor;
+}
+
+html[dark] ytd-topbar-logo-renderer .ytp-ext-custom-logo,
+html[data-ytp-theme="dark"] ytd-topbar-logo-renderer .ytp-ext-custom-logo,
+ytd-masthead[dark] ytd-topbar-logo-renderer .ytp-ext-custom-logo,
+[dark] ytd-topbar-logo-renderer .ytp-ext-custom-logo {
+  color: #ffffff !important;
+}
+
+html[data-ytp-hide-country="on"] ytd-topbar-logo-renderer #country-code {
+  display: none !important;
+}
+
+/* 4. Unified 8x Video Speed Slider inside YouTube Settings Menu */
+.ytp-ext-native-speed-hidden {
+  display: none !important;
+}
+
+.ytp-settings-menu .ytp-panel.ytp-ext-speed-panel {
+  overflow-y: auto !important;
+}
+
+.ytp-ext-unified-speed {
+  padding: 10px 16px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-sizing: border-box;
+  user-select: none;
+}
+
+.ytp-ext-unified-readout {
+  text-align: center;
+  font-family: "YouTube Sans", "Roboto", Arial, sans-serif;
+  font-size: 20px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.2;
+}
+
+.ytp-ext-unified-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ytp-ext-unified-circle-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0;
+  transition: background 0.15s ease;
+}
+
+.ytp-ext-unified-circle-btn:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.ytp-ext-unified-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    #ffffff 0%,
+    #ffffff var(--ytp-ext-pct, 10%),
+    rgba(255, 255, 255, 0.28) var(--ytp-ext-pct, 10%),
+    rgba(255, 255, 255, 0.28) 100%
+  );
+  outline: none;
+  cursor: pointer;
+}
+
+.ytp-ext-unified-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.ytp-ext-unified-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.18);
+}
+
+.ytp-ext-unified-chips {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+}
+
+.ytp-ext-unified-chip {
+  height: 32px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.14);
+  color: #f1f1f1;
+  font-family: "Roboto", Arial, sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.ytp-ext-unified-chip:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.ytp-ext-unified-chip.is-active {
+  background: #ffffff;
+  color: #0f0f0f;
+}
+
+/* 5. Speed OSD Toast */
+.ytp-ext-speed-osd {
+  position: absolute;
+  top: 16%;
+  left: 50%;
+  transform: translate(-50%, -8px);
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(15, 15, 15, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-family: "YouTube Sans", "Roboto", Arial, sans-serif;
+  font-size: 16px;
+  font-weight: 700;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  z-index: 9998;
+}
+
+.ytp-ext-speed-osd.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}

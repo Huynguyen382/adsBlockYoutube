@@ -1,0 +1,1067 @@
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { execFileSync } = require('child_process');
+
+const ROOT = path.resolve(__dirname, '..');
+
+function runSyntaxChecks() {
+  const jsFiles = [
+    'background.js',
+    'src/page-adblock.js',
+    'src/content-bridge.js',
+    'src/logo-replacer.js',
+    'src/speed-controller.js',
+    'popup/popup.js',
+    'scripts/generate-icons.js'
+  ];
+
+  for (const rel of jsFiles) {
+    const full = path.join(ROOT, rel);
+    assert.ok(fs.existsSync(full), `Missing JS file: ${rel}`);
+    execFileSync(process.execPath, ['--check', full], { stdio: 'pipe' });
+  }
+  console.log('[PASS] Syntax checks (7 JS files)');
+}
+
+function runManifestAndDnrChecks() {
+  const manifestPath = path.join(ROOT, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+
+  assert.strictEqual(manifest.manifest_version, 3, 'manifest_version must be 3');
+  assert.ok(manifest.background?.service_worker, 'Missing background.service_worker');
+  assert.ok(manifest.action?.default_popup, 'Missing action.default_popup');
+
+  const referencedFiles = [
+    manifest.background.service_worker,
+    manifest.action.default_popup,
+    ...Object.values(manifest.icons || {}),
+    ...Object.values(manifest.action?.default_icon || {}),
+    ...(manifest.declarative_net_request?.rule_resources || []).map((r) => r.path),
+    ...(manifest.content_scripts || []).flatMap((cs) => [...(cs.js || []), ...(cs.css || [])])
+  ];
+
+  for (const rel of referencedFiles) {
+    const full = path.join(ROOT, rel);
+    assert.ok(fs.existsSync(full), `Referenced file missing: ${rel}`);
+    const stat = fs.statSync(full);
+    assert.ok(stat.size > 0, `Referenced file is empty: ${rel}`);
+  }
+
+  const expectedIcons = [
+    { rel: 'icons/icon16.png', size: 16 },
+    { rel: 'icons/icon48.png', size: 48 },
+    { rel: 'icons/icon128.png', size: 128 }
+  ];
+  const pngSig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+  for (const icon of expectedIcons) {
+    const buf = fs.readFileSync(path.join(ROOT, icon.rel));
+    assert.ok(buf.subarray(0, 8).equals(pngSig), `Invalid PNG signature: ${icon.rel}`);
+    const width = buf.readUInt32BE(16);
+    const height = buf.readUInt32BE(20);
+    assert.strictEqual(width, icon.size, `${icon.rel} width mismatch`);
+    assert.strictEqual(height, icon.size, `${icon.rel} height mismatch`);
+  }
+
+  const rulesPath = path.join(ROOT, 'rules/youtube_ads.json');
+  const rules = JSON.parse(fs.readFileSync(rulesPath, 'utf8'));
+  assert.ok(Array.isArray(rules) && rules.length >= 10, 'Expected at least 10 DNR rules');
+
+  const seenIds = new Set();
+  for (const rule of rules) {
+    assert.ok(Number.isInteger(rule.id) && rule.id > 0, `Invalid rule id: ${rule.id}`);
+    assert.ok(!seenIds.has(rule.id), `Duplicate rule id: ${rule.id}`);
+    seenIds.add(rule.id);
+    assert.ok(rule.action && typeof rule.action.type === 'string', `Missing action.type on rule ${rule.id}`);
+    assert.ok(rule.condition && typeof rule.condition.urlFilter === 'string', `Missing condition.urlFilter on rule ${rule.id}`);
+  }
+
+  console.log(`[PASS] Manifest, PNG icons & DNR rules (${rules.length} rules)`);
+}
+
+function runTrustedTypesAudit() {
+  const srcDir = path.join(ROOT, 'src');
+  const files = fs.readdirSync(srcDir).filter((f) => f.endsWith('.js'));
+  const forbidden = /\.(?:innerHTML|outerHTML)\s*=|insertAdjacentHTML\s*\(/;
+
+  for (const file of files) {
+    const content = fs.readFileSync(path.join(srcDir, file), 'utf8');
+    assert.ok(!forbidden.test(content), `Forbidden DOM HTML API found in src/${file}`);
+  }
+  console.log('[PASS] Trusted Types static audit (no innerHTML/outerHTML/insertAdjacentHTML)');
+}
+
+function runUnitTests() {
+  const { pruneYouTubeData, SKIP_SUBTREE_KEYS } = require(path.join(ROOT, 'src/page-adblock.js'));
+  assert.ok(SKIP_SUBTREE_KEYS.has('streamingData') && SKIP_SUBTREE_KEYS.has('adaptiveFormats') && SKIP_SUBTREE_KEYS.has('captions'));
+  const { clampSpeed, formatSpeed } = require(path.join(ROOT, 'src/speed-controller.js'));
+  const { sanitizeLogoText, sanitizeLogoColor, isOfficialPremiumText, parseRgbLuminance } = require(path.join(ROOT, 'src/logo-replacer.js'));
+
+  const samplePlayer = {
+    videoDetails: { videoId: 'abc123', title: 'Test Video' },
+    streamingData: { formats: [{ itag: 18 }] },
+    adPlacements: [{ adPlacementRenderer: {} }],
+    playerAds: [{ playerLegacyDesktopWatchAdsRenderer: {} }],
+    adSlots: [{ adSlotRenderer: {} }],
+    adBreakHeartbeatParams: 'xyz',
+    playerResponse: {
+      adPlacements: [1],
+      playerAds: [2],
+      videoDetails: { videoId: 'nested' }
+    },
+    player_response: JSON.stringify({
+      videoDetails: { videoId: 'inner_vid' },
+      adPlacements: [{ ad: 1 }],
+      playerAds: [{ ad: 2 }]
+    })
+  };
+  const { obj: prunedPlayer, removedCount } = pruneYouTubeData(samplePlayer);
+  assert.strictEqual(prunedPlayer.adPlacements, undefined);
+  assert.strictEqual(prunedPlayer.playerAds, undefined);
+  assert.strictEqual(prunedPlayer.adSlots, undefined);
+  assert.strictEqual(prunedPlayer.adBreakHeartbeatParams, undefined);
+  assert.strictEqual(prunedPlayer.playerResponse.adPlacements, undefined);
+  assert.strictEqual(prunedPlayer.playerResponse.playerAds, undefined);
+  const innerParsed = JSON.parse(prunedPlayer.player_response);
+  assert.strictEqual(innerParsed.adPlacements, undefined);
+  assert.strictEqual(innerParsed.playerAds, undefined);
+  assert.strictEqual(innerParsed.videoDetails.videoId, 'inner_vid');
+  assert.strictEqual(prunedPlayer.videoDetails.videoId, 'abc123');
+  assert.strictEqual(prunedPlayer.streamingData.formats[0].itag, 18);
+  assert.ok(removedCount >= 8);
+
+  const sampleShorts = {
+    entries: [
+      { command: { reelWatchEndpoint: { videoId: 'good1' } } },
+      { command: { reelWatchEndpoint: { videoId: 'ad1', adClientParams: { isAd: true } } } },
+      { command: { reelWatchEndpoint: { videoId: 'good2', adClientParams: { isAd: false } } } }
+    ]
+  };
+  pruneYouTubeData(sampleShorts);
+  assert.strictEqual(sampleShorts.entries.length, 2);
+  assert.deepStrictEqual(
+    sampleShorts.entries.map((e) => e.command.reelWatchEndpoint.videoId),
+    ['good1', 'good2']
+  );
+
+  const sampleFeed = {
+    contents: [
+      { videoRenderer: { videoId: 'v1' } },
+      { adSlotRenderer: { adSlotMetadata: {} } },
+      { richItemRenderer: { content: { adSlotRenderer: {} } } },
+      { promotedSparklesWebRenderer: {} },
+      { mealbarPromoRenderer: {} },
+      { videoRenderer: { videoId: 'v2' } }
+    ],
+    continuationItems: [
+      { richItemRenderer: { content: { videoRenderer: { videoId: 'c1' } } } },
+      { richItemRenderer: { content: { adSlotRenderer: {} } } }
+    ],
+    engagementPanels: [
+      { engagementPanelSectionListRenderer: { panelIdentifier: 'engagement-panel-comments-section' } },
+      { engagementPanelSectionListRenderer: { panelIdentifier: 'engagement-panel-ads' } }
+    ],
+    adBreakParams: 'secret_ad_break'
+  };
+  pruneYouTubeData(sampleFeed);
+  assert.strictEqual(sampleFeed.contents.length, 2);
+  assert.strictEqual(sampleFeed.continuationItems.length, 1);
+  assert.strictEqual(sampleFeed.engagementPanels.length, 1);
+  assert.strictEqual(sampleFeed.adBreakParams, undefined);
+  assert.deepStrictEqual(
+    sampleFeed.contents.map((c) => c.videoRenderer.videoId),
+    ['v1', 'v2']
+  );
+
+  const circular = { adPlacements: [1], videoDetails: { title: 'safe' } };
+  circular.self = circular;
+  pruneYouTubeData(circular);
+  assert.strictEqual(circular.adPlacements, undefined);
+  assert.strictEqual(circular.videoDetails.title, 'safe');
+
+  assert.strictEqual(clampSpeed(0.1), 0.25);
+  assert.strictEqual(clampSpeed(12), 8);
+  assert.strictEqual(clampSpeed('not-a-number'), 1);
+  assert.strictEqual(clampSpeed(3.25), 3.25);
+  assert.strictEqual(formatSpeed(1), '1x');
+  assert.strictEqual(formatSpeed(2.5), '2.5x');
+  assert.strictEqual(formatSpeed(8), '8x');
+  assert.strictEqual(formatSpeed(99), '8x');
+
+  assert.strictEqual(sanitizeLogoText(''), 'Premium');
+  assert.strictEqual(sanitizeLogoText('   '), 'Premium');
+  assert.strictEqual(sanitizeLogoText('  Siêu Cấp  '), 'Siêu Cấp');
+  assert.strictEqual(sanitizeLogoText('A'.repeat(40)).length, 24);
+  assert.strictEqual(sanitizeLogoColor('#ff0000'), '#ff0000');
+  assert.strictEqual(sanitizeLogoColor('invalid'), '#FF0000');
+  assert.strictEqual(isOfficialPremiumText('Premium'), true);
+  assert.strictEqual(isOfficialPremiumText('   '), true);
+  assert.strictEqual(isOfficialPremiumText('MyTube'), false);
+  assert.strictEqual(isOfficialPremiumText('PREMIUM'), false);
+  assert.ok(parseRgbLuminance('rgb(15, 15, 15)') < 20);
+  assert.ok(parseRgbLuminance('rgb(255, 255, 255)') > 250);
+  assert.strictEqual(parseRgbLuminance('rgba(0, 0, 0, 0)'), null);
+
+  console.log('[PASS] Unit tests (pruneYouTubeData, speed helpers, logo helpers)');
+}
+
+// =========================================================================
+// Lightweight DOM + Chrome API Mocks for VM Runtime Integration Testing
+// =========================================================================
+function createClassList() {
+  const set = new Set();
+  return {
+    add(...tokens) { tokens.forEach((t) => set.add(t)); },
+    remove(...tokens) { tokens.forEach((t) => set.delete(t)); },
+    contains(token) { return set.has(token); },
+    toggle(token, force) {
+      if (force === undefined) {
+        if (set.has(token)) { set.delete(token); return false; }
+        set.add(token); return true;
+      }
+      if (force) { set.add(token); return true; }
+      set.delete(token); return false;
+    },
+    toArray() { return [...set]; }
+  };
+}
+
+function createEventTarget() {
+  const listeners = new Map();
+  return {
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const list = listeners.get(type);
+      if (!list) return;
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
+    },
+    dispatchEvent(evt) {
+      const eventObj = typeof evt === 'string' ? { type: evt } : evt;
+      eventObj.target = eventObj.target || this;
+      eventObj.preventDefault = eventObj.preventDefault || (() => {});
+      eventObj.stopPropagation = eventObj.stopPropagation || (() => {});
+      const list = listeners.get(eventObj.type) || [];
+      for (const fn of [...list]) {
+        fn.call(this, eventObj);
+      }
+      return true;
+    }
+  };
+}
+
+function createMockElement(tagName, id = '') {
+  const et = createEventTarget();
+  const classList = createClassList();
+  const attrs = new Map();
+  const children = [];
+  let text = '';
+
+  const styleProps = new Map();
+  const el = {
+    tagName: tagName.toUpperCase(),
+    id,
+    classList,
+    children,
+    parentNode: null,
+    dataset: {},
+    style: {
+      setProperty(prop, val) { styleProps.set(prop, val); },
+      getPropertyValue(prop) { return styleProps.get(prop) || ''; },
+      removeProperty(prop) { styleProps.delete(prop); }
+    },
+    value: '',
+    min: '',
+    max: '',
+    step: '',
+    type: '',
+    title: '',
+    isContentEditable: false,
+    playbackRate: 1.0,
+    preservesPitch: false,
+    muted: false,
+    paused: false,
+    duration: 120,
+    currentTime: 0,
+    readyState: 4,
+    src: 'blob:yt',
+    get firstChild() { return children[0] || null; },
+    get className() { return classList.toArray().join(' '); },
+    set className(val) {
+      classList.toArray().forEach((c) => classList.remove(c));
+      String(val || '').split(/\s+/).filter(Boolean).forEach((c) => classList.add(c));
+    },
+    get textContent() { return text; },
+    set textContent(v) { text = String(v); },
+    setAttribute(k, v) {
+      attrs.set(k, String(v));
+      if (k === 'class') this.className = v;
+      if (k === 'id') this.id = String(v);
+    },
+    hasAttribute(k) {
+      if (k === 'id') return Boolean(this.id);
+      return attrs.has(k);
+    },
+    removeAttribute(k) {
+      attrs.delete(k);
+    },
+    getAttribute(k) {
+      if (k === 'id') return this.id || null;
+      return attrs.has(k) ? attrs.get(k) : null;
+    },
+    appendChild(child) {
+      child.parentNode = this;
+      children.push(child);
+      return child;
+    },
+    insertBefore(newNode, refNode) {
+      newNode.parentNode = this;
+      const idx = refNode ? children.indexOf(refNode) : -1;
+      if (idx >= 0) children.splice(idx, 0, newNode);
+      else children.push(newNode);
+      return newNode;
+    },
+    remove() {
+      if (!this.parentNode) return;
+      const idx = this.parentNode.children.indexOf(this);
+      if (idx >= 0) this.parentNode.children.splice(idx, 1);
+      this.parentNode = null;
+    },
+    closest(selector) {
+      let cur = this;
+      while (cur) {
+        if (matchesSimpleSelector(cur, selector)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    },
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] || null;
+    },
+    querySelectorAll(selector) {
+      const parts = selector.split(',').map((s) => s.trim()).filter(Boolean);
+      const out = [];
+      function walk(node) {
+        for (const ch of node.children) {
+          if (parts.some((sel) => matchesSelectorChain(ch, sel))) {
+            out.push(ch);
+          }
+          walk(ch);
+        }
+      }
+      walk(this);
+      return out;
+    },
+    click() {
+      this.dispatchEvent({ type: 'click', target: this });
+    },
+    addEventListener: et.addEventListener,
+    removeEventListener: et.removeEventListener,
+    dispatchEvent: et.dispatchEvent
+  };
+  if (id) attrs.set('id', id);
+  return el;
+}
+
+function matchesSimpleSelector(el, sel) {
+  if (!el || !sel) return false;
+  let rest = sel.trim();
+  const attrMatches = rest.match(/\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]/g);
+  if (attrMatches) {
+    for (const am of attrMatches) {
+      const m = am.match(/\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]/);
+      if (!el.hasAttribute(m[1])) return false;
+      if (m[2] !== undefined && el.getAttribute(m[1]) !== m[2]) return false;
+      rest = rest.replace(am, '');
+    }
+  }
+  const tagMatch = rest.match(/^[a-zA-Z0-9_-]+/);
+  if (tagMatch) {
+    if (el.tagName.toLowerCase() !== tagMatch[0].toLowerCase()) return false;
+    rest = rest.slice(tagMatch[0].length);
+  }
+  const idMatch = rest.match(/#([a-zA-Z0-9_-]+)/);
+  if (idMatch) {
+    if (el.id !== idMatch[1]) return false;
+    rest = rest.replace(idMatch[0], '');
+  }
+  const classMatches = rest.match(/\.[a-zA-Z0-9_-]+/g);
+  if (classMatches) {
+    for (const cm of classMatches) {
+      if (!el.classList.contains(cm.slice(1))) return false;
+    }
+  }
+  return true;
+}
+
+function matchesSelectorChain(el, chain) {
+  const tokens = chain.trim().split(/\s+/);
+  if (tokens.length === 1) return matchesSimpleSelector(el, tokens[0]);
+  if (!matchesSimpleSelector(el, tokens[tokens.length - 1])) return false;
+  let cur = el.parentNode;
+  for (let i = tokens.length - 2; i >= 0; i--) {
+    while (cur && !matchesSimpleSelector(cur, tokens[i])) {
+      cur = cur.parentNode;
+    }
+    if (!cur) return false;
+    cur = cur.parentNode;
+  }
+  return true;
+}
+
+function createMockDocument() {
+  const et = createEventTarget();
+  const documentElement = createMockElement('html');
+  const body = createMockElement('body');
+  documentElement.appendChild(body);
+
+  return {
+    readyState: 'complete',
+    documentElement,
+    body,
+    createElement(tag) { return createMockElement(tag); },
+    createElementNS(ns, tag) { return createMockElement(tag); },
+    getElementById(id) {
+      return documentElement.querySelector(`#${id}`);
+    },
+    querySelector(sel) {
+      return documentElement.querySelector(sel);
+    },
+    querySelectorAll(sel) {
+      return documentElement.querySelectorAll(sel);
+    },
+    addEventListener: et.addEventListener,
+    removeEventListener: et.removeEventListener,
+    dispatchEvent: et.dispatchEvent
+  };
+}
+
+function createMockStorageArea(initial = {}, onChangedListeners = [], areaName = 'sync') {
+  const store = { ...initial };
+  return {
+    _store: store,
+    get(keys, cb) {
+      const result = {};
+      if (Array.isArray(keys)) {
+        for (const k of keys) result[k] = store[k];
+      } else if (keys && typeof keys === 'object') {
+        for (const [k, def] of Object.entries(keys)) {
+          result[k] = store[k] !== undefined ? store[k] : def;
+        }
+      } else if (typeof keys === 'string') {
+        result[keys] = store[keys];
+      } else {
+        Object.assign(result, store);
+      }
+      if (typeof cb === 'function') {
+        cb(result);
+        return undefined;
+      }
+      return Promise.resolve(result);
+    },
+    set(items, cb) {
+      const changes = {};
+      for (const [k, v] of Object.entries(items)) {
+        changes[k] = { oldValue: store[k], newValue: v };
+        store[k] = v;
+      }
+      for (const fn of onChangedListeners) {
+        fn(changes, areaName);
+      }
+      if (typeof cb === 'function') {
+        cb();
+        return undefined;
+      }
+      return Promise.resolve();
+    }
+  };
+}
+
+async function testPageAdblockRuntime() {
+  const winEvents = createEventTarget();
+  const document = createMockDocument();
+  const adBlockedEvents = [];
+  winEvents.addEventListener('ytp-ext-ad-blocked', (e) => adBlockedEvents.push(e.detail));
+
+  class MockHeaders {
+    constructor(init = {}) { this.map = new Map(Object.entries(init instanceof MockHeaders ? Object.fromEntries(init.map) : init)); }
+    get(k) { return this.map.get(k.toLowerCase()) || null; }
+    delete(k) { this.map.delete(k.toLowerCase()); }
+  }
+  class MockResponse {
+    constructor(body, init = {}) {
+      this._body = String(body);
+      this.status = init.status || 200;
+      this.statusText = init.statusText || 'OK';
+      this.headers = init.headers || new MockHeaders({ 'content-type': 'application/json' });
+      this.url = init.url || '';
+    }
+    clone() { return new MockResponse(this._body, { status: this.status, statusText: this.statusText, headers: this.headers, url: this.url }); }
+    async text() { return this._body; }
+    async json() { return JSON.parse(this._body); }
+  }
+
+  let xhrRawText = '';
+  class MockXMLHttpRequest {
+    open(method, url) { this._url = url; }
+    get responseText() { return xhrRawText; }
+    get response() { return xhrRawText; }
+  }
+  MockXMLHttpRequest.prototype.readyState = 4;
+  MockXMLHttpRequest.prototype.responseType = '';
+
+  function MockNode() {}
+  MockNode.prototype.appendChild = function (n) { return n; };
+  MockNode.prototype.insertBefore = function (n) { return n; };
+
+  class MockMutationObserver {
+    constructor(cb) { this.cb = cb; }
+    observe() {}
+    disconnect() {}
+  }
+
+  function CustomEvent(type, init = {}) {
+    return { type, detail: init.detail };
+  }
+
+  const recordedTimeouts = [];
+  function mockSetTimeout(fn, delay) {
+    recordedTimeouts.push(delay);
+    return setTimeout(fn, Math.min(delay || 0, 50));
+  }
+
+  const context = {
+    console,
+    URL,
+    URLSearchParams,
+    Headers: MockHeaders,
+    Response: MockResponse,
+    XMLHttpRequest: MockXMLHttpRequest,
+    Node: MockNode,
+    MutationObserver: MockMutationObserver,
+    CustomEvent,
+    Promise,
+    Proxy,
+    Reflect,
+    WeakSet,
+    WeakMap,
+    Map,
+    Set,
+    setTimeout: mockSetTimeout,
+    clearTimeout,
+    queueMicrotask,
+    JSON: { parse: JSON.parse, stringify: JSON.stringify },
+    document,
+    localStorage: { getItem: () => null, setItem: () => {} },
+    location: { href: 'https://www.youtube.com/watch?v=test123', search: '?v=test123' },
+    ytcfg: { data_: { INNERTUBE_CONTEXT: { client: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' } } } },
+    addEventListener: winEvents.addEventListener.bind(winEvents),
+    removeEventListener: winEvents.removeEventListener.bind(winEvents),
+    dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
+    fetch: async (input) => {
+      const u = typeof input === 'string' ? input : (input instanceof URL ? input.href : input.url);
+      if (u.includes('reel_watch_sequence')) {
+        return new MockResponse(JSON.stringify({
+          entries: [
+            { command: { reelWatchEndpoint: { videoId: 's1' } } },
+            { command: { reelWatchEndpoint: { videoId: 'sAd', adClientParams: { isAd: true } } } }
+          ]
+        }), { url: u });
+      }
+      return new MockResponse(JSON.stringify({
+        videoDetails: { videoId: 'v123' },
+        adPlacements: [{ ad: 1 }],
+        playerAds: [{ ad: 2 }],
+        adSlots: [{ ad: 3 }]
+      }), { url: u });
+    }
+  };
+  context.window = context;
+
+  const code = fs.readFileSync(path.join(ROOT, 'src/page-adblock.js'), 'utf8');
+  vm.runInNewContext(code, context);
+
+  // 1. Global ytInitialPlayerResponse trap
+  context.ytInitialPlayerResponse = {
+    videoDetails: { videoId: 'init1' },
+    adPlacements: [{ x: 1 }],
+    playerAds: [{ y: 2 }]
+  };
+  assert.strictEqual(context.ytInitialPlayerResponse.adPlacements, undefined);
+  assert.strictEqual(context.ytInitialPlayerResponse.playerAds, undefined);
+  assert.strictEqual(context.ytInitialPlayerResponse.videoDetails.videoId, 'init1');
+
+  // 2. JSON.parse pruning
+  const parsedWithAds = context.JSON.parse('{"videoDetails":{"videoId":"p1"},"adPlacements":[1],"adSlots":[2]}');
+  assert.strictEqual(parsedWithAds.adPlacements, undefined);
+  assert.strictEqual(parsedWithAds.adSlots, undefined);
+  assert.strictEqual(parsedWithAds.videoDetails.videoId, 'p1');
+
+  // 3. Lazy zero-copy fetch.json() & fetch.text() with string & URL object
+  const res1 = await context.fetch('/youtubei/v1/player?key=abc');
+  const body1 = await res1.json();
+  assert.strictEqual(body1.adPlacements, undefined);
+  assert.strictEqual(body1.playerAds, undefined);
+  assert.strictEqual(body1.adSlots, undefined);
+  assert.strictEqual(body1.videoDetails.videoId, 'v123');
+
+  const res2 = await context.fetch(new URL('https://www.youtube.com/youtubei/v1/reel/reel_watch_sequence'));
+  const body2 = JSON.parse(await res2.text());
+  assert.strictEqual(body2.entries.length, 1);
+  assert.strictEqual(body2.entries[0].command.reelWatchEndpoint.videoId, 's1');
+
+  // 3b. Artificial 17000ms anti-adblock native delay timer is accelerated to 17ms
+  const nativeBoundFn = (function () {}).bind(null);
+  context.setTimeout(nativeBoundFn, 17000);
+  assert.strictEqual(recordedTimeouts[recordedTimeouts.length - 1], 17, '17000ms native anti-adblock timer must be accelerated to 17ms');
+  context.setTimeout(() => {}, 500);
+  assert.strictEqual(recordedTimeouts[recordedTimeouts.length - 1], 500, 'Normal user timers must remain untouched');
+
+  // 4. XMLHttpRequest pruning
+  const xhr = new context.XMLHttpRequest();
+  xhr.open('POST', 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false');
+  xhrRawText = JSON.stringify({ videoDetails: { videoId: 'xhr1' }, adPlacements: [1], adSlots: [2] });
+  const xhrCleaned = JSON.parse(xhr.responseText);
+  assert.strictEqual(xhrCleaned.adPlacements, undefined);
+  assert.strictEqual(xhrCleaned.videoDetails.videoId, 'xhr1');
+
+  // 5. JSON.stringify recovery mode without mutating original shared object
+  const sharedClient = { clientName: 'WEB', userAgent: 'Mozilla/5.0 (Windows NT 10.0); channel' };
+  const sharedContentCtx = { referer: 'https://www.youtube.com/watch?v=test123' };
+  const payloadObj = {
+    attestationRequest: true,
+    context: { client: sharedClient },
+    playbackContext: { contentPlaybackContext: sharedContentCtx }
+  };
+  const stringified = JSON.parse(context.JSON.stringify(payloadObj));
+  assert.strictEqual(stringified.context.client.clientScreen, 'CHANNEL');
+  assert.ok(stringified.playbackContext.contentPlaybackContext.referer.endsWith('#reloadxhr'));
+  assert.strictEqual(sharedClient.clientScreen, undefined, 'sharedClient must NOT be mutated');
+  assert.strictEqual(sharedContentCtx.referer, 'https://www.youtube.com/watch?v=test123', 'shared referer must NOT be mutated');
+
+  // 6. Promise.prototype.then neutralization of onAbnormalityDetected
+  let abnormalityCalled = false;
+  function checkAbnormality() {
+    // onAbnormalityDetected marker
+    abnormalityCalled = true;
+  }
+  await context.Promise.resolve().then(checkAbnormality);
+  assert.strictEqual(abnormalityCalled, false, 'onAbnormalityDetected callback must be neutralized');
+
+  // 7. Disabling via ytp-ext-config-update passes ads through untouched
+  winEvents.dispatchEvent(CustomEvent('ytp-ext-config-update', { detail: { adblockEnabled: false } }));
+  const unpruned = context.JSON.parse('{"adPlacements":[1],"videoDetails":{"videoId":"raw"}}');
+  assert.ok(Array.isArray(unpruned.adPlacements));
+
+  // Wait for batched ad-blocked event
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(adBlockedEvents.length > 0 && adBlockedEvents[0].count > 0, 'ytp-ext-ad-blocked event should fire');
+
+  console.log('[PASS] Runtime integration test: page-adblock.js');
+}
+
+function testLogoReplacerRuntime() {
+  const document = createMockDocument();
+  const winEvents = createEventTarget();
+
+  // Build mock masthead DOM (including YouTube's permanent light-mode darker-dark-theme flag!)
+  document.documentElement.setAttribute('darker-dark-theme', '');
+  const masthead = createMockElement('ytd-masthead', 'masthead');
+  const renderer = createMockElement('ytd-topbar-logo-renderer');
+  const anchor = createMockElement('a', 'logo');
+  const nativeLogo = createMockElement('ytd-logo');
+  const countryCode = createMockElement('span', 'country-code');
+  countryCode.textContent = 'VN';
+  anchor.appendChild(nativeLogo);
+  anchor.appendChild(countryCode);
+  renderer.appendChild(anchor);
+  masthead.appendChild(renderer);
+  document.body.appendChild(masthead);
+
+  const onChangedListeners = [];
+  const syncStorage = createMockStorageArea({
+    logoEnabled: true,
+    logoText: 'Premium',
+    logoColor: '#FF0000',
+    hideCountryCode: false
+  }, onChangedListeners, 'sync');
+
+  const observers = [];
+  class MockMutationObserver {
+    constructor(cb) { this.cb = cb; this.targets = []; observers.push(this); }
+    observe(target, opts) { this.targets.push({ target, opts }); }
+    disconnect() {}
+  }
+
+  let computedBg = 'rgb(255, 255, 255)';
+  const context = {
+    console,
+    document,
+    MutationObserver: MockMutationObserver,
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame: (fn) => fn(),
+    getComputedStyle: () => ({ backgroundColor: computedBg }),
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    addEventListener: winEvents.addEventListener.bind(winEvents),
+    dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
+    chrome: {
+      runtime: { lastError: null },
+      storage: {
+        sync: syncStorage,
+        onChanged: { addListener: (fn) => onChangedListeners.push(fn) }
+      }
+    }
+  };
+  context.window = context;
+
+  const code = fs.readFileSync(path.join(ROOT, 'src/logo-replacer.js'), 'utf8');
+  vm.runInNewContext(code, context);
+
+  // 1. Check official Premium vector SVG & light mode color (#212121)
+  assert.ok(nativeLogo.classList.contains('ytp-ext-logo-hidden'));
+  let customLogo = anchor.querySelector('.ytp-ext-custom-logo');
+  assert.ok(customLogo, 'Custom logo element must be inserted');
+  assert.strictEqual(customLogo.dataset.mode, 'premium');
+  const premiumSvg = customLogo.querySelector('.ytp-ext-premium-svg');
+  assert.ok(premiumSvg, 'Official Premium SVG must be rendered for default text');
+  assert.strictEqual(premiumSvg.getAttribute('viewBox'), '0 0 97 20');
+  assert.strictEqual(premiumSvg.querySelector('.ytp-ext-logo-wordmark-paths').children.length, 7);
+  assert.strictEqual(premiumSvg.querySelector('.ytp-ext-logo-bg').getAttribute('fill'), '#FF0000');
+  assert.strictEqual(premiumSvg.querySelector('.ytp-ext-logo-wordmark-paths').getAttribute('fill'), '#212121');
+  assert.strictEqual(customLogo.style.getPropertyValue('color'), '#212121');
+  assert.strictEqual(document.documentElement.dataset.ytpTheme, 'light');
+  assert.strictEqual(masthead.getAttribute('logo-type'), null, '#masthead logo-type must remain untouched');
+
+  // 2. Switch to Dark mode via html[dark] -> color updates immediately to #FFFFFF
+  document.documentElement.setAttribute('dark', '');
+  computedBg = 'rgb(15, 15, 15)';
+  observers.forEach((obs) => {
+    if (obs.targets.some((t) => t.opts?.attributes)) obs.cb([]);
+  });
+  assert.strictEqual(customLogo.style.getPropertyValue('color'), '#FFFFFF');
+  assert.strictEqual(premiumSvg.querySelector('.ytp-ext-logo-wordmark-paths').getAttribute('fill'), '#FFFFFF');
+  assert.strictEqual(document.documentElement.dataset.ytpTheme, 'dark');
+
+  // 3. Light html but dark masthead (e.g. theater/Shorts dark header) -> stays #FFFFFF
+  document.documentElement.removeAttribute('dark');
+  masthead.setAttribute('dark', '');
+  observers.forEach((obs) => {
+    if (obs.targets.some((t) => t.opts?.attributes)) obs.cb([]);
+  });
+  assert.strictEqual(customLogo.style.getPropertyValue('color'), '#FFFFFF');
+
+  // Back to full light mode
+  masthead.removeAttribute('dark');
+  computedBg = 'rgb(255, 255, 255)';
+  observers.forEach((obs) => {
+    if (obs.targets.some((t) => t.opts?.attributes)) obs.cb([]);
+  });
+  assert.strictEqual(customLogo.style.getPropertyValue('color'), '#212121');
+
+  // 4. Trigger live storage update to custom text -> switches to condensed custom SVG
+  syncStorage.set({ logoText: 'MyVIP', logoColor: '#F59E0B', hideCountryCode: true });
+  customLogo = anchor.querySelector('.ytp-ext-custom-logo');
+  assert.strictEqual(customLogo.dataset.mode, 'custom');
+  assert.strictEqual(customLogo.querySelector('.ytp-ext-logo-wordmark-text').textContent, 'MyVIP');
+  assert.strictEqual(customLogo.querySelector('.ytp-ext-logo-bg').getAttribute('fill'), '#F59E0B');
+  assert.strictEqual(document.documentElement.dataset.ytpHideCountry, 'on');
+
+  // 5. Switch back to 'Premium' -> restores official 7-path vector SVG
+  syncStorage.set({ logoText: 'Premium' });
+  customLogo = anchor.querySelector('.ytp-ext-custom-logo');
+  assert.strictEqual(customLogo.dataset.mode, 'premium');
+  assert.ok(customLogo.querySelector('.ytp-ext-premium-svg'));
+
+  // 6. Trigger disable
+  syncStorage.set({ logoEnabled: false });
+  assert.strictEqual(anchor.querySelector('.ytp-ext-custom-logo'), null);
+  assert.ok(!nativeLogo.classList.contains('ytp-ext-logo-hidden'));
+
+  console.log('[PASS] Runtime integration test: logo-replacer.js');
+}
+
+function testSpeedControllerRuntime() {
+  const document = createMockDocument();
+  const winEvents = createEventTarget();
+
+  const player = createMockElement('div', 'movie_player');
+  const video = createMockElement('video');
+  video.className = 'html5-main-video';
+  const settingsBtn = createMockElement('button');
+  settingsBtn.className = 'ytp-button ytp-settings-button';
+  settingsBtn.setAttribute('aria-expanded', 'true');
+
+  // Build mock YouTube native Settings menu (.ytp-settings-menu) with Main + Playback speed panels
+  const settingsMenu = createMockElement('div');
+  settingsMenu.className = 'ytp-popup ytp-settings-menu';
+
+  const mainPanel = createMockElement('div');
+  mainPanel.className = 'ytp-panel';
+  const mainPanelMenu = createMockElement('div');
+  mainPanelMenu.className = 'ytp-panel-menu';
+  const speedRow = createMockElement('div');
+  speedRow.className = 'ytp-menuitem';
+  const speedRowLabel = createMockElement('div');
+  speedRowLabel.className = 'ytp-menuitem-label';
+  speedRowLabel.textContent = 'Tốc độ phát';
+  const speedRowContent = createMockElement('div');
+  speedRowContent.className = 'ytp-menuitem-content';
+  speedRowContent.textContent = 'Chuẩn';
+  speedRow.appendChild(speedRowLabel);
+  speedRow.appendChild(speedRowContent);
+  mainPanelMenu.appendChild(speedRow);
+  mainPanel.appendChild(mainPanelMenu);
+
+  const speedPanel = createMockElement('div');
+  speedPanel.className = 'ytp-panel';
+  const speedHeader = createMockElement('div');
+  speedHeader.className = 'ytp-panel-header';
+  const speedTitle = createMockElement('div');
+  speedTitle.className = 'ytp-panel-title';
+  speedTitle.textContent = 'Tốc độ phát';
+  speedHeader.appendChild(speedTitle);
+  const speedPanelMenu = createMockElement('div');
+  speedPanelMenu.className = 'ytp-panel-menu';
+
+  for (const lbl of ['0.25', '0.5', '0.75', 'Chuẩn', '1.25', '1.5', '1.75', '2']) {
+    const item = createMockElement('div');
+    item.className = 'ytp-menuitem';
+    item.setAttribute('role', 'menuitemradio');
+    item.setAttribute('aria-checked', lbl === 'Chuẩn' ? 'true' : 'false');
+    const l = createMockElement('div');
+    l.className = 'ytp-menuitem-label';
+    l.textContent = lbl;
+    item.appendChild(l);
+    speedPanelMenu.appendChild(item);
+  }
+  speedPanel.appendChild(speedHeader);
+  speedPanel.appendChild(speedPanelMenu);
+
+  settingsMenu.appendChild(mainPanel);
+  settingsMenu.appendChild(speedPanel);
+  player.appendChild(video);
+  player.appendChild(settingsBtn);
+  player.appendChild(settingsMenu);
+  document.body.appendChild(player);
+
+  const onChangedListeners = [];
+  const onMessageListeners = [];
+  const syncStorage = createMockStorageArea({ speed: 1.0, rememberSpeed: true }, onChangedListeners, 'sync');
+
+  const speedObservers = [];
+  class MockMutationObserver {
+    constructor(cb) { this.cb = cb; this.observeCalls = 0; this.disconnectCalls = 0; this.lastOpts = null; speedObservers.push(this); }
+    observe(target, opts) { this.observeCalls++; this.lastOpts = opts; }
+    disconnect() { this.disconnectCalls++; }
+  }
+
+  const context = {
+    console,
+    document,
+    MutationObserver: MockMutationObserver,
+    setTimeout,
+    clearTimeout,
+    queueMicrotask,
+    requestAnimationFrame: (fn) => fn(),
+    addEventListener: winEvents.addEventListener.bind(winEvents),
+    dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
+    chrome: {
+      runtime: {
+        lastError: null,
+        onMessage: { addListener: (fn) => onMessageListeners.push(fn) }
+      },
+      storage: {
+        sync: syncStorage,
+        onChanged: { addListener: (fn) => onChangedListeners.push(fn) }
+      }
+    }
+  };
+  context.window = context;
+
+  const code = fs.readFileSync(path.join(ROOT, 'src/speed-controller.js'), 'utf8');
+  vm.runInNewContext(code, context);
+
+  // Verify settingsObserver does NOT observe attributes (prevents animation lag/freeze) and disconnects during DOM writes
+  const settingsObs = speedObservers[0];
+  assert.ok(settingsObs.lastOpts && !settingsObs.lastOpts.attributes, 'settingsObserver must NOT watch style/class attributes');
+  assert.ok(settingsObs.disconnectCalls >= 1, 'settingsObserver must disconnect while mutating settings DOM');
+
+  // Verify ONE single unified 8x speed control replaced the native speed menu while preserving .ytp-panel-header
+  assert.ok(speedPanelMenu.classList.contains('ytp-ext-native-speed-hidden'), 'Native speed menu must be hidden to avoid duplicate sliders');
+  assert.ok(!speedHeader.classList.contains('ytp-ext-native-speed-hidden'), 'Panel header with Back button must stay visible');
+  const unified = speedPanel.querySelector('.ytp-ext-unified-speed');
+  assert.ok(unified, 'Unified single-slider speed control must be mounted');
+  assert.strictEqual(unified.querySelectorAll('.ytp-ext-unified-slider').length, 1, 'Must render exactly ONE slider');
+  const chips = unified.querySelectorAll('.ytp-ext-unified-chip');
+  assert.strictEqual(chips.length, 8, 'Should render 8 preset chips (0.5x -> 8x)');
+
+  // Click the '8x' chip inside Settings -> Playback speed
+  const chip8x = chips[chips.length - 1];
+  assert.strictEqual(chip8x.textContent, '8x');
+  chip8x.click();
+  assert.strictEqual(video.playbackRate, 8);
+  assert.strictEqual(video.preservesPitch, true);
+  assert.ok(chip8x.classList.contains('is-active'));
+  assert.strictEqual(unified.querySelector('.ytp-ext-unified-readout').textContent, '8x');
+  assert.strictEqual(speedRowContent.textContent, '8x', 'Main settings row should display 8x');
+
+  // Simulate YouTube resetting playbackRate on loadedmetadata -> ratechange should re-assert 8x
+  video.dispatchEvent({ type: 'loadedmetadata' });
+  video.playbackRate = 1.0;
+  video.dispatchEvent({ type: 'ratechange' });
+  assert.strictEqual(video.playbackRate, 8, 'Speed > 2x must be re-asserted after ratechange');
+
+  // Click circle '-' and '+' buttons
+  const circleBtns = unified.querySelectorAll('.ytp-ext-unified-circle-btn');
+  circleBtns[0].click();
+  assert.strictEqual(video.playbackRate, 7.75);
+  circleBtns[1].click();
+  assert.strictEqual(video.playbackRate, 8);
+
+  // Send SET_SPEED = 4 via popup runtime message
+  onMessageListeners.forEach((fn) => fn({ type: 'SET_SPEED', speed: 4 }));
+  assert.strictEqual(video.playbackRate, 4);
+  assert.strictEqual(unified.querySelector('.ytp-ext-unified-readout').textContent, '4x');
+
+  // Send SET_SPEED = 8 before shortcut checks
+  onMessageListeners.forEach((fn) => fn({ type: 'SET_SPEED', speed: 8 }));
+  assert.strictEqual(video.playbackRate, 8);
+
+  // Keyboard shortcuts: '[' decreases by 0.25, ']' increases, '\' toggles to 1x and back
+  document.dispatchEvent({ type: 'keydown', key: '[' });
+  assert.strictEqual(video.playbackRate, 7.75);
+  document.dispatchEvent({ type: 'keydown', key: ']' });
+  assert.strictEqual(video.playbackRate, 8);
+  document.dispatchEvent({ type: 'keydown', key: '\\' });
+  assert.strictEqual(video.playbackRate, 1);
+  document.dispatchEvent({ type: 'keydown', key: '\\' });
+  assert.strictEqual(video.playbackRate, 8);
+
+  // Shortcuts inside <input> must be ignored
+  const inputTarget = createMockElement('input');
+  document.dispatchEvent({ type: 'keydown', key: '[', target: inputTarget });
+  assert.strictEqual(video.playbackRate, 8, 'Keydown inside <input> must be ignored');
+
+  // Verify ytp-ext-ad-ended immediately restores user speed after any fallback ad skip
+  video.playbackRate = 16;
+  winEvents.dispatchEvent({ type: 'ytp-ext-ad-ended' });
+  assert.strictEqual(video.playbackRate, 8, 'ytp-ext-ad-ended must restore user speed immediately');
+
+  console.log('[PASS] Runtime integration test: speed-controller.js');
+}
+
+async function testBackgroundRuntime() {
+  const onChangedListeners = [];
+  const syncStorage = createMockStorageArea({}, onChangedListeners, 'sync');
+  const localStorageArea = createMockStorageArea({}, onChangedListeners, 'local');
+  const sessionStorageArea = createMockStorageArea({}, onChangedListeners, 'session');
+
+  const lifecycle = {
+    onInstalled: [],
+    onStartup: [],
+    onRemoved: [],
+    onUpdated: [],
+    onMessage: []
+  };
+  const dnrState = { enabled: [] };
+  const badges = new Map();
+
+  const context = {
+    console,
+    Map,
+    Set,
+    chrome: {
+      storage: {
+        sync: syncStorage,
+        local: localStorageArea,
+        session: sessionStorageArea,
+        onChanged: { addListener: (fn) => onChangedListeners.push(fn) }
+      },
+      declarativeNetRequest: {
+        async updateEnabledRulesets({ enableRulesetIds = [], disableRulesetIds = [] }) {
+          for (const id of disableRulesetIds) {
+            dnrState.enabled = dnrState.enabled.filter((x) => x !== id);
+          }
+          for (const id of enableRulesetIds) {
+            if (!dnrState.enabled.includes(id)) dnrState.enabled.push(id);
+          }
+        }
+      },
+      action: {
+        async setBadgeBackgroundColor() {},
+        async setBadgeText({ tabId, text }) { badges.set(tabId, text); }
+      },
+      tabs: {
+        onRemoved: { addListener: (fn) => lifecycle.onRemoved.push(fn) },
+        onUpdated: { addListener: (fn) => lifecycle.onUpdated.push(fn) },
+        async query() { return [{ id: 42 }]; }
+      },
+      runtime: {
+        onInstalled: { addListener: (fn) => lifecycle.onInstalled.push(fn) },
+        onStartup: { addListener: (fn) => lifecycle.onStartup.push(fn) },
+        onMessage: { addListener: (fn) => lifecycle.onMessage.push(fn) }
+      }
+    }
+  };
+
+  const code = fs.readFileSync(path.join(ROOT, 'background.js'), 'utf8');
+  vm.runInNewContext(code, context);
+
+  // 1. Trigger onInstalled
+  for (const fn of lifecycle.onInstalled) await fn();
+  assert.strictEqual(syncStorage._store.logoText, 'Premium');
+  assert.strictEqual(syncStorage._store.adblockEnabled, true);
+  assert.deepStrictEqual(dnrState.enabled, ['youtube_ads_rules']);
+
+  // Helper to send message
+  function sendMessage(msg, sender = {}) {
+    return new Promise((resolve) => {
+      for (const fn of lifecycle.onMessage) {
+        const isAsync = fn(msg, sender, resolve);
+        if (isAsync) return;
+      }
+      resolve(undefined);
+    });
+  }
+
+  // 2. AD_BLOCKED_EVENT -> updates session storage, local storage, badge
+  const adRes = await sendMessage({ type: 'AD_BLOCKED_EVENT', count: 3 }, { tab: { id: 42 } });
+  assert.strictEqual(adRes.totalBlocked, 3);
+  assert.strictEqual(sessionStorageArea._store.tabCounts['42'], 3);
+  assert.strictEqual(localStorageArea._store.blockedCount, 3);
+  assert.strictEqual(badges.get(42), '3');
+
+  // 3. GET_STATS returns persisted per-tab & total counts
+  const stats = await sendMessage({ type: 'GET_STATS', tabId: 42 });
+  assert.strictEqual(stats.tabBlocked, 3);
+  assert.strictEqual(stats.totalBlocked, 3);
+
+  // 4. Toggle adblockEnabled off -> disables DNR ruleset
+  await syncStorage.set({ adblockEnabled: false });
+  assert.deepStrictEqual(dnrState.enabled, []);
+
+  console.log('[PASS] Runtime integration test: background.js');
+}
+
+async function main() {
+  runSyntaxChecks();
+  runManifestAndDnrChecks();
+  runTrustedTypesAudit();
+  runUnitTests();
+  await testPageAdblockRuntime();
+  testLogoReplacerRuntime();
+  testSpeedControllerRuntime();
+  await testBackgroundRuntime();
+  console.log('ALL CHECKS PASSED');
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

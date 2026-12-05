@@ -1,0 +1,23 @@
+# Build outputs, Chrome DNR cache & packaged artifacts
+_metadata/
+release/
+dist/
+*.crx
+*.zip
+
+# Private signing keys (NEVER commit)
+*.pem
+
+# Dependencies & caches
+node_modules/
+npm-debug.log*
+*.log
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
