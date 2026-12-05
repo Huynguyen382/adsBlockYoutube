@@ -1,77 +1,147 @@
 package com.ytpremium.shield
 
 import android.Manifest
-import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.PictureInPictureParams
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.graphics.Bitmap
 import android.graphics.Color
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
-import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import androidx.media3.ui.PlayerView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import coil.load
+import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
-import org.json.JSONObject
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
+@OptIn(UnstableApi::class)
 class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: ShieldPreferences
-    private lateinit var mainContentArea: FrameLayout
-    private lateinit var webView: BgPlayWebView
-    private lateinit var browseWebView: BgPlayWebView
+    private lateinit var repository: YouTubeRepository
+
+    // Top bar & browsing UI
+    private lateinit var topBar: LinearLayout
+    private lateinit var brandRow: LinearLayout
+    private lateinit var ivOfficialPremium: ImageView
+    private lateinit var tvCustomLogo: TextView
+    private lateinit var searchBarRow: LinearLayout
+    private lateinit var etSearch: EditText
+    private lateinit var btnSearchOpen: ImageButton
+    private lateinit var btnSearchBack: ImageButton
+    private lateinit var btnSearchSubmit: ImageButton
+    private lateinit var btnSettings: ImageButton
+    private lateinit var viewSignedInDot: View
+
+    private lateinit var browseContainer: LinearLayout
+    private lateinit var swipeRefresh: SwipeRefreshLayout
+    private lateinit var rvFeed: RecyclerView
+    private lateinit var tvEmptyState: TextView
+    private lateinit var btnEmptyAction: Button
+    private lateinit var bottomNav: BottomNavigationView
+
+    // Native Miniplayer bar
     private lateinit var miniPlayerBar: LinearLayout
-    private lateinit var miniPlayerVideoSlot: FrameLayout
-    private lateinit var miniPlayerInfo: LinearLayout
+    private lateinit var ivMiniThumb: ImageView
     private lateinit var tvMiniTitle: TextView
-    private lateinit var tvMiniAuthor: TextView
+    private lateinit var tvMiniChannel: TextView
     private lateinit var btnMiniPlayPause: ImageButton
     private lateinit var btnMiniClose: ImageButton
-    private lateinit var fullscreenContainer: FrameLayout
 
-    private var shieldJsSource: String = ""
-    private var documentStartSupported: Boolean = false
-    private var browseWebViewInitialized: Boolean = false
-    private var isMiniplayerActive: Boolean = false
-    private var customFullscreenView: View? = null
-    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    // Native Watch Overlay (PlayerView + Related Videos)
+    private lateinit var watchOverlay: LinearLayout
+    private lateinit var playerFrame: FrameLayout
+    private lateinit var playerView: PlayerView
+    private lateinit var playerLoading: ProgressBar
+    private lateinit var watchDetailsContainer: LinearLayout
+    private lateinit var tvWatchTitle: TextView
+    private lateinit var tvWatchMeta: TextView
+    private lateinit var rvRelated: RecyclerView
 
-    private var currentTitle: String = "YouTube Premium"
-    private var currentAuthor: String = "YouTube"
-    private var isMediaPlaying: Boolean = false
+    // On-video integrated controls
+    private lateinit var playerTopOverlay: LinearLayout
+    private lateinit var btnPlayerMinimize: ImageButton
+    private lateinit var btnPlayerSpeed: TextView
+    private lateinit var btnPlayerQuality: TextView
+    private lateinit var btnPlayerPip: ImageButton
+    private lateinit var btnPlayerFullscreen: ImageButton
+
+    private lateinit var feedAdapter: VideoAdapter
+    private lateinit var relatedAdapter: VideoAdapter
+
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
+
+    private var currentTabId: Int = R.id.nav_home
+    private var activeSearchQuery: String? = null
+    private var currentPlayback: ExtractedPlayback? = null
+    private var currentQuality: QualityOption? = null
+    private var isWatchExpanded: Boolean = false
+    private var isFullscreenVideo: Boolean = false
+    private var loadFeedJob: Job? = null
+    private var loadVideoJob: Job? = null
 
     private val notificationPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* Optional */ }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* optional */ }
+
+    private val loginLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+                updateSignedInIndicator()
+                loadCurrentTab()
+            }
+        }
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            btnMiniPlayPause.setImageResource(
+                if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+            )
+            updateAutoPipParams(isPlaying)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -87,30 +157,67 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(R.layout.activity_main)
 
-        prefs = ShieldPreferences(this)
-        mainContentArea = findViewById(R.id.mainContentArea)
-        webView = findViewById(R.id.webView)
-        browseWebView = findViewById(R.id.browseWebView)
+        val app = application as ShieldApp
+        prefs = app.prefs
+        repository = app.repository
+
+        bindViews()
+        setupTopBar()
+        setupFeedAndNav()
+        setupWatchAndMiniplayer()
+        setupBackNavigation()
+        requestNotificationPermissionIfNeeded()
+        updateBrandLogo()
+        updateSignedInIndicator()
+
+        connectMediaSessionService()
+        loadCurrentTab()
+
+        handleIncomingIntent(intent)
+    }
+
+    private fun bindViews() {
+        topBar = findViewById(R.id.topBar)
+        brandRow = findViewById(R.id.brandRow)
+        ivOfficialPremium = findViewById(R.id.ivOfficialPremium)
+        tvCustomLogo = findViewById(R.id.tvCustomLogo)
+        searchBarRow = findViewById(R.id.searchBarRow)
+        etSearch = findViewById(R.id.etSearch)
+        btnSearchOpen = findViewById(R.id.btnSearchOpen)
+        btnSearchBack = findViewById(R.id.btnSearchBack)
+        btnSearchSubmit = findViewById(R.id.btnSearchSubmit)
+        btnSettings = findViewById(R.id.btnSettings)
+        viewSignedInDot = findViewById(R.id.viewSignedInDot)
+
+        browseContainer = findViewById(R.id.browseContainer)
+        swipeRefresh = findViewById(R.id.swipeRefresh)
+        rvFeed = findViewById(R.id.rvFeed)
+        tvEmptyState = findViewById(R.id.tvEmptyState)
+        btnEmptyAction = findViewById(R.id.btnEmptyAction)
+        bottomNav = findViewById(R.id.bottomNav)
+
         miniPlayerBar = findViewById(R.id.miniPlayerBar)
-        miniPlayerVideoSlot = findViewById(R.id.miniPlayerVideoSlot)
-        miniPlayerInfo = findViewById(R.id.miniPlayerInfo)
+        ivMiniThumb = findViewById(R.id.ivMiniThumb)
         tvMiniTitle = findViewById(R.id.tvMiniTitle)
-        tvMiniAuthor = findViewById(R.id.tvMiniAuthor)
+        tvMiniChannel = findViewById(R.id.tvMiniChannel)
         btnMiniPlayPause = findViewById(R.id.btnMiniPlayPause)
         btnMiniClose = findViewById(R.id.btnMiniClose)
-        fullscreenContainer = findViewById(R.id.fullscreenContainer)
 
-        shieldJsSource = assets.open("yt_shield.js").bufferedReader().use { it.readText() }
-        documentStartSupported = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        watchOverlay = findViewById(R.id.watchOverlay)
+        playerFrame = findViewById(R.id.playerFrame)
+        playerView = findViewById(R.id.playerView)
+        playerLoading = findViewById(R.id.playerLoading)
+        watchDetailsContainer = findViewById(R.id.watchDetailsContainer)
+        tvWatchTitle = findViewById(R.id.tvWatchTitle)
+        tvWatchMeta = findViewById(R.id.tvWatchMeta)
+        rvRelated = findViewById(R.id.rvRelated)
 
-        requestNotificationPermissionIfNeeded()
-        setupPrimaryWebView()
-        setupMiniplayerControls()
-        setupBackNavigation()
-        setupMediaServiceBridge()
-
-        val initialUrl = extractYouTubeUrl(intent) ?: MOBILE_YOUTUBE_URL
-        webView.loadUrl(initialUrl)
+        playerTopOverlay = findViewById(R.id.playerTopOverlay)
+        btnPlayerMinimize = findViewById(R.id.btnPlayerMinimize)
+        btnPlayerSpeed = findViewById(R.id.btnPlayerSpeed)
+        btnPlayerQuality = findViewById(R.id.btnPlayerQuality)
+        btnPlayerPip = findViewById(R.id.btnPlayerPip)
+        btnPlayerFullscreen = findViewById(R.id.btnPlayerFullscreen)
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -123,322 +230,333 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun configureCommonWebView(target: BgPlayWebView) {
-        target.bgPlayEnabled = prefs.bgPlayEnabled
-        target.setBackgroundColor(Color.parseColor("#0F0F0F"))
-
-        target.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            mediaPlaybackRequiresUserGesture = false
-            allowFileAccess = false
-            allowContentAccess = true
-            useWideViewPort = true
-            loadWithOverviewMode = true
-            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            cacheMode = WebSettings.LOAD_DEFAULT
-            javaScriptCanOpenWindowsAutomatically = true
-            userAgentString = cleanUserAgentForGoogleLogin(userAgentString)
-        }
-
-        CookieManager.getInstance().apply {
-            setAcceptCookie(true)
-            setAcceptThirdPartyCookies(target, true)
-        }
-
-        target.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
-
-        if (documentStartSupported) {
-            WebViewCompat.addDocumentStartJavaScript(
-                target,
-                shieldJsSource,
-                setOf(
-                    "https://m.youtube.com",
-                    "https://www.youtube.com",
-                    "https://music.youtube.com",
-                    "https://youtube.com"
-                )
-            )
-        }
-    }
-
-    private fun setupPrimaryWebView() {
-        configureCommonWebView(webView)
-
-        webView.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): WebResourceResponse? {
-                if (prefs.adblockEnabled) {
-                    val url = request?.url?.toString()
-                    if (AdBlockInterceptor.shouldBlockUrl(url)) {
-                        prefs.incrementBlocked(1)
-                        return AdBlockInterceptor.emptyBlockedResponse()
-                    }
+    private fun connectMediaSessionService() {
+        val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
+        val future = MediaController.Builder(this, token).buildAsync()
+        controllerFuture = future
+        future.addListener(
+            {
+                try {
+                    val controller = future.get()
+                    mediaController = controller
+                    playerView.player = PlaybackService.sharedPlayer ?: controller
+                    controller.addListener(playerListener)
+                    applySpeedToPlayer(prefs.playbackSpeed)
+                } catch (_: Exception) {
                 }
-                return super.shouldInterceptRequest(view, request)
-            }
-
-            override fun shouldOverrideUrlLoading(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): Boolean {
-                val uri = request?.url ?: return false
-                val scheme = uri.scheme?.lowercase().orEmpty()
-                val rawUrl = uri.toString()
-
-                if (isOpenAppRedirect(scheme, rawUrl)) return true
-
-                val host = uri.host?.lowercase().orEmpty()
-                if (isAllowedInWebViewHost(host)) return false
-
-                if (scheme == "http" || scheme == "https") {
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    } catch (_: Exception) {
-                    }
-                }
-                return true
-            }
-
-            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                super.onPageStarted(view, url, favicon)
-                if (!documentStartSupported && view != null && isYouTubePageUrl(url)) {
-                    view.evaluateJavascript(shieldJsSource, null)
-                }
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                CookieManager.getInstance().flush()
-                if (isYouTubePageUrl(url)) {
-                    pushConfigToWebView(webView)
-                    if (isMiniplayerActive || isInPictureInPictureMode) {
-                        setWebViewVideoOnlyMode(true)
-                    }
-                }
-            }
-        }
-
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                if (view == null) return
-                if (customFullscreenView != null) {
-                    callback?.onCustomViewHidden()
-                    return
-                }
-                if (isMiniplayerActive) {
-                    expandMiniplayer()
-                }
-                customFullscreenView = view
-                customViewCallback = callback
-                fullscreenContainer.addView(
-                    view,
-                    FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT
-                    )
-                )
-                fullscreenContainer.visibility = View.VISIBLE
-                mainContentArea.visibility = View.GONE
-                setSystemBarsVisible(false)
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            }
-
-            override fun onHideCustomView() {
-                exitFullscreenVideo()
-            }
-        }
-    }
-
-    private fun ensureBrowseWebViewInitialized() {
-        if (browseWebViewInitialized) return
-        browseWebViewInitialized = true
-        configureCommonWebView(browseWebView)
-
-        browseWebView.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): WebResourceResponse? {
-                if (prefs.adblockEnabled) {
-                    val url = request?.url?.toString()
-                    if (AdBlockInterceptor.shouldBlockUrl(url)) {
-                        prefs.incrementBlocked(1)
-                        return AdBlockInterceptor.emptyBlockedResponse()
-                    }
-                }
-                return super.shouldInterceptRequest(view, request)
-            }
-
-            override fun shouldOverrideUrlLoading(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): Boolean {
-                val uri = request?.url ?: return false
-                val scheme = uri.scheme?.lowercase().orEmpty()
-                val rawUrl = uri.toString()
-
-                if (isOpenAppRedirect(scheme, rawUrl)) return true
-
-                // If user taps a video while browsing in miniplayer mode, open it in main full-screen player!
-                if (isMiniplayerActive && isWatchOrShortsUrl(rawUrl)) {
-                    runOnUiThread {
-                        expandMiniplayer()
-                        webView.loadUrl(rawUrl)
-                    }
-                    return true
-                }
-
-                val host = uri.host?.lowercase().orEmpty()
-                if (isAllowedInWebViewHost(host)) return false
-
-                if (scheme == "http" || scheme == "https") {
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    } catch (_: Exception) {
-                    }
-                }
-                return true
-            }
-
-            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-                super.doUpdateVisitedHistory(view, url, isReload)
-                // Catch SPA navigation inside m.youtube.com when user clicks a video card in browseWebView
-                if (isMiniplayerActive && !isReload && isWatchOrShortsUrl(url)) {
-                    runOnUiThread {
-                        if (browseWebView.canGoBack()) {
-                            browseWebView.goBack()
-                        }
-                        expandMiniplayer()
-                        webView.loadUrl(url!!)
-                    }
-                }
-            }
-
-            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                super.onPageStarted(view, url, favicon)
-                if (!documentStartSupported && view != null && isYouTubePageUrl(url)) {
-                    view.evaluateJavascript(shieldJsSource, null)
-                }
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                if (isYouTubePageUrl(url)) {
-                    pushConfigToWebView(browseWebView)
-                }
-            }
-        }
-    }
-
-    private fun setupMiniplayerControls() {
-        miniPlayerInfo.setOnClickListener {
-            expandMiniplayer()
-        }
-        miniPlayerVideoSlot.setOnClickListener {
-            expandMiniplayer()
-        }
-        btnMiniPlayPause.setOnClickListener {
-            val cmd = if (isMediaPlaying) "pause" else "play"
-            webView.evaluateJavascript("window.__ytpAndroidControl && window.__ytpAndroidControl('$cmd');", null)
-        }
-        btnMiniClose.setOnClickListener {
-            closeMiniplayerAndKeepBrowse()
-        }
-    }
-
-    private fun enterMiniplayer(openSearch: Boolean = false) {
-        if (isMiniplayerActive || isInPictureInPictureMode) return
-        if (customFullscreenView != null) {
-            exitFullscreenVideo()
-        }
-
-        ensureBrowseWebViewInitialized()
-        isMiniplayerActive = true
-
-        // Reparent primary webView into the 120dp x 68dp miniplayer slot without reloading or pausing video!
-        (webView.parent as? ViewGroup)?.removeView(webView)
-        miniPlayerVideoSlot.removeAllViews()
-        miniPlayerVideoSlot.addView(
-            webView,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
+            },
+            MoreExecutors.directExecutor()
         )
-        setWebViewVideoOnlyMode(true)
-        updateMiniplayerBarUi()
-        miniPlayerBar.visibility = View.VISIBLE
+    }
 
-        browseWebView.visibility = View.VISIBLE
-        val targetBrowseUrl = if (openSearch) {
-            "$MOBILE_YOUTUBE_URL/results?search_query="
+    private fun setupTopBar() {
+        btnSearchOpen.setOnClickListener {
+            brandRow.visibility = View.GONE
+            searchBarRow.visibility = View.VISIBLE
+            etSearch.requestFocus()
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(etSearch, InputMethodManager.SHOW_IMPLICIT)
+        }
+
+        btnSearchBack.setOnClickListener {
+            closeSearchBar(reloadHomeIfSearching = true)
+        }
+
+        val submitSearch = {
+            val q = etSearch.text?.toString()?.trim().orEmpty()
+            if (q.isNotEmpty()) {
+                hideKeyboard()
+                activeSearchQuery = q
+                if (isWatchExpanded) minimizeToMiniplayer()
+                loadSearchResults(q)
+            }
+        }
+
+        btnSearchSubmit.setOnClickListener { submitSearch() }
+        etSearch.setOnEditorActionListener { _, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH ||
+                (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+            ) {
+                submitSearch()
+                true
+            } else {
+                false
+            }
+        }
+
+        btnSettings.setOnClickListener {
+            showSettingsBottomSheet()
+        }
+    }
+
+    private fun closeSearchBar(reloadHomeIfSearching: Boolean) {
+        hideKeyboard()
+        searchBarRow.visibility = View.GONE
+        brandRow.visibility = View.VISIBLE
+        etSearch.setText("")
+        if (reloadHomeIfSearching && activeSearchQuery != null) {
+            activeSearchQuery = null
+            loadCurrentTab()
+        }
+    }
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(etSearch.windowToken, 0)
+    }
+
+    private fun updateBrandLogo() {
+        val text = prefs.logoText
+        if (text == ShieldPreferences.DEFAULT_LOGO_TEXT) {
+            ivOfficialPremium.visibility = View.VISIBLE
+            tvCustomLogo.visibility = View.GONE
         } else {
-            MOBILE_YOUTUBE_URL
-        }
-        val currentBrowseUrl = browseWebView.url.orEmpty()
-        if (currentBrowseUrl.isBlank() || isWatchOrShortsUrl(currentBrowseUrl) || openSearch) {
-            browseWebView.loadUrl(targetBrowseUrl)
+            ivOfficialPremium.visibility = View.GONE
+            tvCustomLogo.visibility = View.VISIBLE
+            tvCustomLogo.text = text
         }
     }
 
-    private fun expandMiniplayer() {
-        if (!isMiniplayerActive) return
-        isMiniplayerActive = false
+    private fun updateSignedInIndicator() {
+        viewSignedInDot.visibility = if (prefs.isSignedIn) View.VISIBLE else View.GONE
+    }
 
+    private fun setupFeedAndNav() {
+        feedAdapter = VideoAdapter { item -> openVideo(item) }
+        rvFeed.layoutManager = LinearLayoutManager(this)
+        rvFeed.adapter = feedAdapter
+
+        relatedAdapter = VideoAdapter { item -> openVideo(item) }
+        rvRelated.layoutManager = LinearLayoutManager(this)
+        rvRelated.adapter = relatedAdapter
+
+        swipeRefresh.setColorSchemeColors(Color.parseColor("#FF0000"))
+        swipeRefresh.setProgressBackgroundColorSchemeColor(Color.parseColor("#242424"))
+        swipeRefresh.setOnRefreshListener {
+            val q = activeSearchQuery
+            if (q != null) loadSearchResults(q) else loadCurrentTab()
+        }
+
+        bottomNav.setOnItemSelectedListener { item ->
+            activeSearchQuery = null
+            closeSearchBar(reloadHomeIfSearching = false)
+            currentTabId = item.itemId
+            loadCurrentTab()
+            true
+        }
+
+        btnEmptyAction.setOnClickListener {
+            if (!prefs.isSignedIn) {
+                loginLauncher.launch(Intent(this, GoogleLoginActivity::class.java))
+            } else {
+                loadCurrentTab()
+            }
+        }
+    }
+
+    private fun setupWatchAndMiniplayer() {
+        // Sync our on-video top bar (Minimize, Speed 4x, Quality, PiP, Fullscreen) with PlayerView's auto-hide controller!
+        playerView.setControllerVisibilityListener(
+            PlayerView.ControllerVisibilityListener { visibility ->
+                if (!isInPictureInPictureMode) {
+                    playerTopOverlay.visibility = visibility
+                }
+            }
+        )
+
+        btnPlayerMinimize.setOnClickListener {
+            if (isFullscreenVideo) {
+                setFullscreenMode(false)
+            } else {
+                minimizeToMiniplayer()
+            }
+        }
+
+        btnPlayerSpeed.text = ShieldPreferences.formatSpeed(prefs.playbackSpeed)
+        btnPlayerSpeed.setOnClickListener {
+            showInVideoSpeedBottomSheet()
+        }
+
+        btnPlayerQuality.setOnClickListener {
+            showQualityPickerDialog()
+        }
+
+        btnPlayerPip.setOnClickListener {
+            enterPipMode()
+        }
+
+        btnPlayerFullscreen.setOnClickListener {
+            setFullscreenMode(!isFullscreenVideo)
+        }
+
+        miniPlayerBar.setOnClickListener {
+            expandWatchOverlay()
+        }
+
+        btnMiniPlayPause.setOnClickListener {
+            val p = PlaybackService.sharedPlayer ?: mediaController ?: return@setOnClickListener
+            if (p.isPlaying) p.pause() else p.play()
+        }
+
+        btnMiniClose.setOnClickListener {
+            val p = PlaybackService.sharedPlayer ?: mediaController
+            p?.pause()
+            p?.clearMediaItems()
+            currentPlayback = null
+            miniPlayerBar.visibility = View.GONE
+            watchOverlay.visibility = View.GONE
+            isWatchExpanded = false
+            updateAutoPipParams(false)
+        }
+    }
+
+    private fun loadCurrentTab() {
+        loadFeedJob?.cancel()
+        swipeRefresh.isRefreshing = true
+        tvEmptyState.visibility = View.GONE
+        btnEmptyAction.visibility = View.GONE
+
+        loadFeedJob = lifecycleScope.launch {
+            val videos = try {
+                when (currentTabId) {
+                    R.id.nav_subscriptions -> repository.getSubscriptionsFeed()
+                    R.id.nav_history -> repository.getHistoryFeed()
+                    else -> repository.getHomeFeed()
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+
+            swipeRefresh.isRefreshing = false
+            feedAdapter.submitList(videos)
+
+            if (videos.isEmpty()) {
+                tvEmptyState.visibility = View.VISIBLE
+                if (currentTabId == R.id.nav_subscriptions && !prefs.isSignedIn) {
+                    tvEmptyState.text = "Đăng nhập tài khoản Google để xem danh sách Kênh đăng ký và Đề xuất cá nhân hóa."
+                    btnEmptyAction.text = "Đăng nhập Google"
+                    btnEmptyAction.visibility = View.VISIBLE
+                } else {
+                    tvEmptyState.text = "Chưa có video nào ở mục này."
+                    btnEmptyAction.text = "Tải lại"
+                    btnEmptyAction.visibility = View.VISIBLE
+                }
+            }
+        }
+    }
+
+    private fun loadSearchResults(query: String) {
+        loadFeedJob?.cancel()
+        swipeRefresh.isRefreshing = true
+        tvEmptyState.visibility = View.GONE
+        btnEmptyAction.visibility = View.GONE
+
+        loadFeedJob = lifecycleScope.launch {
+            val videos = try {
+                repository.search(query)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            swipeRefresh.isRefreshing = false
+            feedAdapter.submitList(videos)
+            if (videos.isEmpty()) {
+                tvEmptyState.text = "Không tìm thấy kết quả cho \"$query\""
+                tvEmptyState.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun openVideo(item: VideoItem) {
+        prefs.recordLocalHistory(item)
+        expandWatchOverlay()
+
+        tvWatchTitle.text = item.title
+        tvWatchMeta.text = listOf(item.channelName, item.metaText).filter { it.isNotBlank() }.joinToString(" • ")
+        tvMiniTitle.text = item.title
+        tvMiniChannel.text = item.channelName
+        ivMiniThumb.load(item.thumbnailUrl) { crossfade(true) }
+
+        playerLoading.visibility = View.VISIBLE
+        relatedAdapter.submitList(emptyList())
+
+        loadVideoJob?.cancel()
+        loadVideoJob = lifecycleScope.launch {
+            try {
+                val extracted = repository.extractPlayback(item.videoId)
+                currentPlayback = extracted
+                val chosenQuality = pickPreferredQuality(extracted.qualities, prefs.preferredQualityHeight)
+                currentQuality = chosenQuality
+
+                tvWatchTitle.text = extracted.title
+                tvWatchMeta.text = listOf(extracted.channelName, extracted.viewCountText)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" • ")
+                tvMiniTitle.text = extracted.title
+                tvMiniChannel.text = extracted.channelName
+                ivMiniThumb.load(extracted.thumbnailUrl) { crossfade(true) }
+                btnPlayerQuality.text = chosenQuality?.label ?: "Auto"
+                relatedAdapter.submitList(extracted.relatedVideos)
+
+                val exo = PlaybackService.sharedPlayer
+                if (exo != null) {
+                    playerView.player = exo
+                    PlaybackService.playExtracted(exo, extracted, chosenQuality, prefs.playbackSpeed, 0L)
+                } else {
+                    Toast.makeText(this@MainActivity, "Đang khởi tạo trình phát, vui lòng thử lại...", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Không thể tải luồng video (${e.message ?: "lỗi mạng"})",
+                    Toast.LENGTH_LONG
+                ).show()
+            } finally {
+                playerLoading.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun pickPreferredQuality(options: List<QualityOption>, preferredHeight: Int): QualityOption? {
+        if (options.isEmpty()) return null
+        return options.firstOrNull { it.height <= preferredHeight } ?: options.last()
+    }
+
+    private fun expandWatchOverlay() {
+        isWatchExpanded = true
         miniPlayerBar.visibility = View.GONE
-        browseWebView.visibility = View.GONE
+        watchOverlay.visibility = View.VISIBLE
+        browseContainer.visibility = View.GONE
+        btnPlayerSpeed.text = ShieldPreferences.formatSpeed(prefs.playbackSpeed)
+    }
 
-        (webView.parent as? ViewGroup)?.removeView(webView)
-        mainContentArea.addView(
-            webView,
-            0,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        )
-        if (!isInPictureInPictureMode) {
-            setWebViewVideoOnlyMode(false)
+    private fun minimizeToMiniplayer() {
+        if (isFullscreenVideo) setFullscreenMode(false)
+        isWatchExpanded = false
+        watchOverlay.visibility = View.GONE
+        browseContainer.visibility = View.VISIBLE
+        if (currentPlayback != null || PlaybackService.sharedPlayer?.mediaItemCount ?: 0 > 0) {
+            miniPlayerBar.visibility = View.VISIBLE
         }
     }
 
-    private fun closeMiniplayerAndKeepBrowse() {
-        if (!isMiniplayerActive) return
-        val browseUrl = browseWebView.url?.takeIf { isYouTubePageUrl(it) } ?: MOBILE_YOUTUBE_URL
-        webView.evaluateJavascript("window.__ytpAndroidControl && window.__ytpAndroidControl('pause');", null)
-        expandMiniplayer()
-        webView.loadUrl(browseUrl)
-    }
-
-    private fun updateMiniplayerBarUi() {
-        tvMiniTitle.text = currentTitle
-        tvMiniAuthor.text = currentAuthor
-        btnMiniPlayPause.setImageResource(
-            if (isMediaPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-        )
-    }
-
-    private fun setWebViewVideoOnlyMode(enabled: Boolean) {
-        webView.evaluateJavascript(
-            "window.__ytpAndroidSetVideoOnlyMode && window.__ytpAndroidSetVideoOnlyMode($enabled);",
-            null
-        )
-    }
-
-    private fun exitFullscreenVideo() {
-        val view = customFullscreenView ?: return
-        fullscreenContainer.removeView(view)
-        fullscreenContainer.visibility = View.GONE
-        customFullscreenView = null
-        customViewCallback?.onCustomViewHidden()
-        customViewCallback = null
-        mainContentArea.visibility = View.VISIBLE
-        setSystemBarsVisible(true)
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    private fun setFullscreenMode(fullscreen: Boolean) {
+        isFullscreenVideo = fullscreen
+        val lp = playerFrame.layoutParams as LinearLayout.LayoutParams
+        if (fullscreen) {
+            watchDetailsContainer.visibility = View.GONE
+            lp.height = LinearLayout.LayoutParams.MATCH_PARENT
+            lp.weight = 1f
+            playerFrame.layoutParams = lp
+            setSystemBarsVisible(false)
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            watchDetailsContainer.visibility = View.VISIBLE
+            lp.height = (resources.displayMetrics.widthPixels * 9) / 16
+            lp.weight = 0f
+            playerFrame.layoutParams = lp
+            setSystemBarsVisible(true)
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
     }
 
     private fun setSystemBarsVisible(visible: Boolean) {
@@ -452,114 +570,191 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showControlBottomSheet() {
+    private fun applySpeedToPlayer(speed: Float) {
+        val clean = ShieldPreferences.clampSpeed(speed)
+        prefs.playbackSpeed = clean
+        PlaybackService.sharedPlayer?.playbackParameters = PlaybackParameters(clean, 1.0f)
+        mediaController?.setPlaybackSpeed(clean)
+        btnPlayerSpeed.text = ShieldPreferences.formatSpeed(clean)
+        btnPlayerSpeed.isSelected = clean != 1.0f
+    }
+
+    private fun showInVideoSpeedBottomSheet() {
         val dialog = BottomSheetDialog(this, R.style.Theme_ShieldBottomSheet)
-        val sheetView = LayoutInflater.from(this).inflate(R.layout.dialog_controls, null)
-        dialog.setContentView(sheetView)
+        val view = LayoutInflater.from(this).inflate(R.layout.dialog_speed, null)
+        dialog.setContentView(view)
 
-        val tvSpeedValue = sheetView.findViewById<TextView>(R.id.tvSpeedValue)
-        val sliderSpeed = sheetView.findViewById<Slider>(R.id.sliderSpeed)
-        val switchAdblock = sheetView.findViewById<MaterialSwitch>(R.id.switchAdblock)
-        val switchBgPlay = sheetView.findViewById<MaterialSwitch>(R.id.switchBgPlay)
-        val switchLogo = sheetView.findViewById<MaterialSwitch>(R.id.switchLogo)
-        val etLogoText = sheetView.findViewById<EditText>(R.id.etLogoText)
-        val tvBlockedStats = sheetView.findViewById<TextView>(R.id.tvBlockedStats)
-        val btnApplyLogo = sheetView.findViewById<Button>(R.id.btnApplyLogo)
-        val btnEnterPip = sheetView.findViewById<Button>(R.id.btnEnterPip)
+        val tvSpeedBig = view.findViewById<TextView>(R.id.tvSpeedBig)
+        val slider = view.findViewById<Slider>(R.id.sliderVideoSpeed)
+        val btnDec = view.findViewById<Button>(R.id.btnSpeedDec)
+        val btnInc = view.findViewById<Button>(R.id.btnSpeedInc)
 
-        val presetButtons = listOf(
-            sheetView.findViewById<Button>(R.id.btnSpeed1) to 1.0f,
-            sheetView.findViewById<Button>(R.id.btnSpeed15) to 1.5f,
-            sheetView.findViewById<Button>(R.id.btnSpeed2) to 2.0f,
-            sheetView.findViewById<Button>(R.id.btnSpeed25) to 2.5f,
-            sheetView.findViewById<Button>(R.id.btnSpeed3) to 3.0f,
-            sheetView.findViewById<Button>(R.id.btnSpeed4) to 4.0f
+        val chips = listOf(
+            view.findViewById<Button>(R.id.chip05) to 0.5f,
+            view.findViewById<Button>(R.id.chip10) to 1.0f,
+            view.findViewById<Button>(R.id.chip15) to 1.5f,
+            view.findViewById<Button>(R.id.chip20) to 2.0f,
+            view.findViewById<Button>(R.id.chip25) to 2.5f,
+            view.findViewById<Button>(R.id.chip30) to 3.0f,
+            view.findViewById<Button>(R.id.chip35) to 3.5f,
+            view.findViewById<Button>(R.id.chip40) to 4.0f
         )
 
-        fun syncSpeedUi(speed: Float) {
-            val clean = ShieldPreferences.clampSpeed(speed)
-            tvSpeedValue.text = ShieldPreferences.formatSpeed(clean)
-            if (sliderSpeed.value != clean) {
-                sliderSpeed.value = clean
-            }
-            presetButtons.forEach { (btn, presetVal) ->
-                btn.isSelected = kotlin.math.abs(presetVal - clean) < 0.01f
-            }
+        fun refreshUi(sp: Float) {
+            val clean = ShieldPreferences.clampSpeed(sp)
+            tvSpeedBig.text = ShieldPreferences.formatSpeed(clean)
+            if (slider.value != clean) slider.value = clean
+            chips.forEach { (b, v) -> b.isSelected = kotlin.math.abs(v - clean) < 0.01f }
         }
 
-        syncSpeedUi(prefs.playbackSpeed)
-        switchAdblock.isChecked = prefs.adblockEnabled
-        switchBgPlay.isChecked = prefs.bgPlayEnabled
-        switchLogo.isChecked = prefs.logoEnabled
-        etLogoText.setText(prefs.logoText)
-        tvBlockedStats.text = "Đã chặn: ${prefs.blockedCount} quảng cáo"
+        refreshUi(prefs.playbackSpeed)
 
-        sliderSpeed.addOnChangeListener { _, value, fromUser ->
+        slider.addOnChangeListener { _, value, fromUser ->
             if (fromUser) {
-                prefs.playbackSpeed = value
-                syncSpeedUi(value)
-                pushConfigToAllWebViews()
+                applySpeedToPlayer(value)
+                refreshUi(value)
             }
         }
 
-        presetButtons.forEach { (btn, presetVal) ->
+        btnDec.setOnClickListener {
+            val next = ShieldPreferences.clampSpeed(prefs.playbackSpeed - ShieldPreferences.SPEED_STEP)
+            applySpeedToPlayer(next)
+            refreshUi(next)
+        }
+
+        btnInc.setOnClickListener {
+            val next = ShieldPreferences.clampSpeed(prefs.playbackSpeed + ShieldPreferences.SPEED_STEP)
+            applySpeedToPlayer(next)
+            refreshUi(next)
+        }
+
+        chips.forEach { (btn, preset) ->
             btn.setOnClickListener {
-                prefs.playbackSpeed = presetVal
-                syncSpeedUi(presetVal)
-                pushConfigToAllWebViews()
+                applySpeedToPlayer(preset)
+                refreshUi(preset)
             }
-        }
-
-        switchAdblock.setOnCheckedChangeListener { _, isChecked ->
-            prefs.adblockEnabled = isChecked
-            pushConfigToAllWebViews()
-        }
-
-        switchBgPlay.setOnCheckedChangeListener { _, isChecked ->
-            prefs.bgPlayEnabled = isChecked
-            webView.bgPlayEnabled = isChecked
-            browseWebView.bgPlayEnabled = isChecked
-            if (!isChecked) {
-                MediaPlaybackService.stop(this)
-            }
-            pushConfigToAllWebViews()
-        }
-
-        switchLogo.setOnCheckedChangeListener { _, isChecked ->
-            prefs.logoEnabled = isChecked
-            pushConfigToAllWebViews()
-        }
-
-        btnApplyLogo.setOnClickListener {
-            val sanitized = ShieldPreferences.sanitizeLogoText(etLogoText.text?.toString())
-            prefs.logoText = sanitized
-            etLogoText.setText(sanitized)
-            pushConfigToAllWebViews()
-        }
-
-        btnEnterPip.setOnClickListener {
-            dialog.dismiss()
-            enterPipMode()
         }
 
         dialog.show()
     }
 
-    private fun enterPipMode() {
-        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
-        if (isMiniplayerActive) {
-            expandMiniplayer()
+    private fun showQualityPickerDialog() {
+        val playback = currentPlayback ?: return
+        val options = playback.qualities
+        if (options.isEmpty()) {
+            Toast.makeText(this, "Video đang phát ở chất lượng tự động (HLS)", Toast.LENGTH_SHORT).show()
+            return
         }
-        // Isolate clean 16:9 video BEFORE shrinking into PiP window so no webpage header/comments appear!
-        setWebViewVideoOnlyMode(true)
-        val params = PictureInPictureParams.Builder()
+
+        val labels = options.map { it.label }.toTypedArray()
+        val checkedIdx = options.indexOfFirst { it.height == currentQuality?.height }.coerceAtLeast(0)
+
+        AlertDialog.Builder(this)
+            .setTitle("Chất lượng video")
+            .setSingleChoiceItems(labels, checkedIdx) { dlg, which ->
+                val chosen = options[which]
+                currentQuality = chosen
+                prefs.preferredQualityHeight = chosen.height
+                btnPlayerQuality.text = chosen.label
+                val exo = PlaybackService.sharedPlayer
+                if (exo != null) {
+                    val pos = exo.currentPosition.coerceAtLeast(0L)
+                    PlaybackService.playExtracted(exo, playback, chosen, prefs.playbackSpeed, pos)
+                }
+                dlg.dismiss()
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun showSettingsBottomSheet() {
+        val dialog = BottomSheetDialog(this, R.style.Theme_ShieldBottomSheet)
+        val view = LayoutInflater.from(this).inflate(R.layout.dialog_controls, null)
+        dialog.setContentView(view)
+
+        val tvAccountStatus = view.findViewById<TextView>(R.id.tvAccountStatus)
+        val btnGoogleAuth = view.findViewById<Button>(R.id.btnGoogleAuth)
+        val tvSpeedValue = view.findViewById<TextView>(R.id.tvSpeedValue)
+        val sliderSpeed = view.findViewById<Slider>(R.id.sliderSpeed)
+        val switchBgPlay = view.findViewById<MaterialSwitch>(R.id.switchBgPlay)
+        val etLogoText = view.findViewById<EditText>(R.id.etLogoText)
+        val btnApplyLogo = view.findViewById<Button>(R.id.btnApplyLogo)
+
+        fun refreshAuthUi() {
+            if (prefs.isSignedIn) {
+                tvAccountStatus.text = "Đã đăng nhập tài khoản Google (Đề xuất & Kênh đăng ký)"
+                btnGoogleAuth.text = "Đăng xuất Google"
+            } else {
+                tvAccountStatus.text = "Chưa đăng nhập Google (đang xem chế độ khách)"
+                btnGoogleAuth.text = "Đăng nhập tài khoản Google"
+            }
+        }
+
+        refreshAuthUi()
+        tvSpeedValue.text = ShieldPreferences.formatSpeed(prefs.playbackSpeed)
+        sliderSpeed.value = prefs.playbackSpeed
+        switchBgPlay.isChecked = prefs.bgPlayEnabled
+        etLogoText.setText(prefs.logoText)
+
+        btnGoogleAuth.setOnClickListener {
+            if (prefs.isSignedIn) {
+                prefs.clearGoogleSession()
+                CookieManager.getInstance().removeAllCookies(null)
+                CookieManager.getInstance().flush()
+                updateSignedInIndicator()
+                refreshAuthUi()
+                loadCurrentTab()
+                Toast.makeText(this, "Đã đăng xuất tài khoản Google", Toast.LENGTH_SHORT).show()
+            } else {
+                dialog.dismiss()
+                loginLauncher.launch(Intent(this, GoogleLoginActivity::class.java))
+            }
+        }
+
+        sliderSpeed.addOnChangeListener { _, value, fromUser ->
+            if (fromUser) {
+                applySpeedToPlayer(value)
+                tvSpeedValue.text = ShieldPreferences.formatSpeed(value)
+            }
+        }
+
+        switchBgPlay.setOnCheckedChangeListener { _, isChecked ->
+            prefs.bgPlayEnabled = isChecked
+        }
+
+        btnApplyLogo.setOnClickListener {
+            val clean = ShieldPreferences.sanitizeLogoText(etLogoText.text?.toString())
+            prefs.logoText = clean
+            etLogoText.setText(clean)
+            updateBrandLogo()
+            Toast.makeText(this, "Đã đổi logo thành $clean", Toast.LENGTH_SHORT).show()
+        }
+
+        dialog.show()
+    }
+
+    private fun buildPipParams(autoEnter: Boolean): PictureInPictureParams {
+        return PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
             .setSeamlessResizeEnabled(true)
+            .setAutoEnterEnabled(autoEnter)
             .build()
+    }
+
+    private fun updateAutoPipParams(isPlaying: Boolean) {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
         try {
-            enterPictureInPictureMode(params)
+            setPictureInPictureParams(buildPipParams(isPlaying && isWatchExpanded))
         } catch (_: Exception) {
-            setWebViewVideoOnlyMode(false)
+        }
+    }
+
+    private fun enterPipMode() {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        if (!isWatchExpanded) expandWatchOverlay()
+        try {
+            enterPictureInPictureMode(buildPipParams(true))
+        } catch (_: Exception) {
         }
     }
 
@@ -569,11 +764,24 @@ class MainActivity : AppCompatActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) {
+            browseContainer.visibility = View.GONE
             miniPlayerBar.visibility = View.GONE
-            browseWebView.visibility = View.GONE
-            setWebViewVideoOnlyMode(true)
-        } else if (!isMiniplayerActive) {
-            setWebViewVideoOnlyMode(false)
+            watchOverlay.visibility = View.VISIBLE
+            watchDetailsContainer.visibility = View.GONE
+            playerTopOverlay.visibility = View.GONE
+            playerView.useController = false
+            val lp = playerFrame.layoutParams as LinearLayout.LayoutParams
+            lp.height = LinearLayout.LayoutParams.MATCH_PARENT
+            lp.weight = 1f
+            playerFrame.layoutParams = lp
+        } else {
+            playerView.useController = true
+            if (isWatchExpanded) {
+                setFullscreenMode(isFullscreenVideo)
+                playerTopOverlay.visibility = View.VISIBLE
+            } else {
+                minimizeToMiniplayer()
+            }
         }
     }
 
@@ -581,12 +789,11 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
-                    customFullscreenView != null -> exitFullscreenVideo()
-                    isMiniplayerActive && browseWebView.canGoBack() -> browseWebView.goBack()
-                    isMiniplayerActive -> expandMiniplayer()
-                    isWatchOrShortsUrl(webView.url) && isMediaPlaying -> enterMiniplayer(false)
-                    webView.canGoBack() -> webView.goBack()
-                    prefs.bgPlayEnabled && isMediaPlaying -> moveTaskToBack(true)
+                    isFullscreenVideo -> setFullscreenMode(false)
+                    isWatchExpanded -> minimizeToMiniplayer()
+                    searchBarRow.visibility == View.VISIBLE -> closeSearchBar(reloadHomeIfSearching = true)
+                    currentTabId != R.id.nav_home -> bottomNav.selectedItemId = R.id.nav_home
+                    prefs.bgPlayEnabled && (PlaybackService.sharedPlayer?.isPlaying == true) -> moveTaskToBack(true)
                     else -> {
                         isEnabled = false
                         onBackPressedDispatcher.onBackPressed()
@@ -596,208 +803,35 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private fun setupMediaServiceBridge() {
-        MediaPlaybackService.commandListener = { cmd ->
-            runOnUiThread {
-                val js = when (cmd) {
-                    MediaPlaybackService.CMD_PLAY -> "window.__ytpAndroidControl && window.__ytpAndroidControl('play');"
-                    MediaPlaybackService.CMD_PAUSE -> "window.__ytpAndroidControl && window.__ytpAndroidControl('pause');"
-                    MediaPlaybackService.CMD_SEEK_BACK -> "window.__ytpAndroidControl && window.__ytpAndroidControl('seek', -10);"
-                    MediaPlaybackService.CMD_SEEK_FORWARD -> "window.__ytpAndroidControl && window.__ytpAndroidControl('seek', 10);"
-                    else -> null
-                }
-                if (js != null) {
-                    webView.evaluateJavascript(js, null)
-                }
-            }
-        }
-    }
-
-    private fun buildConfigJson(): String {
-        return JSONObject().apply {
-            put("adblockEnabled", prefs.adblockEnabled)
-            put("bgPlayEnabled", prefs.bgPlayEnabled)
-            put("speed", prefs.playbackSpeed.toDouble())
-            put("logoEnabled", prefs.logoEnabled)
-            put("logoText", prefs.logoText)
-        }.toString()
-    }
-
-    private fun pushConfigToWebView(target: WebView) {
-        val json = buildConfigJson()
-        val js = "window.__ytpAndroidUpdateConfig && window.__ytpAndroidUpdateConfig($json);"
-        target.evaluateJavascript(js, null)
-    }
-
-    private fun pushConfigToAllWebViews() {
-        pushConfigToWebView(webView)
-        if (browseWebViewInitialized) {
-            pushConfigToWebView(browseWebView)
-        }
-    }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val url = extractYouTubeUrl(intent)
-        if (!url.isNullOrBlank()) {
-            if (isMiniplayerActive) expandMiniplayer()
-            webView.loadUrl(url)
-        }
+        handleIncomingIntent(intent)
     }
 
-    private fun extractYouTubeUrl(intent: Intent?): String? {
-        val data: Uri = intent?.data ?: return null
-        val host = data.host?.lowercase().orEmpty()
-        return if (host.endsWith("youtube.com") || host == "youtu.be") {
-            data.toString()
-        } else {
-            null
-        }
-    }
-
-    override fun onPause() {
-        super.onPause()
-        // Never call webView.onPause() here — Android PiP calls onPause() while video is visible!
-        if (prefs.bgPlayEnabled && isMediaPlaying) {
-            MediaPlaybackService.updatePlayback(this, currentTitle, currentAuthor, true)
-        }
+    private fun handleIncomingIntent(intent: Intent?) {
+        val url = intent?.data?.toString() ?: return
+        val videoId = YouTubeRepository.extractVideoIdFromUrl(url) ?: return
+        openVideo(
+            VideoItem(
+                videoId = videoId,
+                title = "Đang tải video...",
+                channelName = "YouTube",
+                thumbnailUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+            )
+        )
     }
 
     override fun onStop() {
         super.onStop()
-        // Only pause WebView in onStop() when BOTH background play is OFF AND not in PiP mode
         if (!prefs.bgPlayEnabled && !isInPictureInPictureMode) {
-            webView.onPause()
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        webView.onResume()
-        webView.resumeTimers()
-        webView.bgPlayEnabled = prefs.bgPlayEnabled
-        if (browseWebViewInitialized) {
-            browseWebView.onResume()
-            browseWebView.bgPlayEnabled = prefs.bgPlayEnabled
+            PlaybackService.sharedPlayer?.pause()
         }
     }
 
     override fun onDestroy() {
-        MediaPlaybackService.commandListener = null
-        MediaPlaybackService.stop(this)
-        webView.destroy()
-        if (browseWebViewInitialized) {
-            browseWebView.destroy()
-        }
+        mediaController?.removeListener(playerListener)
+        controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onDestroy()
-    }
-
-    inner class AndroidBridge {
-
-        @JavascriptInterface
-        fun getConfigJson(): String = buildConfigJson()
-
-        @JavascriptInterface
-        fun onAdBlocked(count: Int) {
-            prefs.incrementBlocked(count)
-        }
-
-        @JavascriptInterface
-        fun onSpeedChanged(speed: Float) {
-            prefs.playbackSpeed = speed
-        }
-
-        @JavascriptInterface
-        fun openNativeSettings() {
-            runOnUiThread {
-                showControlBottomSheet()
-            }
-        }
-
-        @JavascriptInterface
-        fun enterMiniplayer(openSearch: Boolean) {
-            runOnUiThread {
-                this@MainActivity.enterMiniplayer(openSearch)
-            }
-        }
-
-        @JavascriptInterface
-        fun enterSystemPip() {
-            runOnUiThread {
-                enterPipMode()
-            }
-        }
-
-        @JavascriptInterface
-        fun onMediaStateChanged(title: String?, author: String?, playing: Boolean) {
-            currentTitle = title?.takeIf { it.isNotBlank() } ?: currentTitle
-            currentAuthor = author?.takeIf { it.isNotBlank() } ?: currentAuthor
-            isMediaPlaying = playing
-            runOnUiThread {
-                if (isMiniplayerActive) {
-                    updateMiniplayerBarUi()
-                }
-                if (prefs.bgPlayEnabled) {
-                    MediaPlaybackService.updatePlayback(
-                        this@MainActivity,
-                        currentTitle,
-                        currentAuthor,
-                        playing
-                    )
-                }
-            }
-        }
-    }
-
-    companion object {
-        private const val MOBILE_YOUTUBE_URL = "https://m.youtube.com"
-        private val GOOGLE_DOMAIN_REGEX = Regex("(^|\\.)google\\.[a-z.]+$")
-
-        internal fun cleanUserAgentForGoogleLogin(rawUa: String): String {
-            return rawUa
-                .replace("; wv", "")
-                .replace(Regex("\\s*Version/\\d+(?:\\.\\d+)*"), "")
-                .replace(Regex("\\s{2,}"), " ")
-                .trim()
-        }
-
-        internal fun isOpenAppRedirect(scheme: String, rawUrl: String): Boolean {
-            if (scheme == "intent" || scheme == "vnd.youtube" || scheme == "vnd.youtube.launch" || scheme == "market") {
-                return true
-            }
-            val lower = rawUrl.lowercase()
-            if (lower.contains("play.google.com/store/apps/details") && lower.contains("com.google.android.youtube")) {
-                return true
-            }
-            return false
-        }
-
-        internal fun isAllowedInWebViewHost(host: String): Boolean {
-            if (host.isEmpty()) return false
-            return host == "youtube.com" ||
-                host.endsWith(".youtube.com") ||
-                host == "youtu.be" ||
-                GOOGLE_DOMAIN_REGEX.containsMatchIn(host) ||
-                host.endsWith(".googleapis.com") ||
-                host.endsWith(".gstatic.com") ||
-                host.endsWith(".googleusercontent.com")
-        }
-
-        internal fun isWatchOrShortsUrl(url: String?): Boolean {
-            if (url.isNullOrBlank()) return false
-            val lower = url.lowercase()
-            return lower.contains("/watch?") || lower.contains("/shorts/")
-        }
-
-        private fun isYouTubePageUrl(url: String?): Boolean {
-            if (url.isNullOrBlank()) return false
-            val host = try {
-                Uri.parse(url).host?.lowercase().orEmpty()
-            } catch (_: Exception) {
-                ""
-            }
-            return host == "youtube.com" || host.endsWith(".youtube.com")
-        }
     }
 }

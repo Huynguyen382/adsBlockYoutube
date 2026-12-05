@@ -2,16 +2,14 @@ package com.ytpremium.shield
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.roundToInt
 
 class ShieldPreferences(context: Context) {
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-    var adblockEnabled: Boolean
-        get() = prefs.getBoolean(KEY_ADBLOCK, true)
-        set(value) = prefs.edit().putBoolean(KEY_ADBLOCK, value).apply()
 
     var bgPlayEnabled: Boolean
         get() = prefs.getBoolean(KEY_BG_PLAY, true)
@@ -21,32 +19,79 @@ class ShieldPreferences(context: Context) {
         get() = clampSpeed(prefs.getFloat(KEY_SPEED, 1.0f))
         set(value) = prefs.edit().putFloat(KEY_SPEED, clampSpeed(value)).apply()
 
-    var logoEnabled: Boolean
-        get() = prefs.getBoolean(KEY_LOGO_ENABLED, true)
-        set(value) = prefs.edit().putBoolean(KEY_LOGO_ENABLED, value).apply()
-
     var logoText: String
         get() = sanitizeLogoText(prefs.getString(KEY_LOGO_TEXT, DEFAULT_LOGO_TEXT))
         set(value) = prefs.edit().putString(KEY_LOGO_TEXT, sanitizeLogoText(value)).apply()
 
-    var blockedCount: Long
-        get() = prefs.getLong(KEY_BLOCKED_COUNT, 0L)
-        set(value) = prefs.edit().putLong(KEY_BLOCKED_COUNT, value.coerceAtLeast(0L)).apply()
+    var preferredQualityHeight: Int
+        get() = prefs.getInt(KEY_QUALITY_HEIGHT, 720)
+        set(value) = prefs.edit().putInt(KEY_QUALITY_HEIGHT, value).apply()
 
-    fun incrementBlocked(delta: Int): Long {
-        val next = blockedCount + delta.coerceAtLeast(1)
-        blockedCount = next
-        return next
+    var googleCookie: String
+        get() = prefs.getString(KEY_GOOGLE_COOKIE, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_GOOGLE_COOKIE, value).apply()
+
+    val isSignedIn: Boolean
+        get() = extractSapisid(googleCookie) != null
+
+    fun clearGoogleSession() {
+        prefs.edit().remove(KEY_GOOGLE_COOKIE).apply()
+    }
+
+    fun recordLocalHistory(item: VideoItem) {
+        val current = getLocalHistory().filterNot { it.videoId == item.videoId }.toMutableList()
+        current.add(0, item)
+        val trimmed = current.take(40)
+        val arr = JSONArray()
+        for (v in trimmed) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", v.videoId)
+                    put("title", v.title)
+                    put("channel", v.channelName)
+                    put("thumb", v.thumbnailUrl)
+                    put("duration", v.durationText)
+                    put("views", v.metaText)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_LOCAL_HISTORY, arr.toString()).apply()
+    }
+
+    fun getLocalHistory(): List<VideoItem> {
+        val raw = prefs.getString(KEY_LOCAL_HISTORY, null) ?: return emptyList()
+        val out = mutableListOf<VideoItem>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                if (id.isNotBlank()) {
+                    out.add(
+                        VideoItem(
+                            videoId = id,
+                            title = o.optString("title"),
+                            channelName = o.optString("channel"),
+                            thumbnailUrl = o.optString("thumb"),
+                            durationText = o.optString("duration"),
+                            metaText = o.optString("views")
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out
     }
 
     companion object {
-        private const val PREFS_NAME = "yt_premium_shield_prefs"
-        private const val KEY_ADBLOCK = "adblock_enabled"
+        private const val PREFS_NAME = "yt_native_shield_prefs"
         private const val KEY_BG_PLAY = "bg_play_enabled"
         private const val KEY_SPEED = "playback_speed"
-        private const val KEY_LOGO_ENABLED = "logo_enabled"
         private const val KEY_LOGO_TEXT = "logo_text"
-        private const val KEY_BLOCKED_COUNT = "blocked_count"
+        private const val KEY_QUALITY_HEIGHT = "quality_height"
+        private const val KEY_GOOGLE_COOKIE = "google_yt_cookie"
+        private const val KEY_LOCAL_HISTORY = "local_watch_history"
 
         const val MIN_SPEED = 0.25f
         const val MAX_SPEED = 4.0f
@@ -75,6 +120,21 @@ class ShieldPreferences(context: Context) {
         fun sanitizeLogoText(raw: String?): String {
             val trimmed = raw?.trim().orEmpty()
             return if (trimmed.isEmpty()) DEFAULT_LOGO_TEXT else trimmed.take(MAX_LOGO_LENGTH)
+        }
+
+        fun extractSapisid(cookieHeader: String?): String? {
+            if (cookieHeader.isNullOrBlank()) return null
+            val parts = cookieHeader.split(";")
+            var fallback: String? = null
+            for (part in parts) {
+                val idx = part.indexOf('=')
+                if (idx <= 0) continue
+                val key = part.substring(0, idx).trim()
+                val value = part.substring(idx + 1).trim()
+                if (key == "__Secure-3PAPISID" && value.isNotEmpty()) return value
+                if (key == "SAPISID" && value.isNotEmpty()) fallback = value
+            }
+            return fallback
         }
     }
 }

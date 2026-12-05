@@ -1,220 +1,191 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/bg_bottom_sheet"
-    android:orientation="vertical"
-    android:padding="18dp">
-
-    <View
-        android:layout_width="40dp"
-        android:layout_height="4dp"
-        android:layout_gravity="center_horizontal"
-        android:layout_marginBottom="14dp"
-        android:background="#444444" />
+    android:background="@drawable/bg_bottom_sheet">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <View
+            android:layout_width="40dp"
+            android:layout_height="4dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="16dp"
+            android:background="#444444" />
 
         <TextView
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="@string/app_name"
+            android:text="Cài đặt YouTube Premium Native"
             android:textColor="#FFFFFF"
-            android:textSize="16sp"
+            android:textSize="18sp"
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/tvBlockedStats"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Trình phát Media3 ExoPlayer không quảng cáo • Hỗ trợ tua 4x &amp; phát tắt màn hình"
+            android:textColor="#9E9E9E"
+            android:textSize="12sp" />
+
+        <!-- Google Account Section -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
             android:background="@drawable/bg_stat_chip"
-            android:paddingStart="10dp"
-            android:paddingTop="4dp"
-            android:paddingEnd="10dp"
-            android:paddingBottom="4dp"
-            android:text="Đã chặn: 0 quảng cáo"
-            android:textColor="#FF6E66"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-    </LinearLayout>
+            android:orientation="vertical"
+            android:padding="14dp">
 
-    <!-- Speed section (0.25x -> 4x) -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Tài khoản Google"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
-        <TextView
-            android:layout_width="0dp"
+            <TextView
+                android:id="@+id/tvAccountStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="#BDBDBD"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnGoogleAuth"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="10dp"
+                android:backgroundTint="@color/yt_red"
+                android:text="Đăng nhập tài khoản Google"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Default Playback Speed Section -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="Tốc độ phát (tối đa 4x)"
-            android:textColor="#CCCCCC"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+            android:layout_marginTop="16dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/tvSpeedValue"
-            android:layout_width="wrap_content"
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Tốc độ phát mặc định"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvSpeedValue"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="1x"
+                android:textColor="@color/yt_red"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/sliderSpeed"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="1x"
-            android:textColor="#FF4E45"
-            android:textSize="16sp"
-            android:textStyle="bold" />
-    </LinearLayout>
+            android:stepSize="0.25"
+            android:value="1.0"
+            android:valueFrom="0.25"
+            android:valueTo="4.0"
+            app:thumbColor="#FFFFFF"
+            app:trackColorActive="@color/yt_red"
+            app:trackColorInactive="#444444" />
 
-    <com.google.android.material.slider.Slider
-        android:id="@+id/sliderSpeed"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:stepSize="0.25"
-        android:value="1.0"
-        android:valueFrom="0.25"
-        android:valueTo="4.0"
-        app:thumbColor="#FFFFFF"
-        app:trackColorActive="#FF0000"
-        app:trackColorInactive="#3A3A3A" />
+        <!-- Background Playback Switch -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:orientation="horizontal">
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
 
-        <Button
-            android:id="@+id/btnSpeed1"
-            style="@style/Widget.ShieldPresetButton"
-            android:layout_width="0dp"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:text="1x" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Phát trong nền &amp; khi tắt màn hình"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
 
-        <Button
-            android:id="@+id/btnSpeed15"
-            style="@style/Widget.ShieldPresetButton"
-            android:layout_width="0dp"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:text="1.5x" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Giữ âm thanh phát qua Media3 Service kể cả khi khóa máy"
+                    android:textColor="#9E9E9E"
+                    android:textSize="12sp" />
+            </LinearLayout>
 
-        <Button
-            android:id="@+id/btnSpeed2"
-            style="@style/Widget.ShieldPresetButton"
-            android:layout_width="0dp"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:text="2x" />
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchBgPlay"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
 
-        <Button
-            android:id="@+id/btnSpeed25"
-            style="@style/Widget.ShieldPresetButton"
-            android:layout_width="0dp"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:text="2.5x" />
-
-        <Button
-            android:id="@+id/btnSpeed3"
-            style="@style/Widget.ShieldPresetButton"
-            android:layout_width="0dp"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:text="3x" />
-
-        <Button
-            android:id="@+id/btnSpeed4"
-            style="@style/Widget.ShieldPresetButton"
-            android:layout_width="0dp"
-            android:layout_height="34dp"
-            android:layout_weight="1"
-            android:text="4x" />
-    </LinearLayout>
-
-    <!-- Feature switches -->
-    <com.google.android.material.materialswitch.MaterialSwitch
-        android:id="@+id/switchAdblock"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
-        android:checked="true"
-        android:text="Chặn quảng cáo (Kiểu Brave)"
-        android:textColor="#F1F1F1"
-        android:textSize="14sp" />
-
-    <com.google.android.material.materialswitch.MaterialSwitch
-        android:id="@+id/switchBgPlay"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:checked="true"
-        android:text="Phát trong nền (khi tắt màn hình)"
-        android:textColor="#F1F1F1"
-        android:textSize="14sp" />
-
-    <com.google.android.material.materialswitch.MaterialSwitch
-        android:id="@+id/switchLogo"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:checked="true"
-        android:text="Logo YouTube Premium tùy chỉnh"
-        android:textColor="#F1F1F1"
-        android:textSize="14sp" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <EditText
-            android:id="@+id/etLogoText"
-            android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_marginEnd="8dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_input_dark"
-            android:hint="Premium"
-            android:importantForAutofill="no"
-            android:inputType="text"
-            android:maxLength="24"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:text="Premium"
+        <!-- Custom Brand Logo Text -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="Tùy chỉnh chữ Logo (mặc định: Premium)"
             android:textColor="#FFFFFF"
-            android:textColorHint="#888888"
-            android:textSize="14sp" />
+            android:textSize="14sp"
+            android:textStyle="bold" />
 
-        <Button
-            android:id="@+id/btnApplyLogo"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:backgroundTint="#FF0000"
-            android:text="Lưu"
-            android:textAllCaps="false"
-            android:textColor="#FFFFFF" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/etLogoText"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_input_dark"
+                android:hint="Premium"
+                android:inputType="text"
+                android:maxLength="24"
+                android:paddingHorizontal="12dp"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#888888"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnApplyLogo"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:backgroundTint="#333333"
+                android:text="Áp dụng"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF" />
+        </LinearLayout>
     </LinearLayout>
-
-    <Button
-        android:id="@+id/btnEnterPip"
-        android:layout_width="match_parent"
-        android:layout_height="42dp"
-        android:layout_marginTop="12dp"
-        android:backgroundTint="#272727"
-        android:text="Thu nhỏ cửa sổ nổi (Picture-in-Picture)"
-        android:textAllCaps="false"
-        android:textColor="#FFFFFF" />
-</LinearLayout>
+</ScrollView>

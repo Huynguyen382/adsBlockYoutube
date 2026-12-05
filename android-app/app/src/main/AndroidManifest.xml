@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
+        android:name=".ShieldApp"
         android:allowBackup="true"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
@@ -39,11 +40,21 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".GoogleLoginActivity"
+            android:exported="false"
+            android:label="Đăng nhập Google"
+            android:theme="@style/Theme.YouTubePremiumShield" />
+
         <service
-            android:name=".MediaPlaybackService"
+            android:name=".PlaybackService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_bottom_sheet"
+    android:orientation="vertical"
+    android:padding="20dp">
+
+    <View
+        android:layout_width="40dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginBottom="14dp"
+        android:background="#444444" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:text="Tốc độ phát video (0.25x – 4x)"
+        android:textColor="#AAAAAA"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/tvSpeedBig"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:gravity="center"
+        android:text="1x"
+        android:textColor="#FFFFFF"
+        android:textSize="28sp"
+        android:textStyle="bold" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnSpeedDec"
+            style="@style/Widget.ShieldPresetButton"
+            android:layout_width="42dp"
+            android:layout_height="36dp"
+            android:text="-"
+            android:textSize="18sp" />
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/sliderVideoSpeed"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="8dp"
+            android:layout_weight="1"
+            android:stepSize="0.25"
+            android:value="1.0"
+            android:valueFrom="0.25"
+            android:valueTo="4.0"
+            app:thumbColor="#FFFFFF"
+            app:trackColorActive="@color/yt_red"
+            app:trackColorInactive="#444444" />
+
+        <Button
+            android:id="@+id/btnSpeedInc"
+            style="@style/Widget.ShieldPresetButton"
+            android:layout_width="42dp"
+            android:layout_height="36dp"
+            android:text="+"
+            android:textSize="18sp" />
+    </LinearLayout>
+
+    <!-- Row 1 of quick chips -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/chip05"
+            style="@style/Widget.ShieldPresetButton"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:text="0.5x" />
+
+        <Button
+            android:id="@+id/chip10"
+            style="@style/Widget.ShieldPresetButton"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:text="1x" />
+
+        <Button
+            android:id="@+id/chip15"
+            style="@style/Widget.ShieldPresetButton"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:text="1.5x" />
+
+        <Button
+            android:id="@+id/chip20"
+            style="@style/Widget.ShieldPresetButton"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:text="2x" />
+    </LinearLayout>
+
+    <!-- Row 2 of quick chips (2.5x -> 4x) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/chip25"
+            style="@style/Widget.ShieldPresetButton"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:text="2.5x" />
+
+        <Button
+            android:id="@+id/chip30"
+            style="@style/Widget.ShieldPresetButton"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:text="3x" />
+
+        <Button
+            android:id="@+id/chip35"
+            style="@style/Widget.ShieldPresetButton"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:text="3.5x" />
+
+        <Button
+            android:id="@+id/chip40"
+            style="@style/Widget.ShieldPresetButton"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:text="4x" />
+    </LinearLayout>
+</LinearLayout>

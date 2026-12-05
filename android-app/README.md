@@ -1,26 +1,33 @@
-# YouTube Premium Shield — Android 12+ App (WebView)
+# YouTube Premium Shield — Native Android 12+ App (v2.0.0)
 
-Ứng dụng YouTube riêng bọc WebView dành cho **Android 12+ (`minSdk = 31`, `targetSdk = 35`)** viết bằng Kotlin, mang lại trải nghiệm gần như app native với đầy đủ tính năng:
+Ứng dụng YouTube **100% Native Android 12+ (`minSdk = 31`, `targetSdk = 35`)** xây dựng theo **Kiến trúc 1** (không dùng WebView để duyệt hay phát video):
 
-## Tính năng chính
-1. **Chặn quảng cáo mạnh mẽ (2 tầng giống extension Brave/uAssets):**
-   - **Tầng mạng Native (`AdBlockInterceptor`):** chặn các tên miền quảng cáo (`doubleclick.net`, `googlesyndication.com`, `/api/stats/ads`, `/pagead/`, `/youtubei/v1/player/ad_break`, `googlevideo.com/initplayback?*oad=...`) ngay trong `shouldInterceptRequest` trước khi gửi request.
-   - **Tầng dữ liệu sớm (`assets/yt_shield.js` qua `WebViewCompat.addDocumentStartJavaScript`):** lọc `adPlacements`, `playerAds`, `adSlots` khỏi `ytInitialPlayerResponse`, `JSON.parse`, `fetch` trước khi trình phát đọc — không nháy, không khựng video.
-2. **Tăng tốc video đến X4 (`0.25x` – `4.0x`):**
-   - Nút nổi gọn ở góc dưới bên phải mở bảng điều khiển Material BottomSheet với thanh kéo mượt `0.25x`–`4x` và 6 nút chọn nhanh (`1x`, `1.5x`, `2x`, `2.5x`, `3x`, `4x`), giữ nguyên cao độ giọng nói (`preservesPitch = true`).
-3. **Phát trong nền khi tắt màn hình & Picture-in-Picture (PiP):**
-   - Custom `BgPlayWebView` giữ WebView không bị hệ thống tạm dừng khi tắt màn hình hoặc chuyển app.
-   - `MediaPlaybackService` (`foregroundServiceType="mediaPlayback"`) tích hợp `MediaSessionCompat` hiển thị điều khiển **Phát / Tạm dừng / -10s / +10s** ngay trên màn hình khóa & thanh thông báo, tự tạm dừng khi rút tai nghe.
-4. **Logo YouTube Premium tùy chỉnh:**
-   - Thay logo trên `m.youtube.com` bằng vector `Premium` chuẩn (hoặc chữ tùy chỉnh), tự động đổi màu theo giao diện sáng/tối.
+## Kiến trúc & Tính năng chính
 
-## Hướng dẫn build APK
-Yêu cầu: **JDK 17+** và **Android SDK (API 35)** (hoặc mở thư mục `android-app/` bằng Android Studio).
+1. **Trình phát Native AndroidX Media3 (`ExoPlayer` + `MediaSessionService`)**:
+   - Phát trực tiếp luồng video/audio không quảng cáo (bóc tách qua `NewPipeExtractor v0.27.1`, ghép video HD 1080p/720p + audio bằng `MergingMediaSource`, dự phòng HLS).
+   - **Tua 0.25x – 4.0x tích hợp trực tiếp trên video**: nút tốc độ `1x` nằm ngay trên thanh điều khiển video, mở bảng thanh trượt đơn + các mức nhanh (`0.5x` → `4x`) đồng bộ mượt mà.
+   - **Chọn chất lượng video** (`1080p`, `720p`, `480p`, `360p`…) và giữ đúng vị trí đang xem khi chuyển chất lượng.
+   - **Phát trong nền & khi tắt màn hình**: chạy chuẩn qua `MediaSessionService` (`foregroundServiceType="mediaPlayback"`), có điều khiển Play/Pause ngoài màn hình khóa & tự dừng khi rút tai nghe.
+2. **Thu nhỏ trình phát trong app (Miniplayer) & Cửa sổ nổi PiP mượt như app gốc**:
+   - Nhấn nút `⌄` trên video (hoặc nút Back) để thu nhỏ video xuống thanh **Miniplayer** (64dp) ngay trong app — vừa nghe/xem vừa tìm kiếm hoặc chuyển tab tự do.
+   - Hỗ trợ **Picture-in-Picture (PiP)** chuẩn Android 12+ (`setAutoEnterEnabled` + `setSeamlessResizeEnabled`), không còn lỗi trắng màn hình hay vướng giao diện web.
+3. **Đăng nhập Google (Hybrid Sign-In) & Lọc quảng cáo InnerTube**:
+   - Màn hình đăng nhập Google một lần (`GoogleLoginActivity`) xóa cờ WebView (`; wv`, `Version/x.x`) tránh lỗi `403 disallowed_useragent`, lưu cookie phiên YouTube cục bộ trên máy.
+   - Sử dụng `SAPISIDHASH` gọi InnerTube lấy **Trang chủ cá nhân hóa**, **Kênh đăng ký**, **Lịch sử**, đồng thời bỏ qua hoàn toàn mọi renderer quảng cáo (`adSlotRenderer`, `promotedSparklesWebRenderer`, `displayAdRenderer`, v.v.).
+   - Khi chưa đăng nhập vẫn xem được tab Thịnh hành & Tìm kiếm qua `NewPipeExtractor`.
+4. **Giao diện Material 3 tối giản & Logo YouTube Premium chính chủ**:
+   - Hiển thị logo vector YouTube `Premium` chính chủ (không bị lặp logo) và hỗ trợ đổi tên logo tùy chỉnh trong Cài đặt.
+
+## Yêu cầu & Cách build APK
+
+- **JDK 17 hoặc 21**
+- **Android SDK 35** (`platforms/android-35`, `build-tools/35.0.0`)
 
 ```powershell
 cd android-app
-.\gradlew.bat testDebugUnitTest assembleDebug
+.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon
 ```
 
-File APK sinh ra tại:
+File APK debug sau khi build nằm tại:
 `android-app/app/build/outputs/apk/debug/app-debug.apk`
