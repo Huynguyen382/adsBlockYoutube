@@ -6,19 +6,19 @@ Phiên bản chuyên biệt dành cho **Safari trên iPhone, iPad và macOS** (n
 
 ---
 
-## Tính năng nổi bật (`v1.4.2`)
+## Tính năng nổi bật (`v1.5.0`)
 
-1. **Chặn quảng cáo kiểu Brave (Không khựng video)**
+1. **Chặn quảng cáo kiểu Brave & Ẩn gợi ý mở app YouTube**
    - Lọc trực tiếp `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams` khỏi `ytInitialPlayerResponse`, `ytInitialData`, `JSON.parse` và `fetch.json()` trước khi trình phát đọc.
-   - Ẩn toàn bộ banner quảng cáo, đề xuất tài trợ, Shorts ads và hộp thoại mời *"Mở bằng ứng dụng YouTube"*.
-2. **Phát tắt màn hình & Cửa sổ nổi PiP mượt mà trên iOS Safari**
+   - Xóa thẻ `<meta name="apple-itunes-app">` từ `document-start` và ẩn toàn bộ banner quảng cáo, Shorts ads và nút/hộp thoại mời *"Mở trong ứng dụng YouTube"*.
+2. **Phát tắt màn hình, Tự xoay ngang & Cửa sổ nổi PiP mượt mà trên iOS Safari**
    - Bật `navigator.audioSession.type = 'playback'` (iOS 16.4+), chặn YouTube đăng ký listener `visibilitychange` / `blur` / `pagehide` / `freeze` ngay từ `document-start`.
-   - Không bị dừng video khi thoát chế độ toàn màn hình.
-   - Hỗ trợ nút **`PiP`** (cửa sổ nổi hình trong hình gốc của iOS) và tôn trọng hoàn toàn thao tác bấm **Pause** chủ động của người dùng trên cửa sổ nổi PiP, màn hình khóa hoặc tai nghe.
-   - Đồng bộ nút điều khiển ngoài màn hình khóa & Trung tâm điều khiển (`MediaSession`) và chống popup *"Bạn vẫn đang xem chứ?"*.
-3. **Tăng tốc phát video đến `8x` (`0.25x` – `8.0x`)**
-   - Cụm nút nổi gọn gàng góc dưới phải màn hình khi xem video (`1x` + `PiP`).
-   - Thanh trượt đơn mượt mà từ `0.25x` đến `8x` kèm 8 mức chọn nhanh (`0.5x`, `1x`, `1.5x`, `2x`, `2.5x`, `3x`, `4x`, `8x`), giữ nguyên cao độ giọng nói (`preservesPitch`) và tự ghi nhớ tốc độ giữa các video.
+   - **Tự động xoay ngang khi mở toàn màn hình** (ưu tiên trình phát gốc iOS AVPlayer + `screen.orientation.lock('landscape')`) và không bị dừng video khi thoát toàn màn hình.
+   - **Bấm vào logo YouTube `Premium` để quay về Trang chủ mà vẫn giữ trình phát PiP** đang chạy xuyên suốt khi chuyển trang SPA.
+   - Tôn trọng hoàn toàn thao tác bấm **Pause** chủ động trên cửa sổ nổi PiP, màn hình khóa hoặc tai nghe.
+3. **Thanh điều khiển nổi bật ngay dưới khung video (`⚡ 1x`, `⧉ PiP`, `⛶ Xoay ngang`)**
+   - Đặt cố định ngay dưới video (phía trên tiêu đề) với màu tương phản cao (**Đỏ** cho tốc độ `0.25x – 8x`, **Xanh dương** cho `PiP`, **Nút Xoay ngang**) — dễ nhìn và không bao giờ bấm nhầm sang video đề xuất bên dưới.
+   - Thanh trượt đơn mượt mà `0.25x – 8x` kèm 8 mức chọn nhanh (`0.5x`, `1x`, `1.5x`, `2x`, `2.5x`, `3x`, `4x`, `8x`), giữ nguyên cao độ giọng nói (`preservesPitch`) và tự ghi nhớ tốc độ giữa các video.
 4. **Logo YouTube `Premium` chính chủ (Tự thích ứng Sáng / Tối)**
    - Thay thế duy nhất 1 logo chuẩn vector YouTube `Premium` trên thanh tiêu đề của `m.youtube.com` và `www.youtube.com`, tự động chuyển chữ trắng trên nền tối và chữ đen trên nền sáng.
 
@@ -67,10 +67,12 @@ Chọn **1 trong 2 cách** dưới đây (khuyên dùng Cách A):
 
 | Thao tác | Cách dùng |
 | --- | --- |
-| **Đổi tốc độ `0.25x – 8x`** | Khi đang mở video, bấm nút **`1x`** ở góc dưới phải màn hình để mở bảng thanh trượt + 8 nút tốc độ nhanh. |
-| **Bật cửa sổ nổi (PiP) & chạy ngầm** | Bấm nút **`PiP`** ở góc dưới phải màn hình, sau đó vuốt thoát Safari → video chuyển sang cửa sổ nổi và chạy tiếp kể cả khi dùng app khác hoặc tắt màn hình. |
+| **Đổi tốc độ `0.25x – 8x`** | Bấm nút màu đỏ **`⚡ 1x`** ngay dưới khung video để mở bảng thanh trượt + 8 nút tốc độ nhanh. |
+| **Bật cửa sổ nổi (PiP) & chạy ngầm** | Bấm nút màu xanh **`⧉ PiP`** ngay dưới video, sau đó vuốt thoát Safari → video chuyển sang cửa sổ nổi và chạy tiếp kể cả khi dùng app khác hoặc tắt màn hình. |
+| **Về Trang chủ vẫn giữ video PiP** | Khi đang xem video, bấm vào logo **YouTube `Premium`** ở góc trên trái → tự thu nhỏ video sang PiP và quay về Trang chủ để tìm video khác. |
+| **Mở toàn màn hình tự xoay ngang** | Bấm nút **`⛶ Xoay ngang`** ngay dưới video (hoặc biểu tượng toàn màn hình của YouTube) → tự mở toàn màn hình xoay ngang. |
 | **Tạm dừng / phát tiếp trong PiP** | Bấm trực tiếp nút **Pause / Play** trên cửa sổ nổi PiP hoặc màn hình khóa — video sẽ dừng/phát đúng ý bạn. |
-| **Bật / tắt chế độ phát nền** | Bấm nút **`1x`** → chạm vào nút **Phát tắt màn hình: BẬT/TẮT** trong bảng điều khiển. |
+| **Bật / tắt chế độ phát nền** | Bấm nút **`⚡ 1x`** → chạm vào nút **Phát tắt màn hình: BẬT/TẮT** trong bảng điều khiển. |
 | **Mở nhanh giống app** | Mở `https://m.youtube.com` trên Safari → nhấn giữ tab → chọn **Ghim tab (Pin Tab)** *(không nên dùng "Thêm vào Màn hình chính" vì chế độ Web App độc lập trên iOS không chạy Safari Extension)*. |
 
 > **Mẹo để PiP tự hoạt động mượt nhất trên iPhone:** Vào **Cài đặt iPhone → Cài đặt chung → Hình trong hình (Picture in Picture)** → bật **Bắt đầu Hình trong hình tự động**.

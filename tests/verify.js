@@ -1237,10 +1237,18 @@ async function testSafariBgPlayRuntime() {
     assert.strictEqual(doc.hasFocus(), false);
   }
 
-  // 3. Userscript mobile dark-mode header with nested logo selectors must render EXACTLY 1 white Premium SVG
+  // 3. Userscript v1.5.0: single dark-mode Premium logo, Smart App Banner meta removal,
+  //    inline below-video controls, auto-landscape fullscreen, and tap logo -> Home + keep PiP
   {
     const userScriptCode = fs.readFileSync(path.join(ROOT, 'safari/youtube-premium-shield.user.js'), 'utf8');
     const doc = createMockDocument();
+    doc.head = createMockElement('head');
+    const smartBannerMeta = createMockElement('meta');
+    smartBannerMeta.setAttribute('name', 'apple-itunes-app');
+    smartBannerMeta.setAttribute('content', 'app-id=544007664');
+    doc.head.appendChild(smartBannerMeta);
+    doc.documentElement.appendChild(doc.head);
+
     const renderer = createMockElement('ytm-mobile-topbar-renderer');
     const header = createMockElement('header');
     header.className = 'mobile-topbar-header';
@@ -1253,11 +1261,30 @@ async function testSafariBgPlayRuntime() {
     header.appendChild(homeLogo);
     renderer.appendChild(header);
     doc.body.appendChild(renderer);
-    doc.head = createMockElement('head');
-    doc.documentElement.appendChild(doc.head);
+
+    const video = createMockElement('video');
+    video.className = 'video-stream';
+    video.paused = false;
+    video.ended = false;
+    video.videoWidth = 1920;
+    video.videoHeight = 1080;
+    video.webkitPresentationMode = 'inline';
+    const modeCalls = [];
+    video.webkitSetPresentationMode = (mode) => {
+      modeCalls.push(mode);
+      video.webkitPresentationMode = mode;
+    };
+    doc.body.appendChild(video);
+
+    const metaSection = createMockElement('ytm-slim-video-metadata-section-renderer');
+    const titleEl = createMockElement('h2');
+    titleEl.textContent = 'Video Title';
+    metaSection.appendChild(titleEl);
+    doc.body.appendChild(metaSection);
 
     const winEvents = createEventTarget();
     const audioSession = { type: 'auto' };
+    let lockedOrientation = null;
     const ctx = {
       console,
       URL,
@@ -1265,7 +1292,13 @@ async function testSafariBgPlayRuntime() {
       Set,
       Promise,
       document: doc,
-      location: { href: 'https://m.youtube.com/', pathname: '/' },
+      location: { href: 'https://m.youtube.com/watch?v=abc123', pathname: '/watch', assign() {} },
+      screen: {
+        orientation: {
+          lock: (o) => { lockedOrientation = o; return Promise.resolve(); },
+          unlock: () => { lockedOrientation = null; }
+        }
+      },
       navigator: {
         userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
         vendor: 'Apple Computer, Inc.',
@@ -1285,9 +1318,27 @@ async function testSafariBgPlayRuntime() {
     vm.runInNewContext(userScriptCode, ctx);
 
     assert.strictEqual(audioSession.type, 'playback', 'iOS Safari audioSession must be set to playback');
+    assert.strictEqual(doc.querySelectorAll('meta[name="apple-itunes-app"]').length, 0, 'Smart App Banner meta must be removed');
+
     const svgs = doc.querySelectorAll('.ytp-safari-premium-svg');
     assert.strictEqual(svgs.length, 1, `Expected exactly 1 Premium SVG in mobile header, found ${svgs.length}`);
     assert.strictEqual(svgs[0].querySelector('.ytp-safari-wordmark').getAttribute('fill'), '#FFFFFF');
+
+    // Watch bar must mount inline as first child of metadata section (directly below video)
+    const watchBar = doc.getElementById('ytp-safari-watch-bar');
+    assert.ok(watchBar, 'Inline watch control bar must be created');
+    assert.strictEqual(watchBar.parentNode, metaSection, 'Watch bar must mount inside ytm-slim-video-metadata-section-renderer');
+    assert.strictEqual(metaSection.firstChild, watchBar, 'Watch bar must appear above video title');
+    assert.ok(watchBar.classList.contains('ytp-safari-bar-inline'));
+
+    // Tapping Xoay ngang locks landscape + enters native fullscreen
+    doc.getElementById('ytp-safari-fs-btn').click();
+    assert.strictEqual(lockedOrientation, 'landscape');
+    assert.strictEqual(modeCalls[modeCalls.length - 1], 'fullscreen');
+
+    // Tapping Premium logo while watching enters PiP synchronously
+    homeLogo.click();
+    assert.strictEqual(modeCalls[modeCalls.length - 1], 'picture-in-picture');
   }
 
   console.log('[PASS] Runtime integration test: safari-bg-play.js');
