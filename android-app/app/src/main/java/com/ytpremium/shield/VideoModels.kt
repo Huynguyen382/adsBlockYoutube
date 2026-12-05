@@ -25,5 +25,9 @@ data class ExtractedPlayback(
     val hlsUrl: String?,
     val audioUrl: String?,
     val qualities: List<QualityOption>,
-    val relatedVideos: List<VideoItem>
+    val relatedVideos: List<VideoItem>,
+    val description: String = "",
+    val uploadDateText: String = "",
+    val likeCountText: String = "",
+    val subscriberCountText: String = ""
 )

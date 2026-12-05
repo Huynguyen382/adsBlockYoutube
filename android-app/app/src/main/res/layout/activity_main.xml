@@ -5,7 +5,7 @@
     android:layout_height="match_parent"
     android:background="@color/yt_bg_dark">
 
-    <!-- Native Browsing Container (TopBar + Feed + Miniplayer + BottomNav) -->
+    <!-- Native Browsing Container (TopBar + Feed + Search Suggestions + Miniplayer + BottomNav) -->
     <LinearLayout
         android:id="@+id/browseContainer"
         android:layout_width="match_parent"
@@ -139,7 +139,7 @@
             android:layout_height="1dp"
             android:background="#1FFFFFFF" />
 
-        <!-- Video Feed + Empty State -->
+        <!-- Video Feed + Search Suggestions + Empty State -->
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
@@ -186,72 +186,96 @@
                     android:textColor="#FFFFFF"
                     android:visibility="gone" />
             </LinearLayout>
+
+            <!-- Live Search Suggestions / Recent Searches Overlay -->
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvSearchSuggestions"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/yt_bg_dark"
+                android:visibility="gone" />
         </FrameLayout>
 
-        <!-- Native In-App Miniplayer Bar (Allows searching/browsing while video plays) -->
+        <!-- Native YouTube-Style Miniplayer Bar (Swipe Up to Expand, Swipe Horizontal to Dismiss) -->
         <LinearLayout
             android:id="@+id/miniPlayerBar"
             android:layout_width="match_parent"
-            android:layout_height="64dp"
+            android:layout_height="wrap_content"
             android:background="#1D1D1D"
             android:clickable="true"
             android:focusable="true"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="8dp"
+            android:orientation="vertical"
             android:visibility="gone">
 
-            <ImageView
-                android:id="@+id/ivMiniThumb"
-                android:layout_width="96dp"
-                android:layout_height="54dp"
-                android:background="#000000"
-                android:contentDescription="Video đang phát"
-                android:scaleType="centerCrop" />
+            <ProgressBar
+                android:id="@+id/miniProgressBar"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="2dp"
+                android:max="1000"
+                android:progress="0"
+                android:progressBackgroundTint="#33FFFFFF"
+                android:progressTint="@color/yt_red" />
 
             <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="10dp"
-                android:layout_weight="1"
-                android:orientation="vertical">
+                android:layout_width="match_parent"
+                android:layout_height="62dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="8dp">
 
-                <TextView
-                    android:id="@+id/tvMiniTitle"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:textColor="#FFFFFF"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
+                <ImageView
+                    android:id="@+id/ivMiniThumb"
+                    android:layout_width="96dp"
+                    android:layout_height="54dp"
+                    android:background="#000000"
+                    android:contentDescription="Video đang phát"
+                    android:scaleType="centerCrop" />
 
-                <TextView
-                    android:id="@+id/tvMiniChannel"
-                    android:layout_width="match_parent"
+                <LinearLayout
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:textColor="#AAAAAA"
-                    android:textSize="12sp" />
+                    android:layout_marginHorizontal="10dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvMiniTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textColor="#FFFFFF"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvMiniChannel"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textColor="#AAAAAA"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <ImageButton
+                    android:id="@+id/btnMiniPlayPause"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Phát hoặc tạm dừng"
+                    android:src="@android:drawable/ic_media_pause" />
+
+                <ImageButton
+                    android:id="@+id/btnMiniClose"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Đóng trình phát thu nhỏ"
+                    android:src="@drawable/ic_close" />
             </LinearLayout>
-
-            <ImageButton
-                android:id="@+id/btnMiniPlayPause"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Phát hoặc tạm dừng"
-                android:src="@android:drawable/ic_media_pause" />
-
-            <ImageButton
-                android:id="@+id/btnMiniClose"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Đóng trình phát thu nhỏ"
-                android:src="@drawable/ic_close" />
         </LinearLayout>
 
         <View
@@ -272,7 +296,7 @@
             app:menu="@menu/bottom_nav_menu" />
     </LinearLayout>
 
-    <!-- Native Watch Overlay (Media3 ExoPlayer + Integrated Speed/Quality/PiP/Minimize + Related) -->
+    <!-- Native Watch Overlay (Gesture-Enabled Player + YouTube Mobile Details, Action Bar, Autoplay & Related) -->
     <LinearLayout
         android:id="@+id/watchOverlay"
         android:layout_width="match_parent"
@@ -281,7 +305,7 @@
         android:orientation="vertical"
         android:visibility="gone">
 
-        <FrameLayout
+        <com.ytpremium.shield.PlayerGestureFrameLayout
             android:id="@+id/playerFrame"
             android:layout_width="match_parent"
             android:layout_height="230dp"
@@ -304,6 +328,86 @@
                 android:layout_gravity="center"
                 android:indeterminateTint="@color/yt_red"
                 android:visibility="gone" />
+
+            <!-- Double-Tap Seek Left / Right Feedback Pills -->
+            <TextView
+                android:id="@+id/tvSeekLeftBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical|start"
+                android:layout_marginStart="28dp"
+                android:background="@drawable/bg_gesture_pill"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="8dp"
+                android:text="« 10 giây"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tvSeekRightBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical|end"
+                android:layout_marginEnd="28dp"
+                android:background="@drawable/bg_gesture_pill"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="8dp"
+                android:text="10 giây »"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <!-- Hold-to-2x Speed Boost Pill (Official YouTube Mobile Style) -->
+            <TextView
+                android:id="@+id/tvHoldSpeedPill"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|center_horizontal"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_gesture_pill"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="6dp"
+                android:text="Đang phát ở tốc độ 2x »"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <!-- Fullscreen Brightness / Volume Indicator Pill -->
+            <TextView
+                android:id="@+id/tvLevelBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:background="@drawable/bg_gesture_pill"
+                android:paddingHorizontal="16dp"
+                android:paddingVertical="8dp"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <!-- Screen Lock Unlock Button -->
+            <TextView
+                android:id="@+id/btnUnlockScreen"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|center_horizontal"
+                android:layout_marginBottom="18dp"
+                android:background="@drawable/bg_gesture_pill"
+                android:drawablePadding="6dp"
+                android:gravity="center_vertical"
+                android:paddingHorizontal="16dp"
+                android:paddingVertical="8dp"
+                android:text="Chạm để mở khóa màn hình"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                app:drawableStartCompat="@drawable/ic_lock" />
 
             <!-- Integrated On-Video Top Controls (Synced with PlayerView Auto-Hide) -->
             <LinearLayout
@@ -372,9 +476,9 @@
                     android:contentDescription="Toàn màn hình"
                     android:src="@drawable/ic_fullscreen" />
             </LinearLayout>
-        </FrameLayout>
+        </com.ytpremium.shield.PlayerGestureFrameLayout>
 
-        <!-- Video Details + Related Videos -->
+        <!-- Video Details + Expandable Description + Action Bar + Autoplay + Related Videos -->
         <LinearLayout
             android:id="@+id/watchDetailsContainer"
             android:layout_width="match_parent"
@@ -382,12 +486,18 @@
             android:layout_weight="1"
             android:orientation="vertical">
 
+            <!-- Tappable Title & Meta Block (Expands Description) -->
             <LinearLayout
+                android:id="@+id/watchTitleBlock"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
                 android:orientation="vertical"
                 android:paddingHorizontal="14dp"
-                android:paddingVertical="12dp">
+                android:paddingTop="12dp"
+                android:paddingBottom="8dp">
 
                 <TextView
                     android:id="@+id/tvWatchTitle"
@@ -405,24 +515,148 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:textColor="#AAAAAA"
-                    android:textSize="13sp" />
+                    android:textSize="12sp" />
+
+                <ScrollView
+                    android:id="@+id/scrollWatchDescription"
+                    android:layout_width="match_parent"
+                    android:layout_height="150dp"
+                    android:layout_marginTop="8dp"
+                    android:background="#1A1A1A"
+                    android:padding="10dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvWatchDescription"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:autoLink="web"
+                        android:lineSpacingExtra="2dp"
+                        android:textColor="#DCDCDC"
+                        android:textColorLink="#3EA6FF"
+                        android:textSize="12sp" />
+                </ScrollView>
             </LinearLayout>
+
+            <!-- YouTube Mobile Horizontal Action Chips -->
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:clipToPadding="false"
+                android:paddingHorizontal="14dp"
+                android:paddingBottom="10dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/chipShare"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_action_chip"
+                        android:clickable="true"
+                        android:drawablePadding="6dp"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:paddingHorizontal="12dp"
+                        android:text="Chia sẻ"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        app:drawableStartCompat="@drawable/ic_share" />
+
+                    <TextView
+                        android:id="@+id/chipSpeedAction"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_action_chip"
+                        android:clickable="true"
+                        android:drawablePadding="6dp"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:paddingHorizontal="12dp"
+                        android:text="Tốc độ 1x"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        app:drawableStartCompat="@drawable/ic_speed" />
+
+                    <TextView
+                        android:id="@+id/chipSleepTimer"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_action_chip"
+                        android:clickable="true"
+                        android:drawablePadding="6dp"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:paddingHorizontal="12dp"
+                        android:text="Hẹn giờ tắt"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        app:drawableStartCompat="@drawable/ic_timer" />
+
+                    <TextView
+                        android:id="@+id/chipScreenLock"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:background="@drawable/bg_action_chip"
+                        android:clickable="true"
+                        android:drawablePadding="6dp"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:paddingHorizontal="12dp"
+                        android:text="Khóa màn hình"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        app:drawableStartCompat="@drawable/ic_lock" />
+                </LinearLayout>
+            </HorizontalScrollView>
 
             <View
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
                 android:background="#1FFFFFFF" />
 
-            <TextView
+            <!-- Up Next + Autoplay Toggle Row -->
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
                 android:paddingHorizontal="14dp"
-                android:paddingTop="10dp"
-                android:paddingBottom="6dp"
-                android:text="Video tiếp theo"
-                android:textColor="#FFFFFF"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:paddingVertical="6dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Video tiếp theo"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:text="Tự động phát"
+                    android:textColor="#AAAAAA"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchAutoplay"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvRelated"

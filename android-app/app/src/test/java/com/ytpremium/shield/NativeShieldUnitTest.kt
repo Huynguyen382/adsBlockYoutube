@@ -261,4 +261,40 @@ class NativeShieldUnitTest {
         assertFalse(cleaned.contains("Version/4.0"))
         assertTrue(cleaned.contains("Chrome/131.0.6778.135"))
     }
+
+    @Test
+    fun playerGestures_classifyZonesAndThresholds() {
+        assertEquals(PlayerGestureFrameLayout.TapZone.LEFT, PlayerGestureFrameLayout.classifyTapZone(100f, 1000))
+        assertEquals(PlayerGestureFrameLayout.TapZone.CENTER, PlayerGestureFrameLayout.classifyTapZone(500f, 1000))
+        assertEquals(PlayerGestureFrameLayout.TapZone.RIGHT, PlayerGestureFrameLayout.classifyTapZone(900f, 1000))
+
+        assertEquals(0.5f, PlayerGestureFrameLayout.computeMinimizeProgress(360f, 3f), 0.01f)
+        assertTrue(PlayerGestureFrameLayout.shouldCommitMinimize(320f, 100f, 3f))
+        assertTrue(PlayerGestureFrameLayout.shouldCommitMinimize(120f, 2500f, 3f))
+        assertFalse(PlayerGestureFrameLayout.shouldCommitMinimize(60f, 100f, 3f))
+
+        assertTrue(PlayerGestureFrameLayout.shouldEnterFullscreenOnSwipeUp(-220f, -100f, 3f))
+        assertFalse(PlayerGestureFrameLayout.shouldEnterFullscreenOnSwipeUp(-30f, -50f, 3f))
+
+        assertEquals(2.0f, PlayerGestureFrameLayout.computeHoldBoostSpeed(1.0f), 0.001f)
+        assertEquals(2.0f, PlayerGestureFrameLayout.computeHoldBoostSpeed(1.5f), 0.001f)
+        assertEquals(3.0f, PlayerGestureFrameLayout.computeHoldBoostSpeed(2.0f), 0.001f)
+        assertEquals(4.0f, PlayerGestureFrameLayout.computeHoldBoostSpeed(3.0f), 0.001f)
+
+        assertEquals(1.0f, PlayerGestureFrameLayout.applyVerticalLevelDelta(0.9f, 0.4f), 0.001f)
+        assertEquals(0.0f, PlayerGestureFrameLayout.applyVerticalLevelDelta(0.1f, -0.5f), 0.001f)
+    }
+
+    @Test
+    fun searchSuggestionsAndDescriptionHelpers_parseCleanly() {
+        val raw = """["lofi",["lofi hip hop","lofi chill","lofi việt nam"]]"""
+        val parsed = SearchSuggestionsClient.parseSuggestionsJson(raw)
+        assertEquals(listOf("lofi hip hop", "lofi chill", "lofi việt nam"), parsed)
+        assertTrue(SearchSuggestionsClient.parseSuggestionsJson("").isEmpty())
+
+        val htmlDesc = "Line 1<br>Line 2 &amp; <b>bold</b></p>Line 3"
+        assertEquals("Line 1\nLine 2 & bold\n\nLine 3", YouTubeRepository.stripHtmlToPlainText(htmlDesc))
+        assertEquals("1.2Tr", YouTubeRepository.formatCompactCount(1_200_000))
+        assertEquals("45.0N", YouTubeRepository.formatCompactCount(45_000))
+    }
 }

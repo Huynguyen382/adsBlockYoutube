@@ -15,6 +15,10 @@ class ShieldPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_BG_PLAY, true)
         set(value) = prefs.edit().putBoolean(KEY_BG_PLAY, value).apply()
 
+    var autoplayEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTOPLAY, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTOPLAY, value).apply()
+
     var playbackSpeed: Float
         get() = clampSpeed(prefs.getFloat(KEY_SPEED, 1.0f))
         set(value) = prefs.edit().putFloat(KEY_SPEED, clampSpeed(value)).apply()
@@ -84,14 +88,47 @@ class ShieldPreferences(context: Context) {
         return out
     }
 
+    fun recordSearchQuery(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        val list = getRecentSearches().filterNot { it.equals(clean, ignoreCase = true) }.toMutableList()
+        list.add(0, clean)
+        val arr = JSONArray()
+        list.take(12).forEach { arr.put(it) }
+        prefs.edit().putString(KEY_RECENT_SEARCHES, arr.toString()).apply()
+    }
+
+    fun removeSearchQuery(query: String) {
+        val list = getRecentSearches().filterNot { it.equals(query, ignoreCase = true) }
+        val arr = JSONArray()
+        list.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_RECENT_SEARCHES, arr.toString()).apply()
+    }
+
+    fun getRecentSearches(): List<String> {
+        val raw = prefs.getString(KEY_RECENT_SEARCHES, null) ?: return emptyList()
+        val out = mutableListOf<String>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i).trim()
+                if (s.isNotEmpty()) out.add(s)
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
     companion object {
         private const val PREFS_NAME = "yt_native_shield_prefs"
         private const val KEY_BG_PLAY = "bg_play_enabled"
+        private const val KEY_AUTOPLAY = "autoplay_enabled"
         private const val KEY_SPEED = "playback_speed"
         private const val KEY_LOGO_TEXT = "logo_text"
         private const val KEY_QUALITY_HEIGHT = "quality_height"
         private const val KEY_GOOGLE_COOKIE = "google_yt_cookie"
         private const val KEY_LOCAL_HISTORY = "local_watch_history"
+        private const val KEY_RECENT_SEARCHES = "recent_search_queries"
 
         const val MIN_SPEED = 0.25f
         const val MAX_SPEED = 4.0f

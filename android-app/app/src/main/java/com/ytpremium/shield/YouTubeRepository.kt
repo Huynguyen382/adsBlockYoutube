@@ -11,6 +11,11 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 class YouTubeRepository(private val prefs: ShieldPreferences) {
 
     private val innerTube = InnerTubeClient(prefs)
+    private val suggestionsClient = SearchSuggestionsClient()
+
+    suspend fun getSearchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
+        suggestionsClient.fetchSuggestions(query)
+    }
 
     suspend fun getHomeFeed(): List<VideoItem> = withContext(Dispatchers.IO) {
         if (prefs.isSignedIn) {
@@ -108,6 +113,14 @@ class YouTubeRepository(private val prefs: ShieldPreferences) {
             .take(25)
 
         val viewText = if (info.viewCount > 0) formatViewCount(info.viewCount) else ""
+        val rawDesc = info.description?.content.orEmpty()
+        val cleanDesc = stripHtmlToPlainText(rawDesc)
+        val likeText = if (info.likeCount > 0) formatCompactCount(info.likeCount) else ""
+        val subText = if (info.uploaderSubscriberCount > 0) {
+            "${formatCompactCount(info.uploaderSubscriberCount)} người đăng ký"
+        } else {
+            ""
+        }
 
         ExtractedPlayback(
             videoId = videoId,
@@ -118,7 +131,11 @@ class YouTubeRepository(private val prefs: ShieldPreferences) {
             hlsUrl = hlsUrl,
             audioUrl = bestAudio,
             qualities = qualities,
-            relatedVideos = related
+            relatedVideos = related,
+            description = cleanDesc,
+            uploadDateText = info.textualUploadDate.orEmpty(),
+            likeCountText = likeText,
+            subscriberCountText = subText
         )
     }
 
@@ -189,6 +206,31 @@ class YouTubeRepository(private val prefs: ShieldPreferences) {
                 views >= 1_000 -> String.format(java.util.Locale.US, "%.1fN lượt xem", views / 1_000.0)
                 else -> "$views lượt xem"
             }
+        }
+
+        fun formatCompactCount(count: Long): String {
+            return when {
+                count >= 1_000_000_000 -> String.format(java.util.Locale.US, "%.1fT", count / 1_000_000_000.0)
+                count >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fTr", count / 1_000_000.0)
+                count >= 1_000 -> String.format(java.util.Locale.US, "%.1fN", count / 1_000.0)
+                else -> count.toString()
+            }
+        }
+
+        fun stripHtmlToPlainText(raw: String): String {
+            if (raw.isBlank()) return ""
+            return raw
+                .replace(Regex("(?i)<br\\s*/?>"), "\n")
+                .replace(Regex("(?i)</p>"), "\n\n")
+                .replace(Regex("<[^>]+>"), "")
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&nbsp;", " ")
+                .replace(Regex("\n{3,}"), "\n\n")
+                .trim()
         }
     }
 }

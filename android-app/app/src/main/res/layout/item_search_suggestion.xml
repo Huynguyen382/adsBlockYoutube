@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="48dp"
+    android:background="?attr/selectableItemBackground"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingHorizontal="14dp">
+
+    <ImageView
+        android:id="@+id/ivSuggestionIcon"
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:alpha="0.7"
+        android:contentDescription="Biểu tượng gợi ý"
+        android:src="@drawable/ic_search" />
+
+    <TextView
+        android:id="@+id/tvSuggestionQuery"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="14dp"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="#FFFFFF"
+        android:textSize="15sp" />
+
+    <ImageButton
+        android:id="@+id/btnRemoveSuggestion"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:alpha="0.65"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Xóa lịch sử tìm kiếm"
+        android:src="@drawable/ic_close"
+        android:visibility="gone" />
+</LinearLayout>
