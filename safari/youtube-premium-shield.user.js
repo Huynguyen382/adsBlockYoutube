@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      1.3.0
-// @description  Chặn quảng cáo YouTube kiểu Brave, phát tắt màn hình & PiP ổn định cho Safari iOS, không dừng khi thoát toàn màn hình/Safari, tua 0.25x-8x và logo YouTube Premium chuẩn Sáng/Tối.
+// @version      1.4.0
+// @description  Chặn quảng cáo YouTube kiểu Brave, phát tắt màn hình & PiP ổn định cho Safari iOS (AudioSession playback), tua 0.25x-8x và 1 logo YouTube Premium chuẩn Sáng/Tối.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
 // @match        https://m.youtube.com/*
@@ -68,9 +68,19 @@
     document.querySelector('video');
 
   // =========================================================
-  // 1. Safari-Only Background Play, PiP Guard & Fullscreen Exit Fix
+  // 1. Safari-Only Background Play, AudioSession, PiP & Fullscreen Exit Fix
   // =========================================================
   if (isSafari) {
+    // Request iOS 16.4+ Safari "playback" Audio Session so OS keeps audio alive when leaving Safari
+    function ensurePlaybackAudioSession() {
+      try {
+        if (navigator.audioSession && navigator.audioSession.type !== 'playback') {
+          navigator.audioSession.type = 'playback';
+        }
+      } catch (e) {}
+    }
+    ensurePlaybackAudioSession();
+
     const docProto = typeof Document !== 'undefined' ? Document.prototype : Object.getPrototypeOf(document);
     const origHiddenDesc = Object.getOwnPropertyDescriptor(docProto, 'hidden') || Object.getOwnPropertyDescriptor(document, 'hidden');
     const origVisDesc = Object.getOwnPropertyDescriptor(docProto, 'visibilityState') || Object.getOwnPropertyDescriptor(document, 'visibilityState');
@@ -115,7 +125,7 @@
       } catch (e) {}
     }
 
-    // Prevent YouTube from disabling Picture-in-Picture on Safari iOS
+    // Prevent YouTube from disabling Picture-in-Picture or Remote Playback on Safari iOS
     try {
       if (typeof HTMLVideoElement !== 'undefined' && HTMLVideoElement.prototype) {
         Object.defineProperty(HTMLVideoElement.prototype, 'disablePictureInPicture', {
@@ -123,8 +133,51 @@
           get: () => false,
           set: () => {}
         });
+        Object.defineProperty(HTMLVideoElement.prototype, 'disableRemotePlayback', {
+          configurable: true,
+          get: () => false,
+          set: () => {}
+        });
       }
     } catch (e) {}
+
+    // Intercept EventTarget.prototype.addEventListener BEFORE YouTube scripts load
+    // so YouTube cannot attach background/blur auto-pause handlers at all
+    const BLOCKED_YT_EVENTS = new Set([
+      'visibilitychange',
+      'webkitvisibilitychange',
+      'pagehide',
+      'freeze'
+    ]);
+    const origAddEventListener =
+      typeof EventTarget !== 'undefined' && EventTarget.prototype && EventTarget.prototype.addEventListener;
+    let internalListenerDepth = 0;
+
+    function addInternalListener(target, type, fn, opts) {
+      if (!target || typeof target.addEventListener !== 'function') return;
+      internalListenerDepth++;
+      try {
+        target.addEventListener(type, fn, opts);
+      } finally {
+        internalListenerDepth--;
+      }
+    }
+
+    if (typeof origAddEventListener === 'function') {
+      try {
+        EventTarget.prototype.addEventListener = function (type, listener, options) {
+          if (
+            internalListenerDepth === 0 &&
+            cfg.bgPlayEnabled &&
+            (this === document || this === window) &&
+            (BLOCKED_YT_EVENTS.has(type) || (this === window && type === 'blur'))
+          ) {
+            return;
+          }
+          return origAddEventListener.call(this, type, listener, options);
+        };
+      } catch (e) {}
+    }
 
     let shouldBePlaying = false;
     let lastBackgroundTime = 0;
@@ -134,6 +187,7 @@
     let resumeAttempts = 0;
     let intentionalMediaSessionPause = false;
     let lastPresentationMode = 'inline';
+    let disabledVideoTrackForBg = false;
 
     function isLikelyPauseControl(target) {
       if (!target || typeof target.closest !== 'function') return false;
@@ -152,9 +206,11 @@
     }
 
     ['touchstart', 'pointerdown', 'click'].forEach((t) => {
-      window.addEventListener(
+      addInternalListener(
+        window,
         t,
         (evt) => {
+          ensurePlaybackAudioSession();
           if (isLikelyPauseControl(evt.target)) {
             lastPauseControlTapTime = Date.now();
           }
@@ -174,9 +230,9 @@
       const inPip =
         video.webkitPresentationMode === 'picture-in-picture' ||
         document.pictureInPictureElement === video;
-      const recentlyBg = getRealHidden() || (now - lastBackgroundTime < 2500);
+      const recentlyBg = getRealHidden() || (now - lastBackgroundTime < 3000);
       const recentlyExitedFs = now - lastFullscreenExitTime < 1600;
-      const recentlyEnteredPip = now - lastPipTransitionTime < 2500;
+      const recentlyEnteredPip = now - lastPipTransitionTime < 3000;
 
       return inPip || recentlyBg || recentlyExitedFs || recentlyEnteredPip;
     }
@@ -196,9 +252,25 @@
       } catch (e) {}
     }
 
+    function toggleVideoTracksForBackground(video, toBackground) {
+      try {
+        if (!video || !video.videoTracks || video.videoTracks.length === 0) return;
+        if (toBackground && video.webkitPresentationMode !== 'picture-in-picture') {
+          for (let i = 0; i < video.videoTracks.length; i++) {
+            video.videoTracks[i].selected = false;
+          }
+          disabledVideoTrackForBg = true;
+        } else if (!toBackground && disabledVideoTrackForBg) {
+          video.videoTracks[0].selected = true;
+          disabledVideoTrackForBg = false;
+        }
+      } catch (e) {}
+    }
+
     function tryPlaySync(video) {
       if (!cfg.bgPlayEnabled || !video || !video.paused || video.ended || !shouldBePlaying) return;
       if (isUserIntentionalPause(Date.now())) return;
+      ensurePlaybackAudioSession();
       try {
         const p = video.play();
         if (p && typeof p.catch === 'function') p.catch(() => {});
@@ -207,28 +279,32 @@
 
     function safeResumeVideo(video, delays) {
       if (!video || video.ended || !shouldBePlaying) return;
-      // Execute synchronously BEFORE iOS throttles background timers
       tryPlaySync(video);
       delays.forEach((ms) => setTimeout(() => tryPlaySync(video), ms));
     }
 
     const onBgEvent = (evt) => {
       if (!cfg.bgPlayEnabled) return;
-      if (evt.type === 'pagehide' || evt.type === 'freeze' || evt.type === 'blur' || getRealHidden()) {
+      const hiddenNow = getRealHidden();
+      const v = getActiveVideo();
+      if (evt.type === 'pagehide' || evt.type === 'freeze' || evt.type === 'blur' || hiddenNow) {
         lastBackgroundTime = Date.now();
         resumeAttempts = 0;
-        const v = getActiveVideo();
-        if (v && shouldBePlaying && v.paused && !v.ended) {
-          tryPlaySync(v);
+        ensurePlaybackAudioSession();
+        if (v && shouldBePlaying && !v.ended) {
+          if (hiddenNow) toggleVideoTracksForBackground(v, true);
+          if (v.paused) tryPlaySync(v);
         }
+      } else if (!hiddenNow && v) {
+        toggleVideoTracksForBackground(v, false);
       }
       if (evt && typeof evt.stopImmediatePropagation === 'function') {
         evt.stopImmediatePropagation();
       }
     };
     ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'freeze', 'blur'].forEach((t) => {
-      window.addEventListener(t, onBgEvent, true);
-      document.addEventListener(t, onBgEvent, true);
+      addInternalListener(window, t, onBgEvent, true);
+      addInternalListener(document, t, onBgEvent, true);
     });
 
     const hookedVideos = new WeakSet();
@@ -238,6 +314,7 @@
 
       try {
         video.removeAttribute('disablepictureinpicture');
+        video.removeAttribute('disableremoteplayback');
         video.setAttribute('playsinline', '');
         video.setAttribute('webkit-playsinline', '');
         video.playsInline = true;
@@ -257,27 +334,32 @@
         }
       };
 
-      video.addEventListener('loadedmetadata', syncRate);
-      video.addEventListener('play', () => {
+      addInternalListener(video, 'loadedmetadata', syncRate);
+      addInternalListener(video, 'play', () => {
         resumeAttempts = 0;
         shouldBePlaying = true;
+        ensurePlaybackAudioSession();
         syncRate();
+        try {
+          if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing';
+        } catch (e) {}
       });
-      video.addEventListener('playing', () => {
+      addInternalListener(video, 'playing', () => {
         resumeAttempts = 0;
         shouldBePlaying = true;
+        ensurePlaybackAudioSession();
       });
-      video.addEventListener('ended', () => {
+      addInternalListener(video, 'ended', () => {
         shouldBePlaying = false;
       });
-      video.addEventListener('ratechange', () => {
+      addInternalListener(video, 'ratechange', () => {
         if (cfg.speed > 2 && Math.abs(video.playbackRate - cfg.speed) > 0.01 && video.playbackRate <= 2) {
           syncRate();
         }
       });
 
-      // Handle native iOS fullscreen exit & PiP transitions cleanly
-      video.addEventListener(
+      addInternalListener(
+        video,
         'webkitpresentationmodechanged',
         (evt) => {
           const mode = video.webkitPresentationMode || 'inline';
@@ -286,6 +368,7 @@
 
           if (mode === 'picture-in-picture') {
             lastPipTransitionTime = Date.now();
+            toggleVideoTracksForBackground(video, false);
             if (cfg.bgPlayEnabled && evt && typeof evt.stopImmediatePropagation === 'function') {
               evt.stopImmediatePropagation();
             }
@@ -294,6 +377,7 @@
             }
           } else if (mode === 'inline' && (prev === 'fullscreen' || prev === 'picture-in-picture')) {
             lastFullscreenExitTime = Date.now();
+            toggleVideoTracksForBackground(video, false);
             if (shouldBePlaying) {
               safeResumeVideo(video, [60, 220, 480]);
             }
@@ -302,10 +386,12 @@
         true
       );
 
-      video.addEventListener(
+      addInternalListener(
+        video,
         'webkitendfullscreen',
         () => {
           lastFullscreenExitTime = Date.now();
+          toggleVideoTracksForBackground(video, false);
           if (shouldBePlaying) {
             safeResumeVideo(video, [60, 220, 480]);
           }
@@ -313,7 +399,8 @@
         true
       );
 
-      video.addEventListener(
+      addInternalListener(
+        video,
         'pause',
         (evt) => {
           if (!cfg.bgPlayEnabled || video.ended) {
@@ -330,12 +417,12 @@
             shouldBePlaying = false;
             return;
           }
-          if (shouldProtectPlayback(video, now) && resumeAttempts < 4) {
+          if (shouldProtectPlayback(video, now) && resumeAttempts < 5) {
             resumeAttempts++;
             if (evt && typeof evt.stopImmediatePropagation === 'function') {
               evt.stopImmediatePropagation();
             }
-            safeResumeVideo(video, [50, 200]);
+            safeResumeVideo(video, [40, 180, 420]);
           } else if (!getRealHidden() && video.webkitPresentationMode !== 'picture-in-picture') {
             shouldBePlaying = false;
           }
@@ -356,8 +443,8 @@
         }
       }
     };
-    document.addEventListener('fullscreenchange', onFullscreenChange, true);
-    document.addEventListener('webkitfullscreenchange', onFullscreenChange, true);
+    addInternalListener(document, 'fullscreenchange', onFullscreenChange, true);
+    addInternalListener(document, 'webkitfullscreenchange', onFullscreenChange, true);
 
     const setupMediaSession = () => {
       const ms = navigator.mediaSession;
@@ -367,6 +454,7 @@
         const v = getActiveVideo();
         if (v) {
           shouldBePlaying = true;
+          ensurePlaybackAudioSession();
           const p = v.play();
           if (p && typeof p.catch === 'function') p.catch(() => {});
         }
@@ -410,7 +498,7 @@
     };
 
     if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', initBgDom, { once: true });
+      addInternalListener(document, 'DOMContentLoaded', initBgDom, { once: true });
     } else {
       initBgDom();
     }
@@ -446,6 +534,10 @@
       if (Array.isArray(node)) {
         for (let i = 0; i < node.length; i++) walk(node[i]);
         return;
+      }
+      // Enable backgroundable flag on playabilityStatus when present
+      if (cfg.bgPlayEnabled && node.playabilityStatus && typeof node.playabilityStatus === 'object') {
+        node.playabilityStatus.backgroundable = true;
       }
       for (let i = 0; i < AD_KEYS.length; i++) {
         if (AD_KEYS[i] in node) delete node[AD_KEYS[i]];
@@ -494,7 +586,7 @@
   const origParse = JSON.parse;
   JSON.parse = function (text, reviver) {
     const res = origParse.call(this, text, reviver);
-    if (cfg.adblockEnabled && typeof text === 'string' && text.length > 32 && AD_REGEX.test(text) && res && typeof res === 'object') {
+    if (cfg.adblockEnabled && typeof text === 'string' && text.length > 32 && (AD_REGEX.test(text) || text.indexOf('playabilityStatus') !== -1) && res && typeof res === 'object') {
       pruneData(res);
     }
     return res;
@@ -519,7 +611,7 @@
   };
 
   // =========================================================
-  // 3. Mobile Safari UI: Speed 0.25x-8x Sheet + PiP + Official Premium Logo
+  // 3. Mobile Safari UI: Speed 0.25x-8x Sheet + PiP + Single Official Premium Logo
   // =========================================================
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const PLAY_BG_PATH =
@@ -554,7 +646,6 @@
       return true;
     }
 
-    // 1. Check computed foreground text color on host / header (white text => dark mode!)
     const textTargets = [
       hostEl,
       hostEl && hostEl.closest && hostEl.closest('header, ytm-mobile-topbar-renderer, ytd-masthead'),
@@ -569,7 +660,6 @@
       } catch (e) {}
     }
 
-    // 2. Walk up ancestors from hostEl to find the first opaque background color
     let cur = hostEl;
     while (cur && cur.nodeType === 1) {
       if (cur.hasAttribute && (cur.hasAttribute('dark') || cur.getAttribute('data-mode') === 'watch')) {
@@ -644,33 +734,45 @@
 
   function applyPremiumLogo() {
     if (!cfg.logoEnabled) return;
-    const hosts = document.querySelectorAll(
-      [
-        'ytm-home-logo',
-        'button.mobile-topbar-header-endpoint',
-        'a.mobile-topbar-header-endpoint',
-        'header.mobile-topbar-header #home-icon',
-        'ytm-mobile-topbar-renderer #home-icon',
-        'ytm-mobile-topbar-renderer a[href="/"]',
-        'ytm-mobile-topbar-renderer button[aria-label*="YouTube"]',
-        'ytd-topbar-logo-renderer a#logo'
-      ].join(', ')
-    );
 
-    hosts.forEach((host) => {
-      if (host.parentElement && host.parentElement.closest('.ytp-safari-logo-host')) return;
+    // Guarantee AT MOST ONE Premium SVG per topbar header (fixes double-logo on m.youtube.com)
+    const headers = document.querySelectorAll('ytm-mobile-topbar-renderer, header.mobile-topbar-header, ytd-masthead');
+    const containers = headers.length > 0 ? Array.from(headers) : [document];
+    const visitedHeaders = new Set();
+
+    containers.forEach((header) => {
+      if (header !== document && header.parentElement && header.parentElement.closest('ytm-mobile-topbar-renderer, header.mobile-topbar-header, ytd-masthead')) {
+        return;
+      }
+      if (visitedHeaders.has(header)) return;
+      visitedHeaders.add(header);
+
+      const host =
+        header.querySelector('ytm-home-logo') ||
+        header.querySelector('button.mobile-topbar-header-endpoint') ||
+        header.querySelector('a.mobile-topbar-header-endpoint') ||
+        header.querySelector('#home-icon') ||
+        header.querySelector('ytd-topbar-logo-renderer a#logo');
+      if (!host) return;
+
       const textFill = isDarkPage(host) ? '#FFFFFF' : '#212121';
-      let svg = host.querySelector('.ytp-safari-premium-svg');
-      if (!svg) {
-        host.classList.add('ytp-safari-logo-host');
-        const origChildren = host.querySelectorAll('c3-icon, yt-icon, ytd-logo, svg:not(.ytp-safari-premium-svg), .yt-icon-shape, yt-icon-shape');
-        origChildren.forEach((el) => {
-          el.classList.add('ytp-safari-orig-logo-hidden');
-        });
-        svg = createPremiumSvg(textFill);
-        host.appendChild(svg);
+      const existingSvgs = Array.from(header.querySelectorAll('.ytp-safari-premium-svg'));
+
+      // Remove any stray duplicate SVG if more than 1 exists in this header
+      for (let i = 1; i < existingSvgs.length; i++) {
+        existingSvgs[i].remove();
+      }
+
+      const origChildren = host.querySelectorAll('c3-icon, yt-icon, ytd-logo, svg:not(.ytp-safari-premium-svg), .yt-icon-shape, yt-icon-shape');
+      origChildren.forEach((el) => {
+        el.classList.add('ytp-safari-orig-logo-hidden');
+      });
+
+      if (existingSvgs.length > 0) {
+        styleSvgWordmark(existingSvgs[0], textFill);
       } else {
-        styleSvgWordmark(svg, textFill);
+        host.classList.add('ytp-safari-logo-host');
+        host.appendChild(createPremiumSvg(textFill));
       }
     });
   }

@@ -1224,6 +1224,59 @@ async function testSafariBgPlayRuntime() {
     assert.strictEqual(doc.hasFocus(), false);
   }
 
+  // 3. Userscript mobile dark-mode header with nested logo selectors must render EXACTLY 1 white Premium SVG
+  {
+    const userScriptCode = fs.readFileSync(path.join(ROOT, 'safari/youtube-premium-shield.user.js'), 'utf8');
+    const doc = createMockDocument();
+    const renderer = createMockElement('ytm-mobile-topbar-renderer');
+    const header = createMockElement('header');
+    header.className = 'mobile-topbar-header';
+    const homeLogo = createMockElement('ytm-home-logo');
+    const endpoint = createMockElement('a');
+    endpoint.className = 'mobile-topbar-header-endpoint';
+    const icon = createMockElement('c3-icon', 'home-icon');
+    endpoint.appendChild(icon);
+    homeLogo.appendChild(endpoint);
+    header.appendChild(homeLogo);
+    renderer.appendChild(header);
+    doc.body.appendChild(renderer);
+    doc.head = createMockElement('head');
+    doc.documentElement.appendChild(doc.head);
+
+    const winEvents = createEventTarget();
+    const audioSession = { type: 'auto' };
+    const ctx = {
+      console,
+      URL,
+      WeakSet,
+      Set,
+      Promise,
+      document: doc,
+      location: { href: 'https://m.youtube.com/', pathname: '/' },
+      navigator: {
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+        vendor: 'Apple Computer, Inc.',
+        audioSession
+      },
+      getComputedStyle: () => ({ color: 'rgb(241, 241, 241)', backgroundColor: 'rgb(15, 15, 15)' }),
+      matchMedia: () => ({ matches: true, addEventListener() {} }),
+      MutationObserver: class { observe() {} disconnect() {} },
+      addEventListener: winEvents.addEventListener.bind(winEvents),
+      dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
+      setTimeout: () => 0,
+      setInterval: () => 0,
+      localStorage: { getItem: () => null, setItem: () => {} },
+      fetch: async () => ({ url: '', json: async () => ({}) })
+    };
+    ctx.window = ctx;
+    vm.runInNewContext(userScriptCode, ctx);
+
+    assert.strictEqual(audioSession.type, 'playback', 'iOS Safari audioSession must be set to playback');
+    const svgs = doc.querySelectorAll('.ytp-safari-premium-svg');
+    assert.strictEqual(svgs.length, 1, `Expected exactly 1 Premium SVG in mobile header, found ${svgs.length}`);
+    assert.strictEqual(svgs[0].querySelector('.ytp-safari-wordmark').getAttribute('fill'), '#FFFFFF');
+  }
+
   console.log('[PASS] Runtime integration test: safari-bg-play.js');
 }
 

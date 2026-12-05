@@ -31,6 +31,17 @@
     return;
   }
 
+  function ensurePlaybackAudioSession() {
+    try {
+      if (nav.audioSession && nav.audioSession.type !== 'playback') {
+        nav.audioSession.type = 'playback';
+      }
+    } catch (err) {
+      // Ignore unsupported audioSession API
+    }
+  }
+  ensurePlaybackAudioSession();
+
   const CFG_KEY = '__ytp_ext_cfg';
   let enabled = true;
 
