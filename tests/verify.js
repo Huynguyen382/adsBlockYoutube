@@ -1238,8 +1238,8 @@ async function testSafariBgPlayRuntime() {
     assert.strictEqual(doc.hasFocus(), false);
   }
 
-  // 3. Userscript v1.5.0: single dark-mode Premium logo, Smart App Banner meta removal,
-  //    inline below-video controls, auto-landscape fullscreen, and tap logo -> Home + keep PiP
+  // 3. Userscript v1.8.0: single dark-mode Premium logo inside clickable button/anchor, Smart App Banner meta removal,
+  //    inline below-video 1x/PiP bar (no landscape rotate), legacy v1.4 mini-bar cleanup, tap logo -> PiP + Home, and update popup
   {
     const userScriptCode = fs.readFileSync(path.join(ROOT, 'safari/youtube-premium-shield.user.js'), 'utf8');
     const doc = createMockDocument();
@@ -1249,6 +1249,10 @@ async function testSafariBgPlayRuntime() {
     smartBannerMeta.setAttribute('content', 'app-id=544007664');
     doc.head.appendChild(smartBannerMeta);
     doc.documentElement.appendChild(doc.head);
+
+    // Simulate leftover v1.4.x floating mini-bar to ensure v1.8.0 cleans it up
+    const legacyMiniBar = createMockElement('div', 'ytp-safari-mini-bar');
+    doc.body.appendChild(legacyMiniBar);
 
     const renderer = createMockElement('ytm-mobile-topbar-renderer');
     const header = createMockElement('header');
@@ -1279,14 +1283,6 @@ async function testSafariBgPlayRuntime() {
     playerContainer.appendChild(video);
     doc.body.appendChild(playerContainer);
 
-    const pivotBar = createMockElement('ytm-pivot-bar-item-renderer');
-    const spaHomeTab = createMockElement('div');
-    spaHomeTab.className = 'pivot-w2w';
-    let spaHomeClicked = false;
-    spaHomeTab.click = () => { spaHomeClicked = true; };
-    pivotBar.appendChild(spaHomeTab);
-    doc.body.appendChild(pivotBar);
-
     const metaSection = createMockElement('ytm-slim-video-metadata-section-renderer');
     const titleEl = createMockElement('h2');
     titleEl.textContent = 'Video Title';
@@ -1295,7 +1291,7 @@ async function testSafariBgPlayRuntime() {
 
     const winEvents = createEventTarget();
     const audioSession = { type: 'auto' };
-    let lockedOrientation = null;
+    let assignedHref = null;
     const ctx = {
       console,
       URL,
@@ -1305,13 +1301,11 @@ async function testSafariBgPlayRuntime() {
       document: doc,
       innerWidth: 390,
       innerHeight: 844,
-      history: { length: 2, back() { spaHomeClicked = true; } },
-      location: { href: 'https://m.youtube.com/watch?v=abc123', pathname: '/watch', assign() {} },
-      screen: {
-        orientation: {
-          lock: (o) => { lockedOrientation = o; return Promise.resolve(); },
-          unlock: () => { lockedOrientation = null; }
-        }
+      history: { length: 1, back() {} },
+      location: {
+        href: 'https://m.youtube.com/watch?v=abc123',
+        pathname: '/watch',
+        assign(url) { assignedHref = url; }
       },
       navigator: {
         userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
@@ -1347,34 +1341,32 @@ async function testSafariBgPlayRuntime() {
 
     assert.strictEqual(audioSession.type, 'playback', 'iOS Safari audioSession must be set to playback');
     assert.strictEqual(doc.querySelectorAll('meta[name="apple-itunes-app"]').length, 0, 'Smart App Banner meta must be removed');
+    assert.strictEqual(doc.getElementById('ytp-safari-mini-bar'), null, 'Legacy v1.4.x floating mini-bar must be removed');
 
     const svgs = doc.querySelectorAll('.ytp-safari-premium-svg');
     assert.strictEqual(svgs.length, 1, `Expected exactly 1 Premium SVG in mobile header, found ${svgs.length}`);
+    assert.strictEqual(svgs[0].parentNode, endpoint, 'Premium SVG must be mounted INSIDE the clickable logo endpoint');
     assert.strictEqual(svgs[0].querySelector('.ytp-safari-wordmark').getAttribute('fill'), '#FFFFFF');
 
-    // Watch bar must mount inline as first child of metadata section (directly below video)
+    // Watch bar must mount inline as first child of metadata section with ONLY 1x & PiP (no landscape rotate button)
     const watchBar = doc.getElementById('ytp-safari-watch-bar');
     assert.ok(watchBar, 'Inline watch control bar must be created');
     assert.strictEqual(watchBar.parentNode, metaSection, 'Watch bar must mount inside ytm-slim-video-metadata-section-renderer');
     assert.strictEqual(metaSection.firstChild, watchBar, 'Watch bar must appear above video title');
     assert.ok(watchBar.classList.contains('ytp-safari-bar-inline'));
+    assert.strictEqual(doc.getElementById('ytp-safari-fs-btn'), null, 'Landscape rotate button must be removed');
 
-    // Tapping Xoay ngang in portrait applies full-bleed 90deg CSS landscape vars + exit restores cleanly
-    doc.getElementById('ytp-safari-fs-btn').click();
-    assert.strictEqual(lockedOrientation, 'landscape');
-    assert.ok(doc.documentElement.classList.contains('ytp-safari-landscape-fs'), 'Portrait Xoay ngang must activate CSS 90deg landscape fullscreen');
-    assert.strictEqual(doc.documentElement.style.getPropertyValue('--ytp-fs-w'), '844px');
-    assert.strictEqual(doc.documentElement.style.getPropertyValue('--ytp-fs-h'), '390px');
-    doc.getElementById('ytp-safari-ls-exit').click();
-    assert.strictEqual(doc.documentElement.classList.contains('ytp-safari-landscape-fs'), false, 'Exit button must leave CSS landscape fullscreen');
-
-    // Tapping clickable endpoint inside Premium logo while watching enters PiP synchronously and navigates Home via SPA
+    // Tapping clickable endpoint inside Premium logo while watching:
+    // 1) enters PiP synchronously, 2) does NOT cancel native click, 3) falls back to '/' if SPA did not navigate
+    let nativeEndpointClicked = false;
+    endpoint.addEventListener('click', () => { nativeEndpointClicked = true; });
     endpoint.click();
     assert.strictEqual(modeCalls[modeCalls.length - 1], 'picture-in-picture');
+    assert.strictEqual(nativeEndpointClicked, true, 'Tapping Premium logo must NOT block YouTube native click handler');
     await new Promise((r) => setTimeout(r, 90));
-    assert.strictEqual(spaHomeClicked, true, 'Tapping Premium logo while watching must navigate Home via SPA after entering PiP');
+    assert.strictEqual(assignedHref, '/', 'Tapping Premium logo must guarantee navigation back to Home if SPA did not navigate');
 
-    // Auto-update checker shows popup when GitHub has a newer version (9.9.9 > 1.7.0)
+    // Auto-update checker shows popup when GitHub has a newer version (9.9.9 > 1.8.0)
     const updPopup = doc.getElementById('ytp-safari-update-popup');
     assert.ok(updPopup, 'Update notification popup must appear when newer version exists on GitHub');
     assert.ok(updPopup.querySelector('.ytp-upd-title').textContent.includes('v9.9.9'));

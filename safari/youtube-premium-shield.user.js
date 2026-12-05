@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      1.7.0
-// @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x & PiP nổi bật ngay dưới video, toàn màn hình tự xoay ngang 90° tràn viền, bấm logo Premium về trang chủ giữ PiP, phát tắt màn hình Safari và tự động báo cập nhật từ GitHub.
+// @version      1.8.0
+// @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x & PiP nổi bật ngay dưới video, bấm logo Premium về trang chủ giữ PiP, phát tắt màn hình Safari và tự động báo cập nhật từ GitHub.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
 // @match        https://m.youtube.com/*
@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '1.7.0';
+  const SCRIPT_VERSION = '1.8.0';
   const UPDATE_RAW_URL =
     'https://raw.githubusercontent.com/Huynguyen382/adsBlockYoutube/feat/safari-background-play/safari/youtube-premium-shield.user.js';
   const UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
@@ -152,8 +152,6 @@
   let protectedPipVideo = null;
   let protectedOriginalParent = null;
   let protectedNextSibling = null;
-  let isLandscapeFsActive = false;
-  let bypassLogoInterceptionOnce = false;
 
   function isInPipMode(video) {
     if (!video) return false;
@@ -198,152 +196,7 @@
   }
 
   // =========================================================
-  // 0b. True Edge-to-Edge 90° Landscape Fullscreen (Works with Portrait Lock ON!)
-  // =========================================================
-  function lockLandscapeOrientation() {
-    try {
-      if (window.screen && window.screen.orientation && typeof window.screen.orientation.lock === 'function') {
-        const p = window.screen.orientation.lock('landscape');
-        if (p && typeof p.catch === 'function') p.catch(() => {});
-      }
-    } catch (e) {}
-  }
-
-  function unlockScreenOrientation() {
-    try {
-      if (window.screen && window.screen.orientation && typeof window.screen.orientation.unlock === 'function') {
-        window.screen.orientation.unlock();
-      }
-    } catch (e) {}
-  }
-
-  function syncLandscapeViewportVars() {
-    const html = document.documentElement;
-    if (!html) return;
-    const vw = Math.max(window.innerWidth || 0, html.clientWidth || 0);
-    const vh = Math.max(window.innerHeight || 0, html.clientHeight || 0);
-    if (vw > 0 && vh > 0) {
-      html.style.setProperty('--ytp-fs-w', `${vh}px`);
-      html.style.setProperty('--ytp-fs-h', `${vw}px`);
-    }
-  }
-
-  function ensureLandscapeOverlayBar() {
-    let bar = document.getElementById('ytp-safari-ls-controls');
-    if (bar) return bar;
-
-    bar = document.createElement('div');
-    bar.id = 'ytp-safari-ls-controls';
-
-    const exitBtn = document.createElement('button');
-    exitBtn.id = 'ytp-safari-ls-exit';
-    exitBtn.type = 'button';
-    exitBtn.textContent = '✕ Thoát';
-    exitBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      exitLandscapeFullscreen();
-    });
-
-    const speedBtn = document.createElement('button');
-    speedBtn.id = 'ytp-safari-ls-speed';
-    speedBtn.type = 'button';
-    speedBtn.textContent = `⚡ ${formatSpeed(cfg.speed)}`;
-    speedBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      openControlSheet();
-    });
-
-    const pipBtn = document.createElement('button');
-    pipBtn.id = 'ytp-safari-ls-pip';
-    pipBtn.type = 'button';
-    pipBtn.textContent = '⧉ PiP';
-    pipBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      exitLandscapeFullscreen();
-      triggerIosPip(true);
-    });
-
-    bar.appendChild(exitBtn);
-    bar.appendChild(speedBtn);
-    bar.appendChild(pipBtn);
-    return bar;
-  }
-
-  function getPlayerContainer() {
-    return (
-      document.getElementById('player-container-id') ||
-      document.querySelector('.player-container') ||
-      document.getElementById('movie_player')
-    );
-  }
-
-  function enterLandscapeFullscreen(video) {
-    const v = video || getActiveVideo();
-    const container = getPlayerContainer();
-    if (!v) return false;
-
-    lockLandscapeOrientation();
-
-    const isPortraitViewport = window.innerHeight > window.innerWidth;
-    if (container && isPortraitViewport) {
-      isLandscapeFsActive = true;
-      syncLandscapeViewportVars();
-      document.documentElement.classList.add('ytp-safari-landscape-fs');
-      const lsBar = ensureLandscapeOverlayBar();
-      const speedBtn = lsBar.querySelector('#ytp-safari-ls-speed');
-      if (speedBtn) speedBtn.textContent = `⚡ ${formatSpeed(cfg.speed)}`;
-      if (lsBar.parentNode !== container) {
-        container.appendChild(lsBar);
-      }
-      lsBar.style.display = 'flex';
-      if (v.paused && !v.ended && shouldBePlaying) {
-        const p = v.play();
-        if (p && typeof p.catch === 'function') p.catch(() => {});
-      }
-      return true;
-    }
-
-    try {
-      if (typeof v.webkitSetPresentationMode === 'function') {
-        v.webkitSetPresentationMode('fullscreen');
-        return true;
-      }
-      if (typeof v.webkitEnterFullscreen === 'function') {
-        v.webkitEnterFullscreen();
-        return true;
-      }
-      if (typeof v.requestFullscreen === 'function') {
-        const p = v.requestFullscreen();
-        if (p && typeof p.catch === 'function') p.catch(() => {});
-        return true;
-      }
-    } catch (e) {}
-    return false;
-  }
-
-  function exitLandscapeFullscreen() {
-    if (!isLandscapeFsActive) return;
-    isLandscapeFsActive = false;
-    document.documentElement.classList.remove('ytp-safari-landscape-fs');
-    const lsBar = document.getElementById('ytp-safari-ls-controls');
-    if (lsBar) lsBar.style.display = 'none';
-    unlockScreenOrientation();
-  }
-
-  window.addEventListener('resize', () => {
-    if (!isLandscapeFsActive) return;
-    if (window.innerWidth > window.innerHeight) {
-      exitLandscapeFullscreen();
-    } else {
-      syncLandscapeViewportVars();
-    }
-  });
-
-  // =========================================================
-  // 0c. Automatic GitHub Update Checker & In-App Notification Popup
+  // 0b. Automatic GitHub Update Checker & In-App Notification Popup
   // =========================================================
   function showUpdateNotificationPopup(remoteVersion) {
     const old = document.getElementById('ytp-safari-update-popup');
@@ -518,6 +371,12 @@
             const keeper = ensurePipKeeperContainer();
             if (keeper && protectedPipVideo.parentNode !== keeper) {
               keeper.appendChild(protectedPipVideo);
+              if (protectedPipVideo.paused && shouldBePlaying && !protectedPipVideo.ended) {
+                try {
+                  const p = protectedPipVideo.play();
+                  if (p && typeof p.catch === 'function') p.catch(() => {});
+                } catch (e) {}
+              }
             }
             if (child === protectedPipVideo) return child;
           }
@@ -534,6 +393,12 @@
             const keeper = ensurePipKeeperContainer();
             if (keeper && protectedPipVideo.parentNode !== keeper) {
               keeper.appendChild(protectedPipVideo);
+              if (protectedPipVideo.paused && shouldBePlaying && !protectedPipVideo.ended) {
+                try {
+                  const p = protectedPipVideo.play();
+                  if (p && typeof p.catch === 'function') p.catch(() => {});
+                } catch (e) {}
+              }
             }
             if (this === protectedPipVideo) return;
           }
@@ -639,14 +504,6 @@
       return /pause|tạm dừng|dừng phát|play video|phát video/.test(label);
     }
 
-    function isFullscreenTriggerButton(target) {
-      if (!target || typeof target.closest !== 'function') return false;
-      const btn = target.closest(
-        '.fullscreen-icon, .ytp-fullscreen-button, button[aria-label*="Toàn màn hình"], button[aria-label*="Full screen"], button[aria-label*="fullscreen"], button[aria-label*="Enter full screen"]'
-      );
-      return Boolean(btn);
-    }
-
     ['touchstart', 'pointerdown', 'click'].forEach((t) => {
       addInternalListener(
         window,
@@ -660,24 +517,6 @@
         true
       );
     });
-
-    addInternalListener(
-      document,
-      'click',
-      (evt) => {
-        if (!isFullscreenTriggerButton(evt.target)) return;
-        const v = getActiveVideo();
-        if (!v) return;
-        evt.preventDefault();
-        if (typeof evt.stopImmediatePropagation === 'function') evt.stopImmediatePropagation();
-        if (isLandscapeFsActive) {
-          exitLandscapeFullscreen();
-        } else {
-          enterLandscapeFullscreen(v);
-        }
-      },
-      true
-    );
 
     function isUserIntentionalPause(now) {
       return intentionalMediaSessionPause || (now - lastPauseControlTapTime < 750);
@@ -867,20 +706,17 @@
           if (mode === 'picture-in-picture') {
             lastPipTransitionTime = Date.now();
             toggleVideoTracksForBackground(video, false);
-            exitLandscapeFullscreen();
             if (cfg.bgPlayEnabled && evt && typeof evt.stopImmediatePropagation === 'function') {
               evt.stopImmediatePropagation();
             }
           } else if (mode === 'inline' && prev === 'fullscreen') {
             lastFullscreenExitTime = Date.now();
             toggleVideoTracksForBackground(video, false);
-            unlockScreenOrientation();
             if (shouldBePlaying) {
               safeResumeVideo(video, [60, 220, 480]);
             }
           } else if (mode === 'inline') {
             toggleVideoTracksForBackground(video, false);
-            unlockScreenOrientation();
             if (video === protectedPipVideo && (Date.now() - lastHomePipNavTime > 1200)) {
               restoreProtectedPipVideoIfNeeded();
             }
@@ -895,7 +731,6 @@
         () => {
           lastFullscreenExitTime = Date.now();
           toggleVideoTracksForBackground(video, false);
-          unlockScreenOrientation();
           if (shouldBePlaying) {
             safeResumeVideo(video, [60, 220, 480]);
           }
@@ -939,11 +774,8 @@
 
     const onFullscreenChange = () => {
       const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
-      if (fsEl) {
-        lockLandscapeOrientation();
-      } else {
+      if (!fsEl) {
         lastFullscreenExitTime = Date.now();
-        unlockScreenOrientation();
         const v = getActiveVideo();
         if (v && shouldBePlaying) {
           safeResumeVideo(v, [60, 250]);
@@ -1216,6 +1048,7 @@
     svg.style.setProperty('vertical-align', 'middle', 'important');
     svg.style.setProperty('flex-shrink', '0', 'important');
     svg.style.setProperty('overflow', 'visible', 'important');
+    svg.style.setProperty('pointer-events', 'none', 'important');
     svg.classList.add('ytp-safari-premium-svg');
 
     const bg = document.createElementNS(SVG_NS, 'path');
@@ -1285,101 +1118,55 @@
     return false;
   }
 
-  function navigateToHomeSpa(originalHost, keepPipAlive) {
-    const beforeHref = window.location.href;
-    // 1. Try YouTube's actual clickable logo button/link inside/around host first!
-    const clickableLogo =
-      (originalHost && originalHost.closest && originalHost.closest('button, a')) ||
-      (originalHost && originalHost.querySelector && originalHost.querySelector('button, a')) ||
-      document.querySelector('button.mobile-topbar-header-endpoint') ||
-      document.querySelector('a.mobile-topbar-header-endpoint') ||
-      document.querySelector('ytd-topbar-logo-renderer a#logo');
+  function fallbackNavigateHome(beforeHref) {
+    if (window.location.href !== beforeHref || (window.location.pathname || '') === '/') return;
 
-    if (clickableLogo) {
-      bypassLogoInterceptionOnce = true;
-      dispatchRealSpaClick(clickableLogo);
-      setTimeout(() => { bypassLogoInterceptionOnce = false; }, 150);
+    // 1. Try YouTube SPA Home tab first (preserves active PiP without full page reload)
+    const spaHomeTab =
+      document.querySelector('ytm-pivot-bar-item-renderer .pivot-w2w') ||
+      document.querySelector('ytm-pivot-bar-item-renderer[tab-identifier="FEwhat_to_watch"]') ||
+      document.querySelector('ytm-pivot-bar-item-renderer a[href="/"]');
+    if (spaHomeTab) {
+      dispatchRealSpaClick(spaHomeTab);
     }
 
-    // 2. Check if SPA navigated; if not, try Home pivot tab or history.back() (keeps SPA + PiP alive!)
+    // 2. Guaranteed fallback: if URL still didn't change, navigate directly to '/'
     setTimeout(() => {
-      if (window.location.href !== beforeHref) return;
-      const spaHomeTab =
-        document.querySelector('ytm-pivot-bar-item-renderer .pivot-w2w') ||
-        document.querySelector('ytm-pivot-bar-item-renderer[tab-identifier="FEwhat_to_watch"]') ||
-        document.querySelector('ytm-pivot-bar-item-renderer a[href="/"]');
-      if (spaHomeTab) {
-        dispatchRealSpaClick(spaHomeTab);
-        return;
-      }
-      if (window.history && window.history.length > 1) {
-        window.history.back();
-        return;
-      }
-      if (!keepPipAlive) {
+      if (window.location.href === beforeHref && (window.location.pathname || '') !== '/') {
         window.location.assign('/');
       }
-    }, 180);
+    }, 250);
   }
 
   function bindLogoHomeWithPip(host) {
     if (!host) return;
-    // Bind on the actual clickable button/anchor if present so we intercept BEFORE YouTube's click handler
-    const clickTarget =
-      (host.closest && host.closest('button, a')) ||
-      (host.querySelector && host.querySelector('button, a')) ||
-      host;
+    if (host.dataset.ytpHomePipBound === '1') return;
+    host.dataset.ytpHomePipBound = '1';
+    host.style.cursor = 'pointer';
 
-    if (clickTarget.dataset.ytpHomePipBound === '1') return;
-    clickTarget.dataset.ytpHomePipBound = '1';
-    clickTarget.style.cursor = 'pointer';
-
-    clickTarget.addEventListener(
+    // Capture-phase listener WITHOUT preventDefault/stopImmediatePropagation:
+    // 1) Synchronously enters iOS PiP + arms DOM/media guards inside the user tap gesture
+    // 2) Lets the real trusted tap proceed straight into YouTube's own SPA Home router
+    // 3) Runs a guaranteed fallback if YouTube's native router didn't navigate
+    host.addEventListener(
       'click',
-      (evt) => {
-        if (bypassLogoInterceptionOnce) {
-          bypassLogoInterceptionOnce = false;
-          return;
-        }
-        const isWatch = /\/(?:watch|shorts)/.test(window.location.pathname || '');
+      () => {
+        const beforeHref = window.location.href;
+        const beforePath = window.location.pathname || '';
+        const isWatch = /\/(?:watch|shorts)/.test(beforePath);
         const v = getActiveVideo();
         const hasActiveVideo = Boolean(v && !v.ended && (!v.paused || shouldBePlaying));
 
         if (isWatch && hasActiveVideo) {
-          evt.preventDefault();
-          if (typeof evt.stopImmediatePropagation === 'function') evt.stopImmediatePropagation();
-
-          exitLandscapeFullscreen();
           protectedPipVideo = v;
           protectedOriginalParent = v.parentNode;
           protectedNextSibling = v.nextSibling;
           lastHomePipNavTime = Date.now();
-
-          // Enter PiP synchronously inside the user tap gesture
           triggerIosPip(true);
+        }
 
-          // Navigate to Home via SPA after iOS PiP settles
-          let navigated = false;
-          const doNav = () => {
-            if (navigated) return;
-            navigated = true;
-            navigateToHomeSpa(host, true);
-          };
-          v.addEventListener(
-            'webkitpresentationmodechanged',
-            function onPipReady() {
-              if (v.webkitPresentationMode === 'picture-in-picture') {
-                v.removeEventListener('webkitpresentationmodechanged', onPipReady, true);
-                setTimeout(doNav, 80);
-              }
-            },
-            true
-          );
-          setTimeout(doNav, 300);
-        } else if (window.location.pathname !== '/') {
-          evt.preventDefault();
-          if (typeof evt.stopImmediatePropagation === 'function') evt.stopImmediatePropagation();
-          navigateToHomeSpa(host, false);
+        if (beforePath !== '/') {
+          setTimeout(() => fallbackNavigateHome(beforeHref), 450);
         }
       },
       true
@@ -1400,12 +1187,14 @@
       if (visitedHeaders.has(header)) return;
       visitedHeaders.add(header);
 
+      // Prefer the actual clickable button/anchor INSIDE ytm-home-logo so the Premium SVG
+      // lives inside the interactive hit area instead of outside a collapsed 0px button.
       const host =
+        header.querySelector('ytm-home-logo button, ytm-home-logo a') ||
+        header.querySelector('button.mobile-topbar-header-endpoint, a.mobile-topbar-header-endpoint') ||
+        header.querySelector('ytd-topbar-logo-renderer a#logo') ||
         header.querySelector('ytm-home-logo') ||
-        header.querySelector('button.mobile-topbar-header-endpoint') ||
-        header.querySelector('a.mobile-topbar-header-endpoint') ||
-        header.querySelector('#home-icon') ||
-        header.querySelector('ytd-topbar-logo-renderer a#logo');
+        header.querySelector('#home-icon');
       if (!host) return;
 
       const textFill = isDarkPage(host) ? '#FFFFFF' : '#212121';
@@ -1421,6 +1210,10 @@
       });
 
       if (existingSvgs.length > 0) {
+        if (existingSvgs[0].parentNode !== host) {
+          host.classList.add('ytp-safari-logo-host');
+          host.appendChild(existingSvgs[0]);
+        }
         styleSvgWordmark(existingSvgs[0], textFill);
       } else {
         host.classList.add('ytp-safari-logo-host');
@@ -1445,8 +1238,6 @@
     const label = `⚡ ${formatSpeed(cfg.speed)}`;
     const pill = document.getElementById('ytp-safari-speed-btn');
     if (pill) pill.textContent = label;
-    const lsPill = document.getElementById('ytp-safari-ls-speed');
-    if (lsPill) lsPill.textContent = label;
   }
 
   function openControlSheet() {
@@ -1522,7 +1313,6 @@
     pipBtn.textContent = '⧉ Cửa sổ nổi (PiP)';
     pipBtn.addEventListener('click', () => {
       backdrop.remove();
-      exitLandscapeFullscreen();
       triggerIosPip(false);
     });
     actions.appendChild(pipBtn);
@@ -1597,27 +1387,16 @@
       triggerIosPip(false);
     });
 
-    const fsBtn = document.createElement('button');
-    fsBtn.id = 'ytp-safari-fs-btn';
-    fsBtn.type = 'button';
-    fsBtn.textContent = '⛶ Xoay ngang';
-    fsBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (isLandscapeFsActive) {
-        exitLandscapeFullscreen();
-      } else {
-        enterLandscapeFullscreen(getActiveVideo());
-      }
-    });
-
     bar.appendChild(speedBtn);
     bar.appendChild(pipBtn);
-    bar.appendChild(fsBtn);
     return bar;
   }
 
   function ensureInlineControls() {
+    // Clean up any legacy v1.4.x floating bar if an older script copy was left enabled
+    const legacyMiniBar = document.getElementById('ytp-safari-mini-bar');
+    if (legacyMiniBar) legacyMiniBar.remove();
+
     const path = window.location.pathname || '';
     const isWatchPage = path.startsWith('/watch');
     const isShortsPage = path.startsWith('/shorts');
@@ -1625,7 +1404,6 @@
 
     if (!isWatchPage && !isShortsPage) {
       if (bar) bar.remove();
-      exitLandscapeFullscreen();
       return;
     }
 
@@ -1662,9 +1440,11 @@
   }
 
   const injectStyle = () => {
-    if (document.getElementById('ytp-shield-safari-css')) return;
+    const legacyStyle = document.getElementById('ytp-shield-safari-css');
+    if (legacyStyle) legacyStyle.remove();
+    if (document.getElementById('ytp-shield-safari-css-v18')) return;
     const style = document.createElement('style');
-    style.id = 'ytp-shield-safari-css';
+    style.id = 'ytp-shield-safari-css-v18';
     style.textContent = [
       // Hide ads + all in-page "Open in YouTube App" banners/dialogs/buttons
       'ytd-ad-slot-renderer, ytm-promoted-sparkles-web-renderer, ytm-promoted-video-renderer,',
@@ -1677,50 +1457,15 @@
       // Hidden keeper container so PiP <video> survives SPA navigation to Home
       '#ytp-safari-pip-keeper { position: fixed !important; width: 1px !important; height: 1px !important; opacity: 0.01 !important; pointer-events: none !important; top: -10px !important; left: -10px !important; overflow: hidden !important; }',
 
-      // Single crisp Premium logo
+      // Single crisp Premium logo (clickable area stays intact on button/anchor)
       '.ytp-safari-orig-logo-hidden { display: none !important; }',
-      '.ytp-safari-logo-host { display: inline-flex !important; align-items: center !important; width: auto !important; max-width: none !important; overflow: visible !important; }',
-
-      // True Edge-to-Edge 90° CSS Landscape Fullscreen on iPhone (overrides YouTube inline player dimensions!)
-      'html.ytp-safari-landscape-fs, html.ytp-safari-landscape-fs body { overflow: hidden !important; background: #000000 !important; overscroll-behavior: none !important; height: 100% !important; }',
-      'html.ytp-safari-landscape-fs ytm-mobile-topbar-renderer, html.ytp-safari-landscape-fs header.mobile-topbar-header,',
-      'html.ytp-safari-landscape-fs ytm-pivot-bar-renderer, html.ytp-safari-landscape-fs .watch-below-the-player,',
-      'html.ytp-safari-landscape-fs ytm-slim-video-metadata-section-renderer, html.ytp-safari-landscape-fs #ytp-safari-watch-bar { display: none !important; }',
-      'html.ytp-safari-landscape-fs ytm-app, html.ytp-safari-landscape-fs #app, html.ytp-safari-landscape-fs .page-container, html.ytp-safari-landscape-fs ytm-watch {',
-      '  transform: none !important; contain: none !important; overflow: visible !important; padding: 0 !important; margin: 0 !important;',
-      '}',
-      'html.ytp-safari-landscape-fs #player-container-id, html.ytp-safari-landscape-fs .player-container {',
-      '  position: fixed !important; top: 0 !important; left: var(--ytp-fs-h, 100vw) !important;',
-      '  width: var(--ytp-fs-w, 100dvh) !important; height: var(--ytp-fs-h, 100vw) !important;',
-      '  min-width: var(--ytp-fs-w, 100dvh) !important; min-height: var(--ytp-fs-h, 100vw) !important;',
-      '  max-width: none !important; max-height: none !important; aspect-ratio: auto !important;',
-      '  padding: 0 !important; margin: 0 !important;',
-      '  transform: rotate(90deg) !important; transform-origin: top left !important;',
-      '  z-index: 2147483644 !important; background: #000000 !important;',
-      '}',
-      'html.ytp-safari-landscape-fs .player-size, html.ytp-safari-landscape-fs #player,',
-      'html.ytp-safari-landscape-fs #movie_player, html.ytp-safari-landscape-fs .html5-video-player,',
-      'html.ytp-safari-landscape-fs .html5-video-container, html.ytp-safari-landscape-fs #player-control-overlay {',
-      '  position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important;',
-      '  min-height: 100% !important; max-width: none !important; max-height: none !important;',
-      '  padding: 0 !important; margin: 0 !important; aspect-ratio: auto !important;',
-      '}',
-      'html.ytp-safari-landscape-fs video.video-stream, html.ytp-safari-landscape-fs video {',
-      '  position: absolute !important; top: 0 !important; left: 0 !important;',
-      '  width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important;',
-      '  object-fit: contain !important; background: #000000 !important;',
-      '}',
-      '#ytp-safari-ls-controls { position: absolute; top: 12px; right: 16px; z-index: 2147483645; display: none; gap: 8px; align-items: center; }',
-      '#ytp-safari-ls-exit { background: rgba(20,20,20,0.88) !important; color: #FFFFFF !important; border: 1px solid rgba(255,255,255,0.4) !important; border-radius: 18px; padding: 7px 13px; font: 700 12px -apple-system, sans-serif; }',
-      '#ytp-safari-ls-speed { background: #FF0000 !important; color: #FFFFFF !important; border: none !important; border-radius: 18px; padding: 7px 13px; font: 800 12px -apple-system, sans-serif; }',
-      '#ytp-safari-ls-pip { background: #0A84FF !important; color: #FFFFFF !important; border: none !important; border-radius: 18px; padding: 7px 13px; font: 800 12px -apple-system, sans-serif; }',
+      '.ytp-safari-logo-host { display: inline-flex !important; align-items: center !important; width: auto !important; max-width: none !important; overflow: visible !important; pointer-events: auto !important; cursor: pointer !important; }',
 
       // Inline bar directly below the video player
       '#ytp-safari-watch-bar.ytp-safari-bar-inline { display: flex !important; align-items: center; gap: 10px; padding: 10px 14px 6px; width: 100%; box-sizing: border-box; position: relative; z-index: 20; }',
       '#ytp-safari-watch-bar.ytp-safari-bar-floating { position: fixed; top: 56px; right: 10px; z-index: 2147483640; display: flex !important; gap: 8px; }',
       '#ytp-safari-speed-btn { background: #FF0000 !important; color: #FFFFFF !important; border: none !important; border-radius: 20px; padding: 8px 15px; font: 800 13px -apple-system, sans-serif; box-shadow: 0 2px 10px rgba(255,0,0,0.4); letter-spacing: 0.2px; }',
       '#ytp-safari-pip-btn { background: #0A84FF !important; color: #FFFFFF !important; border: none !important; border-radius: 20px; padding: 8px 15px; font: 800 13px -apple-system, sans-serif; box-shadow: 0 2px 10px rgba(10,132,255,0.4); letter-spacing: 0.2px; }',
-      '#ytp-safari-fs-btn { background: #2C2C2E !important; color: #FFFFFF !important; border: 1px solid rgba(255,255,255,0.28) !important; border-radius: 20px; padding: 8px 13px; font: 700 12px -apple-system, sans-serif; }',
 
       // GitHub Auto-Update Popup Banner
       '#ytp-safari-update-popup { position: fixed; left: 12px; right: 12px; bottom: 18px; z-index: 2147483647; background: #1C1C1E; color: #FFFFFF; border: 1px solid rgba(255,255,255,0.18); border-radius: 16px; padding: 14px 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.65); font-family: -apple-system, sans-serif; display: flex; flex-direction: column; gap: 10px; }',
