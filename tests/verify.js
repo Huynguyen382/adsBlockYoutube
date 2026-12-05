@@ -1270,14 +1270,14 @@ async function testSafariBgPlayRuntime() {
     doc.body.appendChild(renderer);
 
     const playerContainer = createMockElement('div', 'player-container-id');
+    const moviePlayer = createMockElement('div', 'movie_player');
+    let previewLoadCalls = 0;
+    moviePlayer.loadVideoById = () => { previewLoadCalls++; };
+    moviePlayer.stopVideo = () => { previewLoadCalls++; };
     const video = createMockElement('video');
     video.className = 'video-stream';
     video.paused = false;
     video.ended = false;
-    video.currentTime = 30;
-    video.duration = 600;
-    video.src = 'blob:https://m.youtube.com/pip-stream-1';
-    video.currentSrc = 'blob:https://m.youtube.com/pip-stream-1';
     video.isConnected = true;
     video.videoWidth = 1920;
     video.videoHeight = 1080;
@@ -1288,16 +1288,47 @@ async function testSafariBgPlayRuntime() {
       modeCalls.push(mode);
       this.webkitPresentationMode = mode;
     };
+    let backingSrc = 'blob:https://m.youtube.com/pip-stream-1';
+    let backingMuted = false;
+    let backingCurrentTime = 30;
+    function MockHTMLMediaElement() {}
+    Object.defineProperties(MockHTMLMediaElement.prototype, {
+      src: {
+        configurable: true,
+        enumerable: true,
+        get() { return backingSrc; },
+        set(v) { backingSrc = v; }
+      },
+      muted: {
+        configurable: true,
+        enumerable: true,
+        get() { return backingMuted; },
+        set(v) { backingMuted = v; }
+      },
+      currentTime: {
+        configurable: true,
+        enumerable: true,
+        get() { return backingCurrentTime; },
+        set(v) { backingCurrentTime = v; }
+      }
+    });
     function MockHTMLVideoElement() {}
-    MockHTMLVideoElement.prototype = { webkitSetPresentationMode: origSetMode };
+    MockHTMLVideoElement.prototype = Object.create(MockHTMLMediaElement.prototype);
+    MockHTMLVideoElement.prototype.webkitSetPresentationMode = origSetMode;
     Object.setPrototypeOf(video, MockHTMLVideoElement.prototype);
+    delete video.src;
+    delete video.muted;
+    delete video.currentTime;
+    video.currentSrc = 'blob:https://m.youtube.com/pip-stream-1';
+    video.duration = 600;
     let playCalls = 0;
     video.play = () => {
       playCalls++;
       video.paused = false;
       return Promise.resolve();
     };
-    playerContainer.appendChild(video);
+    moviePlayer.appendChild(video);
+    playerContainer.appendChild(moviePlayer);
     doc.body.appendChild(playerContainer);
 
     let revokedUrls = [];
@@ -1338,6 +1369,7 @@ async function testSafariBgPlayRuntime() {
           this.bubbles = Boolean(opts && opts.bubbles);
         }
       },
+      HTMLMediaElement: MockHTMLMediaElement,
       HTMLVideoElement: MockHTMLVideoElement,
       WeakSet,
       Set,
@@ -1437,11 +1469,20 @@ async function testSafariBgPlayRuntime() {
     assert.strictEqual(mockLocation.pathname, '/', 'SPA navigate event must transition pathname to Home /');
     assert.ok(doc.documentElement.classList.contains('ytp-safari-pip-home-active'), 'Home PiP CSS keep-alive class must activate on Home');
 
-    // YouTube SPA teardown attempts during PiP on Home MUST be blocked safely without infinite loops:
+    // YouTube SPA teardown & Home inline thumbnail auto-preview hijack attempts MUST be blocked safely:
     video.webkitSetPresentationMode('inline');
     assert.strictEqual(video.webkitPresentationMode, 'picture-in-picture', 'YouTube must NOT kick active PiP back to inline');
     ctx.URL.revokeObjectURL(video.src);
     assert.strictEqual(revokedUrls.length, 0, 'Active PiP blob URL must NOT be revoked on Home nav');
+    moviePlayer.loadVideoById('HOME_PREVIEW_1');
+    moviePlayer.stopVideo();
+    assert.strictEqual(previewLoadCalls, 0, 'Home inline preview must NOT call movie_player.loadVideoById/stopVideo on active PiP');
+    video.src = 'blob:https://m.youtube.com/home-preview-hijack';
+    video.muted = true;
+    video.currentTime = 0;
+    assert.strictEqual(video.src, 'blob:https://m.youtube.com/pip-stream-1', 'Home inline preview must NOT overwrite active PiP video.src');
+    assert.strictEqual(video.muted, false, 'Home muted preview must NOT mute active PiP audio');
+    assert.strictEqual(video.currentTime, 30, 'Home preview/teardown must NOT rewind active PiP back to 0:00');
 
     await new Promise((r) => setTimeout(r, 50));
     assert.strictEqual(assignedHref, null, 'Fallback must NOT force full-page location.assign when SPA pushState navigated');

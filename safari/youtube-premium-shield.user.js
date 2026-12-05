@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.0.0
+// @version      2.0.1
 // @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x & PiP nổi bật ngay dưới video, vuốt video xuống hoặc bấm logo Premium để thu nhỏ PiP và về Trang chủ, phát tắt màn hình Safari và báo cập nhật tức thì từ GitHub.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '2.0.0';
+  const SCRIPT_VERSION = '2.0.1';
   const UPDATE_COMMITS_API_URL =
     'https://api.github.com/repos/Huynguyen382/adsBlockYoutube/commits/feat/safari-background-play';
   const UPDATE_RAW_URL =
@@ -174,6 +174,7 @@
   let lastPipTransitionTime = 0;
   let lastHomePipNavTime = 0;
   let lastSpaHomeNavTime = 0;
+  let lastHomeNavigateEventTime = 0;
   let allowExitPip = false;
   let pipProtectionReleasedForNewVideo = 0;
   let protectedPipVideo = null;
@@ -205,6 +206,41 @@
       video === protectedPipVideo &&
       ((Date.now() - lastHomePipNavTime < 6000) || (Date.now() - lastPipTransitionTime < 4000))
     );
+  }
+
+  function isPipStreamLocked(video) {
+    if (!video || !isPipProtectedNow(video)) return false;
+    const isNonWatch = !/^\/watch/.test(window.location.pathname || '');
+    return isNonWatch || (Date.now() - lastHomePipNavTime < 5000);
+  }
+
+  const guardedMoviePlayers = new WeakSet();
+  function guardMoviePlayerForPip() {
+    try {
+      const mp = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+      if (!mp || guardedMoviePlayers.has(mp)) return;
+      guardedMoviePlayers.add(mp);
+      const blockedMethods = [
+        'loadVideoById',
+        'loadVideoByPlayerVars',
+        'loadVideoByUrl',
+        'cueVideoById',
+        'cueVideoByPlayerVars',
+        'stopVideo',
+        'clearVideo'
+      ];
+      blockedMethods.forEach((methodName) => {
+        if (typeof mp[methodName] !== 'function') return;
+        const origFn = mp[methodName];
+        mp[methodName] = function () {
+          const activePip = protectedPipVideo || getActiveVideo();
+          if (activePip && isPipStreamLocked(activePip)) {
+            return;
+          }
+          return origFn.apply(this, arguments);
+        };
+      });
+    } catch (e) {}
   }
 
   function syncPipHomeOverlayClass() {
@@ -494,8 +530,14 @@
               return origSrcDesc.get.call(this);
             },
             set(val) {
-              if (this && this.tagName === 'VIDEO' && isPipProtectedNow(this) && (!val || val === '')) {
-                return;
+              if (this && this.tagName === 'VIDEO') {
+                // On Home / during Home PiP nav, block ANY src replacement (prevents Home inline auto-preview hijacking PiP!)
+                if (isPipStreamLocked(this)) {
+                  return;
+                }
+                if (isPipProtectedNow(this) && (!val || val === '')) {
+                  return;
+                }
               }
               return origSrcDesc.set.call(this, val);
             }
@@ -510,10 +552,52 @@
               return origSrcObjDesc.get.call(this);
             },
             set(val) {
-              if (this && this.tagName === 'VIDEO' && isPipProtectedNow(this) && val === null) {
-                return;
+              if (this && this.tagName === 'VIDEO') {
+                if (isPipStreamLocked(this)) {
+                  return;
+                }
+                if (isPipProtectedNow(this) && val === null) {
+                  return;
+                }
               }
               return origSrcObjDesc.set.call(this, val);
+            }
+          });
+        }
+        const origMutedDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted');
+        if (origMutedDesc && origMutedDesc.set && origMutedDesc.get) {
+          Object.defineProperty(HTMLMediaElement.prototype, 'muted', {
+            configurable: true,
+            enumerable: true,
+            get() {
+              return origMutedDesc.get.call(this);
+            },
+            set(val) {
+              // Prevent Home feed muted inline-preview from muting active PiP audio
+              if (this && this.tagName === 'VIDEO' && val === true && isPipStreamLocked(this)) {
+                return;
+              }
+              return origMutedDesc.set.call(this, val);
+            }
+          });
+        }
+        const origCurrentTimeDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+        if (origCurrentTimeDesc && origCurrentTimeDesc.set && origCurrentTimeDesc.get) {
+          Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
+            configurable: true,
+            enumerable: true,
+            get() {
+              return origCurrentTimeDesc.get.call(this);
+            },
+            set(val) {
+              // Prevent player teardown / Home preview from rewinding active PiP video back to 0:00
+              if (this && this.tagName === 'VIDEO' && isPipStreamLocked(this)) {
+                const cur = origCurrentTimeDesc.get.call(this);
+                if (Number(val) <= 0.5 && cur > 2) {
+                  return;
+                }
+              }
+              return origCurrentTimeDesc.set.call(this, val);
             }
           });
         }
@@ -627,7 +711,9 @@
           // If user is browsing Home with PiP active and taps a NEW video card, release old PiP protection cleanly
           if (t === 'click' && protectedPipVideo && !/^\/watch/.test(window.location.pathname || '')) {
             const target = evt && evt.target;
-            const watchLink = target && typeof target.closest === 'function' && target.closest('a[href*="/watch"], ytm-compact-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer');
+            const watchLink = target && typeof target.closest === 'function' && target.closest(
+              'a[href*="/watch"], a[href*="/shorts"], ytm-media-item, ytm-compact-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-reel-item-renderer, ytm-lockup-view-model'
+            );
             if (watchLink) {
               releasePipProtection(true);
             }
@@ -702,12 +788,29 @@
       } catch (e) {}
     }
 
+    addInternalListener(
+      window,
+      'navigate',
+      (evt) => {
+        const href = evt && evt.detail && evt.detail.href;
+        if (href === '/') {
+          lastHomeNavigateEventTime = Date.now();
+        }
+      },
+      true
+    );
+
     const origSetAttr = typeof Element !== 'undefined' && Element.prototype && Element.prototype.setAttribute;
     if (typeof origSetAttr === 'function') {
       try {
         Element.prototype.setAttribute = function (name, val) {
-          if (name === 'src' && (!val || val === '') && this && this.tagName === 'VIDEO' && isPipProtectedNow(this)) {
-            return;
+          if (name === 'src' && this && this.tagName === 'VIDEO') {
+            if (isPipStreamLocked(this)) {
+              return;
+            }
+            if ((!val || val === '') && isPipProtectedNow(this)) {
+              return;
+            }
           }
           return origSetAttr.call(this, name, val);
         };
@@ -927,6 +1030,7 @@
 
     const initBgDom = () => {
       hookVideo(getActiveVideo());
+      guardMoviePlayerForPip();
       setupMediaSession();
       const target = document.body || document.documentElement;
       if (target && typeof MutationObserver === 'function') {
@@ -938,6 +1042,7 @@
             removeSmartAppBannerMeta();
             hideInPageOpenAppPrompts();
             hookVideo(getActiveVideo());
+            guardMoviePlayerForPip();
             applyPremiumLogo();
             ensureInlineControls();
           }, 300);
@@ -1305,12 +1410,13 @@
   }
 
   function ensureNavigateHomeAfterLogoTap(beforeHref, tapTime) {
-    if ((window.location.pathname || '') === '/' || lastSpaHomeNavTime >= tapTime) {
+    // Do NOT dispatch a duplicate navigate event if YouTube's own button handler already fired navigate('/') or pushState('/')!
+    if ((window.location.pathname || '') === '/' || lastSpaHomeNavTime >= tapTime || lastHomeNavigateEventTime >= tapTime) {
       syncPipHomeOverlayClass();
       return;
     }
 
-    // Step 1 (at 350ms): Trigger m.youtube.com's official pure-SPA Home navigation (zero page reload, keeps PiP alive!)
+    // Step 1: Trigger m.youtube.com's official pure-SPA Home navigation (zero page reload, keeps PiP alive!)
     dispatchMobileYouTubeHomeSpa();
 
     const spaHomeTab =
@@ -1342,6 +1448,7 @@
     const hasActiveVideo = Boolean(v && !v.ended && (!v.paused || shouldBePlaying));
 
     if (isWatch && hasActiveVideo) {
+      guardMoviePlayerForPip();
       pipProtectionReleasedForNewVideo = 0;
       protectedPipVideo = v;
       protectedWatchVideoId = getWatchVideoId(beforeHref);
