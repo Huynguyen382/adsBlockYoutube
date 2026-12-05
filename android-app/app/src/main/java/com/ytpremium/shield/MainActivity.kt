@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.util.Rational
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -26,12 +27,13 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -45,16 +47,26 @@ import org.json.JSONObject
 class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: ShieldPreferences
+    private lateinit var mainContentArea: FrameLayout
     private lateinit var webView: BgPlayWebView
+    private lateinit var browseWebView: BgPlayWebView
+    private lateinit var miniPlayerBar: LinearLayout
+    private lateinit var miniPlayerVideoSlot: FrameLayout
+    private lateinit var miniPlayerInfo: LinearLayout
+    private lateinit var tvMiniTitle: TextView
+    private lateinit var tvMiniAuthor: TextView
+    private lateinit var btnMiniPlayPause: ImageButton
+    private lateinit var btnMiniClose: ImageButton
     private lateinit var fullscreenContainer: FrameLayout
-    private lateinit var fabSpeedPill: TextView
 
     private var shieldJsSource: String = ""
-    private var documentStartInjected: Boolean = false
+    private var documentStartSupported: Boolean = false
+    private var browseWebViewInitialized: Boolean = false
+    private var isMiniplayerActive: Boolean = false
     private var customFullscreenView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
 
-    private var currentTitle: String = "YouTube Premium Shield"
+    private var currentTitle: String = "YouTube Premium"
     private var currentAuthor: String = "YouTube"
     private var isMediaPlaying: Boolean = false
 
@@ -64,7 +76,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
+        @Suppress("DEPRECATION")
         window.statusBarColor = Color.parseColor("#0F0F0F")
+        @Suppress("DEPRECATION")
         window.navigationBarColor = Color.parseColor("#0F0F0F")
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
@@ -74,15 +88,24 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         prefs = ShieldPreferences(this)
+        mainContentArea = findViewById(R.id.mainContentArea)
         webView = findViewById(R.id.webView)
+        browseWebView = findViewById(R.id.browseWebView)
+        miniPlayerBar = findViewById(R.id.miniPlayerBar)
+        miniPlayerVideoSlot = findViewById(R.id.miniPlayerVideoSlot)
+        miniPlayerInfo = findViewById(R.id.miniPlayerInfo)
+        tvMiniTitle = findViewById(R.id.tvMiniTitle)
+        tvMiniAuthor = findViewById(R.id.tvMiniAuthor)
+        btnMiniPlayPause = findViewById(R.id.btnMiniPlayPause)
+        btnMiniClose = findViewById(R.id.btnMiniClose)
         fullscreenContainer = findViewById(R.id.fullscreenContainer)
-        fabSpeedPill = findViewById(R.id.fabSpeedPill)
 
         shieldJsSource = assets.open("yt_shield.js").bufferedReader().use { it.readText() }
+        documentStartSupported = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
 
         requestNotificationPermissionIfNeeded()
-        setupWebView()
-        setupFloatingControls()
+        setupPrimaryWebView()
+        setupMiniplayerControls()
         setupBackNavigation()
         setupMediaServiceBridge()
 
@@ -101,14 +124,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun setupWebView() {
-        webView.bgPlayEnabled = prefs.bgPlayEnabled
-        webView.setBackgroundColor(Color.parseColor("#0F0F0F"))
+    private fun configureCommonWebView(target: BgPlayWebView) {
+        target.bgPlayEnabled = prefs.bgPlayEnabled
+        target.setBackgroundColor(Color.parseColor("#0F0F0F"))
 
-        webView.settings.apply {
+        target.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            databaseEnabled = true
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = false
             allowContentAccess = true
@@ -117,20 +139,19 @@ class MainActivity : AppCompatActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             cacheMode = WebSettings.LOAD_DEFAULT
             javaScriptCanOpenWindowsAutomatically = true
-            // Strip "; wv" AND "Version/x.x" so Google Sign-In does not reject WebView with 403 disallowed_useragent
             userAgentString = cleanUserAgentForGoogleLogin(userAgentString)
         }
 
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
-            setAcceptThirdPartyCookies(webView, true)
+            setAcceptThirdPartyCookies(target, true)
         }
 
-        webView.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
+        target.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
 
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+        if (documentStartSupported) {
             WebViewCompat.addDocumentStartJavaScript(
-                webView,
+                target,
                 shieldJsSource,
                 setOf(
                     "https://m.youtube.com",
@@ -139,8 +160,11 @@ class MainActivity : AppCompatActivity() {
                     "https://youtube.com"
                 )
             )
-            documentStartInjected = true
         }
+    }
+
+    private fun setupPrimaryWebView() {
+        configureCommonWebView(webView)
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
@@ -165,15 +189,11 @@ class MainActivity : AppCompatActivity() {
                 val scheme = uri.scheme?.lowercase().orEmpty()
                 val rawUrl = uri.toString()
 
-                // Block "Open in YouTube App" intent/deep-link redirects so user stays inside our app
-                if (isOpenAppRedirect(scheme, rawUrl)) {
-                    return true
-                }
+                if (isOpenAppRedirect(scheme, rawUrl)) return true
 
                 val host = uri.host?.lowercase().orEmpty()
-                if (isAllowedInWebViewHost(host)) {
-                    return false
-                }
+                if (isAllowedInWebViewHost(host)) return false
+
                 if (scheme == "http" || scheme == "https") {
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, uri))
@@ -185,17 +205,19 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                if (!documentStartInjected && view != null && isYouTubePageUrl(url)) {
+                if (!documentStartSupported && view != null && isYouTubePageUrl(url)) {
                     view.evaluateJavascript(shieldJsSource, null)
                 }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                // Persist Google login cookies cleanly across restarts
                 CookieManager.getInstance().flush()
                 if (isYouTubePageUrl(url)) {
-                    pushConfigToWebView()
+                    pushConfigToWebView(webView)
+                    if (isMiniplayerActive || isInPictureInPictureMode) {
+                        setWebViewVideoOnlyMode(true)
+                    }
                 }
             }
         }
@@ -207,6 +229,9 @@ class MainActivity : AppCompatActivity() {
                     callback?.onCustomViewHidden()
                     return
                 }
+                if (isMiniplayerActive) {
+                    expandMiniplayer()
+                }
                 customFullscreenView = view
                 customViewCallback = callback
                 fullscreenContainer.addView(
@@ -217,8 +242,7 @@ class MainActivity : AppCompatActivity() {
                     )
                 )
                 fullscreenContainer.visibility = View.VISIBLE
-                webView.visibility = View.GONE
-                fabSpeedPill.visibility = View.GONE
+                mainContentArea.visibility = View.GONE
                 setSystemBarsVisible(false)
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             }
@@ -229,6 +253,182 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun ensureBrowseWebViewInitialized() {
+        if (browseWebViewInitialized) return
+        browseWebViewInitialized = true
+        configureCommonWebView(browseWebView)
+
+        browseWebView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                if (prefs.adblockEnabled) {
+                    val url = request?.url?.toString()
+                    if (AdBlockInterceptor.shouldBlockUrl(url)) {
+                        prefs.incrementBlocked(1)
+                        return AdBlockInterceptor.emptyBlockedResponse()
+                    }
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val uri = request?.url ?: return false
+                val scheme = uri.scheme?.lowercase().orEmpty()
+                val rawUrl = uri.toString()
+
+                if (isOpenAppRedirect(scheme, rawUrl)) return true
+
+                // If user taps a video while browsing in miniplayer mode, open it in main full-screen player!
+                if (isMiniplayerActive && isWatchOrShortsUrl(rawUrl)) {
+                    runOnUiThread {
+                        expandMiniplayer()
+                        webView.loadUrl(rawUrl)
+                    }
+                    return true
+                }
+
+                val host = uri.host?.lowercase().orEmpty()
+                if (isAllowedInWebViewHost(host)) return false
+
+                if (scheme == "http" || scheme == "https") {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    } catch (_: Exception) {
+                    }
+                }
+                return true
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                // Catch SPA navigation inside m.youtube.com when user clicks a video card in browseWebView
+                if (isMiniplayerActive && !isReload && isWatchOrShortsUrl(url)) {
+                    runOnUiThread {
+                        if (browseWebView.canGoBack()) {
+                            browseWebView.goBack()
+                        }
+                        expandMiniplayer()
+                        webView.loadUrl(url!!)
+                    }
+                }
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (!documentStartSupported && view != null && isYouTubePageUrl(url)) {
+                    view.evaluateJavascript(shieldJsSource, null)
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (isYouTubePageUrl(url)) {
+                    pushConfigToWebView(browseWebView)
+                }
+            }
+        }
+    }
+
+    private fun setupMiniplayerControls() {
+        miniPlayerInfo.setOnClickListener {
+            expandMiniplayer()
+        }
+        miniPlayerVideoSlot.setOnClickListener {
+            expandMiniplayer()
+        }
+        btnMiniPlayPause.setOnClickListener {
+            val cmd = if (isMediaPlaying) "pause" else "play"
+            webView.evaluateJavascript("window.__ytpAndroidControl && window.__ytpAndroidControl('$cmd');", null)
+        }
+        btnMiniClose.setOnClickListener {
+            closeMiniplayerAndKeepBrowse()
+        }
+    }
+
+    private fun enterMiniplayer(openSearch: Boolean = false) {
+        if (isMiniplayerActive || isInPictureInPictureMode) return
+        if (customFullscreenView != null) {
+            exitFullscreenVideo()
+        }
+
+        ensureBrowseWebViewInitialized()
+        isMiniplayerActive = true
+
+        // Reparent primary webView into the 120dp x 68dp miniplayer slot without reloading or pausing video!
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        miniPlayerVideoSlot.removeAllViews()
+        miniPlayerVideoSlot.addView(
+            webView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        setWebViewVideoOnlyMode(true)
+        updateMiniplayerBarUi()
+        miniPlayerBar.visibility = View.VISIBLE
+
+        browseWebView.visibility = View.VISIBLE
+        val targetBrowseUrl = if (openSearch) {
+            "$MOBILE_YOUTUBE_URL/results?search_query="
+        } else {
+            MOBILE_YOUTUBE_URL
+        }
+        val currentBrowseUrl = browseWebView.url.orEmpty()
+        if (currentBrowseUrl.isBlank() || isWatchOrShortsUrl(currentBrowseUrl) || openSearch) {
+            browseWebView.loadUrl(targetBrowseUrl)
+        }
+    }
+
+    private fun expandMiniplayer() {
+        if (!isMiniplayerActive) return
+        isMiniplayerActive = false
+
+        miniPlayerBar.visibility = View.GONE
+        browseWebView.visibility = View.GONE
+
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        mainContentArea.addView(
+            webView,
+            0,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        if (!isInPictureInPictureMode) {
+            setWebViewVideoOnlyMode(false)
+        }
+    }
+
+    private fun closeMiniplayerAndKeepBrowse() {
+        if (!isMiniplayerActive) return
+        val browseUrl = browseWebView.url?.takeIf { isYouTubePageUrl(it) } ?: MOBILE_YOUTUBE_URL
+        webView.evaluateJavascript("window.__ytpAndroidControl && window.__ytpAndroidControl('pause');", null)
+        expandMiniplayer()
+        webView.loadUrl(browseUrl)
+    }
+
+    private fun updateMiniplayerBarUi() {
+        tvMiniTitle.text = currentTitle
+        tvMiniAuthor.text = currentAuthor
+        btnMiniPlayPause.setImageResource(
+            if (isMediaPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        )
+    }
+
+    private fun setWebViewVideoOnlyMode(enabled: Boolean) {
+        webView.evaluateJavascript(
+            "window.__ytpAndroidSetVideoOnlyMode && window.__ytpAndroidSetVideoOnlyMode($enabled);",
+            null
+        )
+    }
+
     private fun exitFullscreenVideo() {
         val view = customFullscreenView ?: return
         fullscreenContainer.removeView(view)
@@ -236,10 +436,7 @@ class MainActivity : AppCompatActivity() {
         customFullscreenView = null
         customViewCallback?.onCustomViewHidden()
         customViewCallback = null
-        webView.visibility = View.VISIBLE
-        if (!isInPictureInPictureMode) {
-            fabSpeedPill.visibility = View.VISIBLE
-        }
+        mainContentArea.visibility = View.VISIBLE
         setSystemBarsVisible(true)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
@@ -253,19 +450,6 @@ class MainActivity : AppCompatActivity() {
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
         }
-    }
-
-    private fun setupFloatingControls() {
-        updateSpeedPillLabel()
-        fabSpeedPill.setOnClickListener {
-            showControlBottomSheet()
-        }
-    }
-
-    private fun updateSpeedPillLabel() {
-        val speedStr = ShieldPreferences.formatSpeed(prefs.playbackSpeed)
-        fabSpeedPill.text = speedStr
-        fabSpeedPill.isSelected = prefs.playbackSpeed != 1.0f
     }
 
     private fun showControlBottomSheet() {
@@ -301,7 +485,6 @@ class MainActivity : AppCompatActivity() {
             presetButtons.forEach { (btn, presetVal) ->
                 btn.isSelected = kotlin.math.abs(presetVal - clean) < 0.01f
             }
-            updateSpeedPillLabel()
         }
 
         syncSpeedUi(prefs.playbackSpeed)
@@ -315,7 +498,7 @@ class MainActivity : AppCompatActivity() {
             if (fromUser) {
                 prefs.playbackSpeed = value
                 syncSpeedUi(value)
-                pushConfigToWebView()
+                pushConfigToAllWebViews()
             }
         }
 
@@ -323,34 +506,35 @@ class MainActivity : AppCompatActivity() {
             btn.setOnClickListener {
                 prefs.playbackSpeed = presetVal
                 syncSpeedUi(presetVal)
-                pushConfigToWebView()
+                pushConfigToAllWebViews()
             }
         }
 
         switchAdblock.setOnCheckedChangeListener { _, isChecked ->
             prefs.adblockEnabled = isChecked
-            pushConfigToWebView()
+            pushConfigToAllWebViews()
         }
 
         switchBgPlay.setOnCheckedChangeListener { _, isChecked ->
             prefs.bgPlayEnabled = isChecked
             webView.bgPlayEnabled = isChecked
+            browseWebView.bgPlayEnabled = isChecked
             if (!isChecked) {
                 MediaPlaybackService.stop(this)
             }
-            pushConfigToWebView()
+            pushConfigToAllWebViews()
         }
 
         switchLogo.setOnCheckedChangeListener { _, isChecked ->
             prefs.logoEnabled = isChecked
-            pushConfigToWebView()
+            pushConfigToAllWebViews()
         }
 
         btnApplyLogo.setOnClickListener {
             val sanitized = ShieldPreferences.sanitizeLogoText(etLogoText.text?.toString())
             prefs.logoText = sanitized
             etLogoText.setText(sanitized)
-            pushConfigToWebView()
+            pushConfigToAllWebViews()
         }
 
         btnEnterPip.setOnClickListener {
@@ -363,12 +547,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun enterPipMode() {
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        if (isMiniplayerActive) {
+            expandMiniplayer()
+        }
+        // Isolate clean 16:9 video BEFORE shrinking into PiP window so no webpage header/comments appear!
+        setWebViewVideoOnlyMode(true)
         val params = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
+            .setSeamlessResizeEnabled(true)
             .build()
         try {
             enterPictureInPictureMode(params)
         } catch (_: Exception) {
+            setWebViewVideoOnlyMode(false)
         }
     }
 
@@ -377,10 +568,12 @@ class MainActivity : AppCompatActivity() {
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        fabSpeedPill.visibility = if (isInPictureInPictureMode || customFullscreenView != null) {
-            View.GONE
-        } else {
-            View.VISIBLE
+        if (isInPictureInPictureMode) {
+            miniPlayerBar.visibility = View.GONE
+            browseWebView.visibility = View.GONE
+            setWebViewVideoOnlyMode(true)
+        } else if (!isMiniplayerActive) {
+            setWebViewVideoOnlyMode(false)
         }
     }
 
@@ -389,6 +582,9 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 when {
                     customFullscreenView != null -> exitFullscreenVideo()
+                    isMiniplayerActive && browseWebView.canGoBack() -> browseWebView.goBack()
+                    isMiniplayerActive -> expandMiniplayer()
+                    isWatchOrShortsUrl(webView.url) && isMediaPlaying -> enterMiniplayer(false)
                     webView.canGoBack() -> webView.goBack()
                     prefs.bgPlayEnabled && isMediaPlaying -> moveTaskToBack(true)
                     else -> {
@@ -427,10 +623,17 @@ class MainActivity : AppCompatActivity() {
         }.toString()
     }
 
-    private fun pushConfigToWebView() {
+    private fun pushConfigToWebView(target: WebView) {
         val json = buildConfigJson()
         val js = "window.__ytpAndroidUpdateConfig && window.__ytpAndroidUpdateConfig($json);"
-        webView.evaluateJavascript(js, null)
+        target.evaluateJavascript(js, null)
+    }
+
+    private fun pushConfigToAllWebViews() {
+        pushConfigToWebView(webView)
+        if (browseWebViewInitialized) {
+            pushConfigToWebView(browseWebView)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -438,6 +641,7 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         val url = extractYouTubeUrl(intent)
         if (!url.isNullOrBlank()) {
+            if (isMiniplayerActive) expandMiniplayer()
             webView.loadUrl(url)
         }
     }
@@ -454,10 +658,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        // CRITICAL: Do NOT call webView.onPause() / pauseTimers() when background playback is enabled
+        // Never call webView.onPause() here — Android PiP calls onPause() while video is visible!
         if (prefs.bgPlayEnabled && isMediaPlaying) {
             MediaPlaybackService.updatePlayback(this, currentTitle, currentAuthor, true)
-        } else if (!prefs.bgPlayEnabled) {
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Only pause WebView in onStop() when BOTH background play is OFF AND not in PiP mode
+        if (!prefs.bgPlayEnabled && !isInPictureInPictureMode) {
             webView.onPause()
         }
     }
@@ -467,21 +677,26 @@ class MainActivity : AppCompatActivity() {
         webView.onResume()
         webView.resumeTimers()
         webView.bgPlayEnabled = prefs.bgPlayEnabled
+        if (browseWebViewInitialized) {
+            browseWebView.onResume()
+            browseWebView.bgPlayEnabled = prefs.bgPlayEnabled
+        }
     }
 
     override fun onDestroy() {
         MediaPlaybackService.commandListener = null
         MediaPlaybackService.stop(this)
         webView.destroy()
+        if (browseWebViewInitialized) {
+            browseWebView.destroy()
+        }
         super.onDestroy()
     }
 
     inner class AndroidBridge {
 
         @JavascriptInterface
-        fun getConfigJson(): String {
-            return buildConfigJson()
-        }
+        fun getConfigJson(): String = buildConfigJson()
 
         @JavascriptInterface
         fun onAdBlocked(count: Int) {
@@ -491,8 +706,26 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun onSpeedChanged(speed: Float) {
             prefs.playbackSpeed = speed
+        }
+
+        @JavascriptInterface
+        fun openNativeSettings() {
             runOnUiThread {
-                updateSpeedPillLabel()
+                showControlBottomSheet()
+            }
+        }
+
+        @JavascriptInterface
+        fun enterMiniplayer(openSearch: Boolean) {
+            runOnUiThread {
+                this@MainActivity.enterMiniplayer(openSearch)
+            }
+        }
+
+        @JavascriptInterface
+        fun enterSystemPip() {
+            runOnUiThread {
+                enterPipMode()
             }
         }
 
@@ -502,22 +735,16 @@ class MainActivity : AppCompatActivity() {
             currentAuthor = author?.takeIf { it.isNotBlank() } ?: currentAuthor
             isMediaPlaying = playing
             runOnUiThread {
+                if (isMiniplayerActive) {
+                    updateMiniplayerBarUi()
+                }
                 if (prefs.bgPlayEnabled) {
-                    if (playing) {
-                        MediaPlaybackService.updatePlayback(
-                            this@MainActivity,
-                            currentTitle,
-                            currentAuthor,
-                            true
-                        )
-                    } else {
-                        MediaPlaybackService.updatePlayback(
-                            this@MainActivity,
-                            currentTitle,
-                            currentAuthor,
-                            false
-                        )
-                    }
+                    MediaPlaybackService.updatePlayback(
+                        this@MainActivity,
+                        currentTitle,
+                        currentAuthor,
+                        playing
+                    )
                 }
             }
         }
@@ -555,6 +782,12 @@ class MainActivity : AppCompatActivity() {
                 host.endsWith(".googleapis.com") ||
                 host.endsWith(".gstatic.com") ||
                 host.endsWith(".googleusercontent.com")
+        }
+
+        internal fun isWatchOrShortsUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            val lower = url.lowercase()
+            return lower.contains("/watch?") || lower.contains("/shorts/")
         }
 
         private fun isYouTubePageUrl(url: String?): Boolean {

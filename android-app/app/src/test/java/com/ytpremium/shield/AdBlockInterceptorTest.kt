@@ -81,4 +81,12 @@ class AdBlockInterceptorTest {
         assertTrue(MainActivity.isAllowedInWebViewHost("m.youtube.com"))
         assertFalse(MainActivity.isAllowedInWebViewHost("example.com"))
     }
+
+    @Test
+    fun detectsWatchAndShortsUrlsForMiniplayer() {
+        assertTrue(MainActivity.isWatchOrShortsUrl("https://m.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertTrue(MainActivity.isWatchOrShortsUrl("https://m.youtube.com/shorts/abc123"))
+        assertFalse(MainActivity.isWatchOrShortsUrl("https://m.youtube.com/results?search_query=music"))
+        assertFalse(MainActivity.isWatchOrShortsUrl("https://m.youtube.com/"))
+    }
 }
