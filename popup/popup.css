@@ -23,31 +23,35 @@
   --scroll-thumb: rgba(15, 23, 42, 0.16);
   --scroll-thumb-hover: rgba(15, 23, 42, 0.28);
   --thumb-ring: rgba(200, 30, 30, 0.14);
+  --on-accent-ink: #FFFFFF;
+  --toggle-knob: #FFFFFF;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg-canvas: #11141B;
-    --bg-surface: #181C25;
-    --bg-subtle: #222834;
-    --bg-hover: #2C3342;
-    --border: #2A3140;
-    --border-strong: #3D4659;
-    --ink: #F1F5F9;
-    --ink-secondary: #CBD5E1;
-    --ink-muted: #94A3B8;
+    --bg-canvas: #12151C;
+    --bg-surface: #191D26;
+    --bg-subtle: #232936;
+    --bg-hover: #2D3444;
+    --border: #2B3240;
+    --border-strong: #3E475B;
+    --ink: #CBD5E1;
+    --ink-secondary: #94A3B8;
+    --ink-muted: #7C889B;
     --accent: #DC2626;
-    --accent-soft: rgba(220, 38, 38, 0.16);
-    --accent-border: rgba(220, 38, 38, 0.36);
-    --ok-bg: rgba(16, 185, 129, 0.14);
-    --ok-ink: #6EE7B7;
-    --ok-border: rgba(16, 185, 129, 0.32);
-    --off-bg: rgba(239, 68, 68, 0.14);
+    --accent-soft: rgba(220, 38, 38, 0.15);
+    --accent-border: rgba(220, 38, 38, 0.34);
+    --ok-bg: rgba(16, 185, 129, 0.12);
+    --ok-ink: #86EFAC;
+    --ok-border: rgba(16, 185, 129, 0.28);
+    --off-bg: rgba(239, 68, 68, 0.12);
     --off-ink: #FCA5A5;
-    --off-border: rgba(239, 68, 68, 0.32);
-    --scroll-thumb: rgba(241, 245, 249, 0.18);
-    --scroll-thumb-hover: rgba(241, 245, 249, 0.32);
+    --off-border: rgba(239, 68, 68, 0.28);
+    --scroll-thumb: rgba(203, 213, 225, 0.18);
+    --scroll-thumb-hover: rgba(203, 213, 225, 0.32);
     --thumb-ring: rgba(220, 38, 38, 0.24);
+    --on-accent-ink: #E2E8F0;
+    --toggle-knob: #E2E8F0;
   }
 }
 
@@ -525,7 +529,7 @@ body.is-sidebar {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #FFFFFF;
+  background: var(--toggle-knob);
   transition: transform 0.18s ease;
 }
 
@@ -666,7 +670,7 @@ body.is-sidebar {
 .preset-btn.is-active {
   background: var(--accent);
   border-color: var(--accent);
-  color: #FFFFFF;
+  color: var(--on-accent-ink);
   font-weight: 500;
 }
 

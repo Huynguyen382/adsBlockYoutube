@@ -133,7 +133,7 @@ html[data-ytp-hide-country="on"] ytd-topbar-logo-renderer #country-code {
   font-size: 20px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  color: #ffffff;
+  color: #d4d4d8;
   line-height: 1.2;
 }
 
@@ -149,7 +149,7 @@ html[data-ytp-hide-country="on"] ytd-topbar-logo-renderer #country-code {
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
+  color: #d4d4d8;
   font-size: 18px;
   font-weight: 400;
   line-height: 1;
@@ -187,7 +187,7 @@ html[data-ytp-hide-country="on"] ytd-topbar-logo-renderer #country-code {
   height: 100%;
   width: 100%;
   border-radius: 9999px;
-  background: #ffffff;
+  background: #d4d4d8;
   transform-origin: left center;
   transform: scaleX(0.0968);
   transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1);
@@ -201,7 +201,7 @@ html[data-ytp-hide-country="on"] ytd-topbar-logo-renderer #country-code {
   height: 16px;
   border-radius: 50%;
   border: 2px solid #1c1c1c;
-  background: #ffffff;
+  background: #e4e4e7;
   transform: translate(-50%, -50%);
   pointer-events: none;
   transition: left 0.16s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.15s ease, transform 0.12s ease;
@@ -241,7 +241,7 @@ html[data-ytp-hide-country="on"] ytd-topbar-logo-renderer #country-code {
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.10);
-  color: #f1f1f1;
+  color: #d4d4d8;
   font-family: "Segoe UI Variable Text", "Segoe UI", "Roboto", Arial, sans-serif;
   font-size: 13px;
   font-weight: 400;
@@ -255,9 +255,9 @@ html[data-ytp-hide-country="on"] ytd-topbar-logo-renderer #country-code {
 }
 
 .ytp-ext-unified-chip.is-active {
-  background: #ffffff;
-  border-color: #ffffff;
-  color: #0f0f0f;
+  background: #e4e4e7;
+  border-color: #e4e4e7;
+  color: #18181b;
   font-weight: 500;
 }
 
@@ -271,7 +271,7 @@ html[data-ytp-hide-country="on"] ytd-topbar-logo-renderer #country-code {
   border-radius: 999px;
   background: rgba(15, 15, 15, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  color: #ffffff;
+  color: #d4d4d8;
   font-family: "Segoe UI Variable Text", "Segoe UI", "Roboto", Arial, sans-serif;
   font-size: 16px;
   font-weight: 500;
