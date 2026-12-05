@@ -118,19 +118,88 @@
     }
   }
 
-  // Track real screen-off / tab-background timestamps vs intentional user pauses
-  let lastBackgroundTime = 0;
-  let lastUserActionTime = 0;
-  let resumeAttemptsForCycle = 0;
-  let intentionalMediaSessionPause = false;
-
-  function markUserAction() {
-    lastUserActionTime = Date.now();
+  // Prevent YouTube from disabling Picture-in-Picture on Safari iOS
+  try {
+    if (typeof HTMLVideoElement !== 'undefined' && HTMLVideoElement.prototype) {
+      Object.defineProperty(HTMLVideoElement.prototype, 'disablePictureInPicture', {
+        configurable: true,
+        get: () => false,
+        set: () => {}
+      });
+    }
+  } catch (err) {
+    // Ignore
   }
 
-  ['touchstart', 'pointerdown', 'mousedown', 'keydown'].forEach((evtName) => {
-    window.addEventListener(evtName, markUserAction, true);
+  // Track background, PiP, and fullscreen-exit transitions vs intentional user pauses
+  let lastBackgroundTime = 0;
+  let lastFullscreenExitTime = 0;
+  let lastPipTransitionTime = 0;
+  let lastPlayingTick = 0;
+  let lastPauseControlTapTime = 0;
+  let resumeAttemptsForCycle = 0;
+  let intentionalMediaSessionPause = false;
+  let lastPresentationMode = 'inline';
+
+  function isLikelyPauseControl(target) {
+    if (!target || typeof target.closest !== 'function') return false;
+    const btn = target.closest(
+      '.ytp-play-button, .player-control-play-pause-icon, .icon-button[aria-label], button[aria-label], [role="button"][aria-label]'
+    );
+    if (!btn) return false;
+    if (btn.classList && (btn.classList.contains('ytp-play-button') || btn.classList.contains('player-control-play-pause-icon'))) {
+      return true;
+    }
+    const label = String(btn.getAttribute?.('aria-label') || '').toLowerCase();
+    return /pause|tạm dừng|dừng phát|play video|phát video/.test(label);
+  }
+
+  ['touchstart', 'pointerdown', 'click'].forEach((evtName) => {
+    window.addEventListener(
+      evtName,
+      (evt) => {
+        if (isLikelyPauseControl(evt && evt.target)) {
+          lastPauseControlTapTime = Date.now();
+        }
+      },
+      true
+    );
   });
+
+  function isUserIntentionalPause(now) {
+    return intentionalMediaSessionPause || (now - lastPauseControlTapTime < 750);
+  }
+
+  function shouldProtectPlayback(video, now) {
+    if (!enabled || !video || video.ended) return false;
+    if (isUserIntentionalPause(now)) return false;
+
+    const inPip =
+      video.webkitPresentationMode === 'picture-in-picture' ||
+      document.pictureInPictureElement === video;
+    const recentlyBg = getRealHidden() || (now - lastBackgroundTime < 2200);
+    const recentlyExitedFs = now - lastFullscreenExitTime < 1400;
+    const recentlyEnteredPip = now - lastPipTransitionTime < 2200;
+    const wasRecentlyPlaying = lastPlayingTick === 0 || (now - lastPlayingTick < 2500);
+
+    return (inPip || recentlyBg || recentlyExitedFs || recentlyEnteredPip) && wasRecentlyPlaying;
+  }
+
+  const origMediaPause =
+    typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && HTMLMediaElement.prototype.pause;
+  if (typeof origMediaPause === 'function') {
+    try {
+      HTMLMediaElement.prototype.pause = function () {
+        const now = Date.now();
+        if (this && this.tagName === 'VIDEO' && shouldProtectPlayback(this, now)) {
+          return;
+        }
+        return origMediaPause.apply(this, arguments);
+      };
+    } catch (err) {
+      // Ignore
+    }
+  }
 
   function handleBackgroundEvent(event) {
     if (!enabled) return;
@@ -153,7 +222,6 @@
     document.addEventListener(evtType, handleBackgroundEvent, true);
   });
 
-  // Auto-resume if iOS Safari natively pauses the <video> right after screen lock / app switch
   const hookedVideos = new WeakSet();
 
   function getActiveVideo() {
@@ -164,9 +232,69 @@
     );
   }
 
+  function safeResumeVideo(video, delays) {
+    if (!video || video.ended) return;
+    const tryPlay = () => {
+      if (!enabled || !video.paused || video.ended) return;
+      if (isUserIntentionalPause(Date.now())) return;
+      try {
+        const p = video.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (err) {
+        // Ignore
+      }
+    };
+    delays.forEach((ms) => setTimeout(tryPlay, ms));
+  }
+
   function hookVideoForBgPlay(video) {
     if (!video || hookedVideos.has(video)) return;
     hookedVideos.add(video);
+
+    try {
+      video.removeAttribute?.('disablepictureinpicture');
+      video.setAttribute?.('playsinline', '');
+      video.setAttribute?.('webkit-playsinline', '');
+      video.playsInline = true;
+    } catch (err) {
+      // Ignore
+    }
+
+    video.addEventListener(
+      'webkitpresentationmodechanged',
+      (evt) => {
+        const mode = video.webkitPresentationMode || 'inline';
+        const prev = lastPresentationMode;
+        lastPresentationMode = mode;
+
+        if (mode === 'picture-in-picture') {
+          lastPipTransitionTime = Date.now();
+          if (enabled && evt && typeof evt.stopImmediatePropagation === 'function') {
+            evt.stopImmediatePropagation();
+          }
+          if (lastPlayingTick === 0 || Date.now() - lastPlayingTick < 2500) {
+            safeResumeVideo(video, [60, 260]);
+          }
+        } else if (mode === 'inline' && (prev === 'fullscreen' || prev === 'picture-in-picture')) {
+          lastFullscreenExitTime = Date.now();
+          if (lastPlayingTick === 0 || Date.now() - lastPlayingTick < 2500) {
+            safeResumeVideo(video, [50, 220, 500]);
+          }
+        }
+      },
+      true
+    );
+
+    video.addEventListener(
+      'webkitendfullscreen',
+      () => {
+        lastFullscreenExitTime = Date.now();
+        if (lastPlayingTick === 0 || Date.now() - lastPlayingTick < 2500) {
+          safeResumeVideo(video, [50, 220, 500]);
+        }
+      },
+      true
+    );
 
     video.addEventListener('pause', () => {
       if (!enabled || video.ended) return;
@@ -176,28 +304,41 @@
       }
 
       const now = Date.now();
-      const justWentBackground = now - lastBackgroundTime < 1500;
-      const userTappedRecently = now - lastUserActionTime < 450;
-
-      if (justWentBackground && !userTappedRecently && resumeAttemptsForCycle < 2) {
+      if (shouldProtectPlayback(video, now) && resumeAttemptsForCycle < 3) {
         resumeAttemptsForCycle++;
-        setTimeout(() => {
-          if (enabled && video.paused && !video.ended) {
-            try {
-              const p = video.play();
-              if (p && typeof p.catch === 'function') p.catch(() => {});
-            } catch (err) {
-              // Ignore autoplay/lockscreen rejection
-            }
-          }
-        }, 120);
+        safeResumeVideo(video, [80, 280]);
       }
     });
 
     video.addEventListener('play', () => {
       resumeAttemptsForCycle = 0;
+      lastPlayingTick = Date.now();
+    });
+
+    video.addEventListener('playing', () => {
+      resumeAttemptsForCycle = 0;
+      lastPlayingTick = Date.now();
+    });
+
+    video.addEventListener('timeupdate', () => {
+      if (!video.paused && !video.ended) {
+        lastPlayingTick = Date.now();
+      }
     });
   }
+
+  const onFullscreenChange = () => {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (!fsEl) {
+      lastFullscreenExitTime = Date.now();
+      const v = getActiveVideo();
+      if (v && (lastPlayingTick === 0 || Date.now() - lastPlayingTick < 2500)) {
+        safeResumeVideo(v, [60, 250]);
+      }
+    }
+  };
+  document.addEventListener('fullscreenchange', onFullscreenChange, true);
+  document.addEventListener('webkitfullscreenchange', onFullscreenChange, true);
 
   // Wire iOS Lock Screen / Control Center MediaSession controls
   function setupMediaSession() {
@@ -215,6 +356,7 @@
     safeSetHandler('play', () => {
       const video = getActiveVideo();
       if (video) {
+        lastPlayingTick = Date.now();
         const p = video.play();
         if (p && typeof p.catch === 'function') p.catch(() => {});
       }
@@ -223,7 +365,10 @@
     safeSetHandler('pause', () => {
       intentionalMediaSessionPause = true;
       const video = getActiveVideo();
-      if (video) video.pause();
+      if (video) {
+        if (typeof origMediaPause === 'function') origMediaPause.call(video);
+        else video.pause();
+      }
     });
 
     safeSetHandler('seekbackward', (details) => {
@@ -250,6 +395,7 @@
     const video = getActiveVideo();
     if (video && !video.paused) {
       window._lact = Date.now();
+      lastPlayingTick = Date.now();
     }
   }
 

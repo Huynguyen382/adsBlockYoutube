@@ -1194,6 +1194,24 @@ async function testSafariBgPlayRuntime() {
     await new Promise((r) => setTimeout(r, 180));
     assert.ok(playCalls >= 1 && video.paused === false, 'Lock-screen native pause on Safari must auto-resume');
 
+    // Simulate fullscreen exit pause -> auto-resumes via video.play()
+    const beforeFsPlayCalls = playCalls;
+    video.dispatchEvent({ type: 'playing' });
+    video.paused = true;
+    video.dispatchEvent({ type: 'webkitendfullscreen' });
+    await new Promise((r) => setTimeout(r, 120));
+    assert.ok(playCalls > beforeFsPlayCalls && video.paused === false, 'Fullscreen exit pause on iOS Safari must auto-resume');
+
+    // Simulate home-swipe touchstart + entering iOS PiP -> stops YouTube webkitpresentationmodechanged listener & stays playing
+    winEvents.dispatchEvent({ type: 'touchstart', target: doc.body });
+    let pipEventStopped = false;
+    video.webkitPresentationMode = 'picture-in-picture';
+    video.dispatchEvent({
+      type: 'webkitpresentationmodechanged',
+      stopImmediatePropagation() { pipEventStopped = true; }
+    });
+    assert.strictEqual(pipEventStopped, true, 'PiP presentationmodechanged must be stopped so YouTube does not destroy player');
+
     // _lact keep-alive refreshes timestamp while playing
     assert.strictEqual(typeof intervalFn, 'function');
     intervalFn();
