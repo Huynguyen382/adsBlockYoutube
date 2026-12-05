@@ -1212,7 +1212,17 @@ async function testSafariBgPlayRuntime() {
     });
     assert.strictEqual(pipEventStopped, true, 'PiP presentationmodechanged must be stopped so YouTube does not destroy player');
 
+    // Simulate user manually tapping Pause inside PiP window after transition window -> must STAY paused!
+    await new Promise((r) => setTimeout(r, 1300));
+    const playCallsBeforeManualPipPause = playCalls;
+    video.paused = true;
+    video.dispatchEvent({ type: 'pause' });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.strictEqual(video.paused, true, 'Manual pause inside PiP after transition must stay paused');
+    assert.strictEqual(playCalls, playCallsBeforeManualPipPause, 'Manual pause inside PiP must NOT auto-resume');
+
     // _lact keep-alive refreshes timestamp while playing
+    video.paused = false;
     assert.strictEqual(typeof intervalFn, 'function');
     intervalFn();
     assert.ok(typeof ctx._lact === 'number' && ctx._lact > 0, '_lact keep-alive must be updated');

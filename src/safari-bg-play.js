@@ -188,14 +188,11 @@
     if (!enabled || !video || video.ended || !shouldBePlaying) return false;
     if (isUserIntentionalPause(now)) return false;
 
-    const inPip =
-      video.webkitPresentationMode === 'picture-in-picture' ||
-      document.pictureInPictureElement === video;
-    const recentlyBg = getRealHidden() || (now - lastBackgroundTime < 2500);
-    const recentlyExitedFs = now - lastFullscreenExitTime < 1600;
-    const recentlyEnteredPip = now - lastPipTransitionTime < 2500;
+    const recentlyBg = now - lastBackgroundTime < 1500;
+    const recentlyExitedFs = now - lastFullscreenExitTime < 1200;
+    const recentlyEnteredPip = now - lastPipTransitionTime < 1200;
 
-    return inPip || recentlyBg || recentlyExitedFs || recentlyEnteredPip;
+    return recentlyBg || recentlyExitedFs || recentlyEnteredPip;
   }
 
   const origMediaPause =
@@ -337,13 +334,13 @@
           shouldBePlaying = false;
           return;
         }
-        if (shouldProtectPlayback(video, now) && resumeAttemptsForCycle < 4) {
+        if (shouldProtectPlayback(video, now) && resumeAttemptsForCycle < 3) {
           resumeAttemptsForCycle++;
           if (evt && typeof evt.stopImmediatePropagation === 'function') {
             evt.stopImmediatePropagation();
           }
           safeResumeVideo(video, [50, 200]);
-        } else if (!getRealHidden() && video.webkitPresentationMode !== 'picture-in-picture') {
+        } else {
           shouldBePlaying = false;
         }
       },

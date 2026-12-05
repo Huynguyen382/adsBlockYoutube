@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      1.4.0
+// @version      1.4.1
 // @description  Chặn quảng cáo YouTube kiểu Brave, phát tắt màn hình & PiP ổn định cho Safari iOS (AudioSession playback), tua 0.25x-8x và 1 logo YouTube Premium chuẩn Sáng/Tối.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
@@ -227,14 +227,13 @@
       if (!cfg.bgPlayEnabled || !video || video.ended || !shouldBePlaying) return false;
       if (isUserIntentionalPause(now)) return false;
 
-      const inPip =
-        video.webkitPresentationMode === 'picture-in-picture' ||
-        document.pictureInPictureElement === video;
-      const recentlyBg = getRealHidden() || (now - lastBackgroundTime < 3000);
-      const recentlyExitedFs = now - lastFullscreenExitTime < 1600;
-      const recentlyEnteredPip = now - lastPipTransitionTime < 3000;
+      // Only protect during the brief OS transition window (entering PiP, exiting fullscreen, or just backgrounded).
+      // Never auto-resume steady-state manual pauses inside native iOS PiP or Lock Screen controls!
+      const recentlyBg = now - lastBackgroundTime < 1500;
+      const recentlyExitedFs = now - lastFullscreenExitTime < 1200;
+      const recentlyEnteredPip = now - lastPipTransitionTime < 1200;
 
-      return inPip || recentlyBg || recentlyExitedFs || recentlyEnteredPip;
+      return recentlyBg || recentlyExitedFs || recentlyEnteredPip;
     }
 
     // Guard HTMLMediaElement.prototype.pause against YouTube's automatic pause on background / PiP / fullscreen exit
@@ -417,13 +416,14 @@
             shouldBePlaying = false;
             return;
           }
-          if (shouldProtectPlayback(video, now) && resumeAttempts < 5) {
+          if (shouldProtectPlayback(video, now) && resumeAttempts < 3) {
             resumeAttempts++;
             if (evt && typeof evt.stopImmediatePropagation === 'function') {
               evt.stopImmediatePropagation();
             }
-            safeResumeVideo(video, [40, 180, 420]);
-          } else if (!getRealHidden() && video.webkitPresentationMode !== 'picture-in-picture') {
+            safeResumeVideo(video, [40, 180]);
+          } else {
+            // Respect steady-state manual pause (including native iOS PiP / Lock Screen / AirPods pause)
             shouldBePlaying = false;
           }
         },
