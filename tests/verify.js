@@ -1305,6 +1305,7 @@ async function testSafariBgPlayRuntime() {
       document: doc,
       innerWidth: 390,
       innerHeight: 844,
+      history: { length: 2, back() { spaHomeClicked = true; } },
       location: { href: 'https://m.youtube.com/watch?v=abc123', pathname: '/watch', assign() {} },
       screen: {
         orientation: {
@@ -1325,8 +1326,21 @@ async function testSafariBgPlayRuntime() {
       setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms || 0, 25)),
       clearTimeout,
       setInterval: () => 0,
-      localStorage: { getItem: () => null, setItem: () => {} },
-      fetch: async () => ({ url: '', json: async () => ({}) })
+      localStorage: {
+        _m: {},
+        getItem(k) { return this._m[k] || null; },
+        setItem(k, v) { this._m[k] = String(v); }
+      },
+      fetch: async (url) => {
+        if (String(url).includes('raw.githubusercontent.com')) {
+          return {
+            ok: true,
+            url: String(url),
+            text: async () => '// ==UserScript==\n// @version      9.9.9\n// ==/UserScript=='
+          };
+        }
+        return { ok: true, url: String(url), json: async () => ({}), text: async () => '{}' };
+      }
     };
     ctx.window = ctx;
     vm.runInNewContext(userScriptCode, ctx);
@@ -1345,18 +1359,25 @@ async function testSafariBgPlayRuntime() {
     assert.strictEqual(metaSection.firstChild, watchBar, 'Watch bar must appear above video title');
     assert.ok(watchBar.classList.contains('ytp-safari-bar-inline'));
 
-    // Tapping Xoay ngang in portrait applies 90deg CSS landscape fullscreen + exit restores cleanly
+    // Tapping Xoay ngang in portrait applies full-bleed 90deg CSS landscape vars + exit restores cleanly
     doc.getElementById('ytp-safari-fs-btn').click();
     assert.strictEqual(lockedOrientation, 'landscape');
     assert.ok(doc.documentElement.classList.contains('ytp-safari-landscape-fs'), 'Portrait Xoay ngang must activate CSS 90deg landscape fullscreen');
+    assert.strictEqual(doc.documentElement.style.getPropertyValue('--ytp-fs-w'), '844px');
+    assert.strictEqual(doc.documentElement.style.getPropertyValue('--ytp-fs-h'), '390px');
     doc.getElementById('ytp-safari-ls-exit').click();
     assert.strictEqual(doc.documentElement.classList.contains('ytp-safari-landscape-fs'), false, 'Exit button must leave CSS landscape fullscreen');
 
-    // Tapping Premium logo while watching enters PiP synchronously and navigates Home via SPA
-    homeLogo.click();
+    // Tapping clickable endpoint inside Premium logo while watching enters PiP synchronously and navigates Home via SPA
+    endpoint.click();
     assert.strictEqual(modeCalls[modeCalls.length - 1], 'picture-in-picture');
-    await new Promise((r) => setTimeout(r, 60));
+    await new Promise((r) => setTimeout(r, 90));
     assert.strictEqual(spaHomeClicked, true, 'Tapping Premium logo while watching must navigate Home via SPA after entering PiP');
+
+    // Auto-update checker shows popup when GitHub has a newer version (9.9.9 > 1.7.0)
+    const updPopup = doc.getElementById('ytp-safari-update-popup');
+    assert.ok(updPopup, 'Update notification popup must appear when newer version exists on GitHub');
+    assert.ok(updPopup.querySelector('.ytp-upd-title').textContent.includes('v9.9.9'));
   }
 
   console.log('[PASS] Runtime integration test: safari-bg-play.js');

@@ -6,7 +6,7 @@ Phiên bản chuyên biệt dành cho **Safari trên iPhone, iPad và macOS** (n
 
 ---
 
-## Tính năng nổi bật (`v1.6.0`)
+## Tính năng nổi bật (`v1.7.0`)
 
 1. **Chặn quảng cáo kiểu Brave & Ẩn gợi ý mở app YouTube**
    - Lọc trực tiếp `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams` khỏi `ytInitialPlayerResponse`, `ytInitialData`, `JSON.parse` và `fetch.json()` trước khi trình phát đọc.
@@ -21,6 +21,9 @@ Phiên bản chuyên biệt dành cho **Safari trên iPhone, iPad và macOS** (n
    - Thanh trượt đơn mượt mà `0.25x – 8x` kèm 8 mức chọn nhanh (`0.5x`, `1x`, `1.5x`, `2x`, `2.5x`, `3x`, `4x`, `8x`), giữ nguyên cao độ giọng nói (`preservesPitch`) và tự ghi nhớ tốc độ giữa các video.
 4. **Logo YouTube `Premium` chính chủ (Tự thích ứng Sáng / Tối)**
    - Thay thế duy nhất 1 logo chuẩn vector YouTube `Premium` trên thanh tiêu đề của `m.youtube.com` và `www.youtube.com`, tự động chuyển chữ trắng trên nền tối và chữ đen trên nền sáng.
+5. **Tự động kiểm tra & thông báo cập nhật từ GitHub**
+   - Tự động kiểm tra bản mới trên nhánh `feat/safari-background-play` mỗi 15 phút (hoặc kiểm tra thủ công bằng nút **🔄 Kiểm tra cập nhật từ GitHub** trong bảng `⚡ 1x`).
+   - Khi có bản mới trên git, hiển thị **popup thông báo** ngay trên Safari kèm nút **Cập nhật ngay** để cài 1 chạm.
 
 ---
 
