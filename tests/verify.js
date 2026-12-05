@@ -17,7 +17,8 @@ function runSyntaxChecks() {
     'popup/popup.js',
     'safari/youtube-premium-shield.user.js',
     'scripts/generate-icons.js',
-    'scripts/build-package.js'
+    'scripts/build-package.js',
+    'scripts/build-safari.js'
   ];
 
   for (const rel of jsFiles) {
