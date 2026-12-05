@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.0.2
+// @version      2.0.3
 // @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x & PiP nổi bật ngay dưới video, vuốt video xuống hoặc bấm logo Premium để thu nhỏ PiP và về Trang chủ, phát tắt màn hình Safari và báo cập nhật tức thì từ GitHub.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '2.0.2';
+  const SCRIPT_VERSION = '2.0.3';
   const UPDATE_COMMITS_API_URL =
     'https://api.github.com/repos/Huynguyen382/adsBlockYoutube/commits/feat/safari-background-play';
   const UPDATE_RAW_URL =
@@ -172,6 +172,7 @@
   // Shared runtime states
   let shouldBePlaying = false;
   let lastPipTransitionTime = 0;
+  let lastPipExitRestoreTime = 0;
   let lastHomePipNavTime = 0;
   let lastSpaHomeNavTime = 0;
   let lastHomeNavigateEventTime = 0;
@@ -179,6 +180,8 @@
   let pipProtectionReleasedForNewVideo = 0;
   let protectedPipVideo = null;
   let protectedWatchVideoId = '';
+  let hookVideoRef = null;
+  const videoPrevPresentationMode = new WeakMap();
 
   function getWatchVideoId(href) {
     try {
@@ -243,12 +246,46 @@
     } catch (e) {}
   }
 
+  function updateReturnToWatchPill(active) {
+    const existing = document.getElementById('ytp-safari-return-watch-btn');
+    if (!active || !protectedWatchVideoId) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing) return;
+    const body = document.body || document.documentElement;
+    if (!body) return;
+    const btn = document.createElement('button');
+    btn.id = 'ytp-safari-return-watch-btn';
+    btn.type = 'button';
+    btn.textContent = '↩ Mở lại video';
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const v = protectedPipVideo || getActiveVideo();
+      const targetVid = protectedWatchVideoId;
+      const resumeSec = Math.floor((v && v.currentTime) || 0);
+      if (v && isInPipMode(v) && typeof v.webkitSetPresentationMode === 'function') {
+        allowExitPip = true;
+        try {
+          v.webkitSetPresentationMode('inline');
+        } catch (err) {
+        } finally {
+          allowExitPip = false;
+        }
+      }
+      restoreWatchPageFromPip(targetVid, resumeSec);
+    });
+    body.appendChild(btn);
+  }
+
   function syncPipHomeOverlayClass() {
     const html = document.documentElement;
     if (!html) return;
     const isNonWatch = !/^\/watch/.test(window.location.pathname || '');
     const active = Boolean(protectedPipVideo && isPipProtectedNow(protectedPipVideo) && isNonWatch);
     html.classList.toggle('ytp-safari-pip-home-active', active);
+    updateReturnToWatchPill(active);
   }
 
   function releasePipProtection(forNewVideo) {
@@ -264,6 +301,7 @@
     if (document.documentElement) {
       document.documentElement.classList.remove('ytp-safari-pip-home-active');
     }
+    updateReturnToWatchPill(false);
   }
 
   // =========================================================
@@ -734,9 +772,10 @@
       const recentlyBg = now - lastBackgroundTime < 1500;
       const recentlyExitedFs = now - lastFullscreenExitTime < 1200;
       const recentlyEnteredPip = now - lastPipTransitionTime < 1200;
+      const recentlyRestoredFromPip = now - lastPipExitRestoreTime < 1200;
       const recentlyNavHomeWithPip = isPipProtectedNow(video);
 
-      return recentlyBg || recentlyExitedFs || recentlyEnteredPip || recentlyNavHomeWithPip;
+      return recentlyBg || recentlyExitedFs || recentlyEnteredPip || recentlyRestoredFromPip || recentlyNavHomeWithPip;
     }
 
     function shouldAutoResumeNativePause(video, now) {
@@ -746,7 +785,8 @@
 
       const recentlyBg = now - lastBackgroundTime < 1500;
       const recentlyExitedFs = now - lastFullscreenExitTime < 1200;
-      return recentlyBg || recentlyExitedFs;
+      const recentlyRestoredFromPip = now - lastPipExitRestoreTime < 1200;
+      return recentlyBg || recentlyExitedFs || recentlyRestoredFromPip;
     }
 
     const origMediaPause =
@@ -861,6 +901,67 @@
       addInternalListener(document, t, onBgEvent, true);
     });
 
+    function handlePresentationModeChange(video, evt) {
+      if (!video || video.tagName !== 'VIDEO') return;
+      const mode = video.webkitPresentationMode || 'inline';
+      const prev = videoPrevPresentationMode.get(video) || lastPresentationMode || 'inline';
+      if (prev === mode && mode !== 'picture-in-picture') return;
+      videoPrevPresentationMode.set(video, mode);
+      lastPresentationMode = mode;
+
+      if (mode === 'picture-in-picture') {
+        lastPipTransitionTime = Date.now();
+        protectedPipVideo = video;
+        if (!protectedWatchVideoId) protectedWatchVideoId = getWatchVideoId();
+        if (video.classList) video.classList.add('ytp-safari-pip-video');
+        syncPipHomeOverlayClass();
+        if (cfg.bgPlayEnabled && evt && typeof evt.stopImmediatePropagation === 'function') {
+          evt.stopImmediatePropagation();
+        }
+      } else if (mode === 'inline' && prev === 'fullscreen') {
+        lastFullscreenExitTime = Date.now();
+        if (shouldBePlaying) {
+          safeResumeVideo(video, [60, 220, 480]);
+        }
+      } else if (mode === 'inline' || mode === 'fullscreen') {
+        const wasPipOnNonWatch =
+          (prev === 'picture-in-picture' || video === protectedPipVideo) &&
+          !/^\/watch/.test(window.location.pathname || '') &&
+          Boolean(protectedWatchVideoId) &&
+          (prev === 'picture-in-picture' ? (Date.now() - lastHomePipNavTime > 250) : (Date.now() - lastHomePipNavTime > 800));
+
+        if (wasPipOnNonWatch) {
+          // Check playback state IMMEDIATELY at t=0ms BEFORE YouTube/WebKit can pause an inline hidden video!
+          // On iOS AVKit: tapping Expand keeps video playing (!video.paused), whereas tapping Close (X) pauses it.
+          const wasPlayingAtExit = !video.paused && !video.ended;
+          const targetVid = protectedWatchVideoId;
+          const resumeSec = Math.floor(video.currentTime || 0);
+          if (wasPlayingAtExit) {
+            lastPipExitRestoreTime = Date.now();
+            shouldBePlaying = true;
+            restoreWatchPageFromPip(targetVid, resumeSec);
+            safeResumeVideo(video, [80, 260, 520]);
+          } else if (video === protectedPipVideo) {
+            releasePipProtection(false);
+          }
+        } else if (video === protectedPipVideo && (Date.now() - lastHomePipNavTime > 1200)) {
+          releasePipProtection(false);
+        }
+      }
+    }
+
+    // Global capture-phase listener guarantees we NEVER miss webkitpresentationmodechanged even on newly created videos
+    addInternalListener(
+      document,
+      'webkitpresentationmodechanged',
+      (evt) => {
+        if (evt && evt.target && evt.target.tagName === 'VIDEO') {
+          handlePresentationModeChange(evt.target, evt);
+        }
+      },
+      true
+    );
+
     const hookedVideos = new WeakSet();
     const hookVideo = (video) => {
       if (!video || hookedVideos.has(video)) return;
@@ -915,49 +1016,7 @@
       addInternalListener(
         video,
         'webkitpresentationmodechanged',
-        (evt) => {
-          const mode = video.webkitPresentationMode || 'inline';
-          const prev = lastPresentationMode;
-          lastPresentationMode = mode;
-
-          if (mode === 'picture-in-picture') {
-            lastPipTransitionTime = Date.now();
-            protectedPipVideo = video;
-            if (!protectedWatchVideoId) protectedWatchVideoId = getWatchVideoId();
-            if (video.classList) video.classList.add('ytp-safari-pip-video');
-            syncPipHomeOverlayClass();
-            if (cfg.bgPlayEnabled && evt && typeof evt.stopImmediatePropagation === 'function') {
-              evt.stopImmediatePropagation();
-            }
-          } else if (mode === 'inline' && prev === 'fullscreen') {
-            lastFullscreenExitTime = Date.now();
-            if (shouldBePlaying) {
-              safeResumeVideo(video, [60, 220, 480]);
-            }
-          } else if (mode === 'inline') {
-            const wasPipOnNonWatch =
-              (prev === 'picture-in-picture' || video === protectedPipVideo) &&
-              !/^\/watch/.test(window.location.pathname || '') &&
-              Boolean(protectedWatchVideoId) &&
-              (prev === 'picture-in-picture' ? (Date.now() - lastHomePipNavTime > 250) : (Date.now() - lastHomePipNavTime > 800));
-
-            if (wasPipOnNonWatch) {
-              const targetVid = protectedWatchVideoId;
-              const resumeSec = Math.floor(video.currentTime || 0);
-              // Wait 120ms to distinguish iOS PiP Expand (stays playing: !paused) vs Close X (pauses video)
-              setTimeout(() => {
-                if (video.webkitPresentationMode === 'picture-in-picture') return;
-                if (!video.paused && !video.ended && !/^\/watch/.test(window.location.pathname || '')) {
-                  restoreWatchPageFromPip(targetVid, resumeSec);
-                } else if (video === protectedPipVideo) {
-                  releasePipProtection(false);
-                }
-              }, 120);
-            } else if (video === protectedPipVideo && (Date.now() - lastHomePipNavTime > 1200)) {
-              releasePipProtection(false);
-            }
-          }
-        },
+        (evt) => handlePresentationModeChange(video, evt),
         true
       );
 
@@ -1006,6 +1065,7 @@
 
       syncRate();
     };
+    hookVideoRef = hookVideo;
 
     const onFullscreenChange = () => {
       const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
@@ -1316,12 +1376,14 @@
   function triggerIosPip(forceEnter) {
     const v = getActiveVideo();
     if (!v) return false;
+    if (typeof hookVideoRef === 'function') hookVideoRef(v);
     try {
       v.removeAttribute('disablepictureinpicture');
       if (typeof v.webkitSetPresentationMode === 'function') {
         const alreadyPip = v.webkitPresentationMode === 'picture-in-picture';
         if (forceEnter && alreadyPip) {
           protectedPipVideo = v;
+          videoPrevPresentationMode.set(v, 'picture-in-picture');
           if (v.classList) v.classList.add('ytp-safari-pip-video');
           return true;
         }
@@ -1331,6 +1393,7 @@
           lastPipTransitionTime = Date.now();
           protectedPipVideo = v;
           if (!protectedWatchVideoId) protectedWatchVideoId = getWatchVideoId();
+          videoPrevPresentationMode.set(v, 'picture-in-picture');
           if (v.classList) v.classList.add('ytp-safari-pip-video');
           v.webkitSetPresentationMode(nextMode);
         } else {
@@ -1386,11 +1449,12 @@
 
   function dispatchMobileYouTubeWatchSpa(videoId, startTimeSec) {
     if (!videoId) return;
+    const cleanSec = Math.max(0, Math.floor(startTimeSec || 0));
     const watchUrl = `/watch?v=${encodeURIComponent(videoId)}`;
     const watchEndpoint = {
       watchEndpoint: {
         videoId: videoId,
-        startTimeSeconds: Math.max(0, Math.floor(startTimeSec || 0))
+        startTimeSeconds: cleanSec
       },
       commandMetadata: {
         webCommandMetadata: {
@@ -1406,6 +1470,7 @@
           new CustomEvent('navigate', {
             detail: {
               href: watchUrl,
+              params: { v: videoId },
               Vd: 3832,
               pushState: true,
               endpoint: watchEndpoint
@@ -1449,7 +1514,7 @@
         const tParam = resumeSec > 1 ? `&t=${Math.floor(resumeSec)}s` : '';
         window.location.assign(`/watch?v=${encodeURIComponent(videoId)}${tParam}`);
       }
-    }, 800);
+    }, 650);
   }
 
   function dispatchMobileYouTubeHomeSpa() {
@@ -2008,6 +2073,8 @@
 
       // Swipe-down gesture hint pill over the video player
       '#ytp-safari-swipe-hint { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 2147483645; display: none; opacity: 0; background: rgba(10,132,255,0.94); color: #FFFFFF; border-radius: 20px; padding: 8px 16px; font: 800 13px -apple-system, sans-serif; box-shadow: 0 6px 20px rgba(0,0,0,0.45); pointer-events: none; white-space: nowrap; }',
+      // 1-tap return-to-watch pill shown on Home while PiP is playing
+      '#ytp-safari-return-watch-btn { position: fixed; left: 12px; bottom: 64px; z-index: 2147483641; background: #0A84FF !important; color: #FFFFFF !important; border: none !important; border-radius: 20px; padding: 9px 15px; font: 800 13px -apple-system, sans-serif; box-shadow: 0 4px 16px rgba(10,132,255,0.45); letter-spacing: 0.2px; }',
 
       // Single crisp Premium logo (reliable touch target on iOS Safari)
       '.ytp-safari-orig-logo-hidden { display: none !important; }',
