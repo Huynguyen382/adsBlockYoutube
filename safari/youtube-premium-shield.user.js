@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      1.4.1
+// @version      1.4.2
 // @description  Chặn quảng cáo YouTube kiểu Brave, phát tắt màn hình & PiP ổn định cho Safari iOS (AudioSession playback), tua 0.25x-8x và 1 logo YouTube Premium chuẩn Sáng/Tối.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
@@ -223,27 +223,44 @@
       return intentionalMediaSessionPause || (now - lastPauseControlTapTime < 750);
     }
 
-    function shouldProtectPlayback(video, now) {
+    function isInPipMode(video) {
+      if (!video) return false;
+      return (
+        video.webkitPresentationMode === 'picture-in-picture' ||
+        document.pictureInPictureElement === video
+      );
+    }
+
+    function shouldBlockJsPause(video, now) {
       if (!cfg.bgPlayEnabled || !video || video.ended || !shouldBePlaying) return false;
       if (isUserIntentionalPause(now)) return false;
 
-      // Only protect during the brief OS transition window (entering PiP, exiting fullscreen, or just backgrounded).
-      // Never auto-resume steady-state manual pauses inside native iOS PiP or Lock Screen controls!
       const recentlyBg = now - lastBackgroundTime < 1500;
       const recentlyExitedFs = now - lastFullscreenExitTime < 1200;
-      const recentlyEnteredPip = now - lastPipTransitionTime < 1200;
+      const recentlyEnteredPip = now - lastPipTransitionTime < 800;
 
       return recentlyBg || recentlyExitedFs || recentlyEnteredPip;
     }
 
-    // Guard HTMLMediaElement.prototype.pause against YouTube's automatic pause on background / PiP / fullscreen exit
+    function shouldAutoResumeNativePause(video, now) {
+      if (!cfg.bgPlayEnabled || !video || video.ended || !shouldBePlaying) return false;
+      if (isUserIntentionalPause(now)) return false;
+      // Once in native iOS PiP, native pause events come from the user tapping Pause in the floating PiP window!
+      if (isInPipMode(video)) return false;
+
+      const recentlyBg = now - lastBackgroundTime < 1500;
+      const recentlyExitedFs = now - lastFullscreenExitTime < 1200;
+      return recentlyBg || recentlyExitedFs;
+    }
+
+    // Guard HTMLMediaElement.prototype.pause against YouTube's automatic pause on background / PiP entry / fullscreen exit
     const origMediaPause =
       typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && HTMLMediaElement.prototype.pause;
     if (typeof origMediaPause === 'function') {
       try {
         HTMLMediaElement.prototype.pause = function () {
           const now = Date.now();
-          if (this && this.tagName === 'VIDEO' && shouldProtectPlayback(this, now)) {
+          if (this && this.tagName === 'VIDEO' && shouldBlockJsPause(this, now)) {
             return;
           }
           return origMediaPause.apply(this, arguments);
@@ -286,6 +303,13 @@
       if (!cfg.bgPlayEnabled) return;
       const hiddenNow = getRealHidden();
       const v = getActiveVideo();
+      // If video is already in native iOS PiP, let iOS AVKit manage PiP playback & user pause without touching it
+      if (v && isInPipMode(v)) {
+        if (evt && typeof evt.stopImmediatePropagation === 'function') {
+          evt.stopImmediatePropagation();
+        }
+        return;
+      }
       if (evt.type === 'pagehide' || evt.type === 'freeze' || evt.type === 'blur' || hiddenNow) {
         lastBackgroundTime = Date.now();
         resumeAttempts = 0;
@@ -371,15 +395,14 @@
             if (cfg.bgPlayEnabled && evt && typeof evt.stopImmediatePropagation === 'function') {
               evt.stopImmediatePropagation();
             }
-            if (shouldBePlaying) {
-              safeResumeVideo(video, [60, 260]);
-            }
-          } else if (mode === 'inline' && (prev === 'fullscreen' || prev === 'picture-in-picture')) {
+          } else if (mode === 'inline' && prev === 'fullscreen') {
             lastFullscreenExitTime = Date.now();
             toggleVideoTracksForBackground(video, false);
             if (shouldBePlaying) {
               safeResumeVideo(video, [60, 220, 480]);
             }
+          } else if (mode === 'inline') {
+            toggleVideoTracksForBackground(video, false);
           }
         },
         true
@@ -416,14 +439,14 @@
             shouldBePlaying = false;
             return;
           }
-          if (shouldProtectPlayback(video, now) && resumeAttempts < 3) {
+          if (shouldAutoResumeNativePause(video, now) && resumeAttempts < 3) {
             resumeAttempts++;
             if (evt && typeof evt.stopImmediatePropagation === 'function') {
               evt.stopImmediatePropagation();
             }
             safeResumeVideo(video, [40, 180]);
           } else {
-            // Respect steady-state manual pause (including native iOS PiP / Lock Screen / AirPods pause)
+            // Respect user pause (including native iOS PiP / Lock Screen / AirPods pause)
             shouldBePlaying = false;
           }
         },

@@ -1212,13 +1212,16 @@ async function testSafariBgPlayRuntime() {
     });
     assert.strictEqual(pipEventStopped, true, 'PiP presentationmodechanged must be stopped so YouTube does not destroy player');
 
-    // Simulate user manually tapping Pause inside PiP window after transition window -> must STAY paused!
-    await new Promise((r) => setTimeout(r, 1300));
+    // Simulate user entering PiP -> IMMEDIATELY exiting Safari (blur + visibilitychange) -> IMMEDIATELY tapping Pause in PiP
+    // Even 50ms after exiting Safari, a native pause in PiP MUST stay paused and NOT auto-resume!
+    winEvents.dispatchEvent({ type: 'blur', stopImmediatePropagation() {} });
+    doc.dispatchEvent({ type: 'visibilitychange', stopImmediatePropagation() {} });
+    await new Promise((r) => setTimeout(r, 50));
     const playCallsBeforeManualPipPause = playCalls;
     video.paused = true;
     video.dispatchEvent({ type: 'pause' });
     await new Promise((r) => setTimeout(r, 150));
-    assert.strictEqual(video.paused, true, 'Manual pause inside PiP after transition must stay paused');
+    assert.strictEqual(video.paused, true, 'Manual pause inside floating PiP after exiting Safari must stay paused');
     assert.strictEqual(playCalls, playCallsBeforeManualPipPause, 'Manual pause inside PiP must NOT auto-resume');
 
     // _lact keep-alive refreshes timestamp while playing

@@ -184,15 +184,33 @@
     return intentionalMediaSessionPause || (now - lastPauseControlTapTime < 750);
   }
 
-  function shouldProtectPlayback(video, now) {
+  function isInPipMode(video) {
+    if (!video) return false;
+    return (
+      video.webkitPresentationMode === 'picture-in-picture' ||
+      document.pictureInPictureElement === video
+    );
+  }
+
+  function shouldBlockJsPause(video, now) {
     if (!enabled || !video || video.ended || !shouldBePlaying) return false;
     if (isUserIntentionalPause(now)) return false;
 
     const recentlyBg = now - lastBackgroundTime < 1500;
     const recentlyExitedFs = now - lastFullscreenExitTime < 1200;
-    const recentlyEnteredPip = now - lastPipTransitionTime < 1200;
+    const recentlyEnteredPip = now - lastPipTransitionTime < 800;
 
     return recentlyBg || recentlyExitedFs || recentlyEnteredPip;
+  }
+
+  function shouldAutoResumeNativePause(video, now) {
+    if (!enabled || !video || video.ended || !shouldBePlaying) return false;
+    if (isUserIntentionalPause(now)) return false;
+    if (isInPipMode(video)) return false;
+
+    const recentlyBg = now - lastBackgroundTime < 1500;
+    const recentlyExitedFs = now - lastFullscreenExitTime < 1200;
+    return recentlyBg || recentlyExitedFs;
   }
 
   const origMediaPause =
@@ -201,7 +219,7 @@
     try {
       HTMLMediaElement.prototype.pause = function () {
         const now = Date.now();
-        if (this && this.tagName === 'VIDEO' && shouldProtectPlayback(this, now)) {
+        if (this && this.tagName === 'VIDEO' && shouldBlockJsPause(this, now)) {
           return;
         }
         return origMediaPause.apply(this, arguments);
@@ -224,10 +242,14 @@
 
   function handleBackgroundEvent(event) {
     if (!enabled) return;
+    const v = getActiveVideo();
+    if (v && isInPipMode(v)) {
+      event.stopImmediatePropagation();
+      return;
+    }
     if (event.type === 'pagehide' || event.type === 'freeze' || event.type === 'blur' || getRealHidden()) {
       lastBackgroundTime = Date.now();
       resumeAttemptsForCycle = 0;
-      const v = getActiveVideo();
       if (v && shouldBePlaying && v.paused && !v.ended) {
         tryPlaySync(v);
       }
@@ -293,10 +315,7 @@
           if (enabled && evt && typeof evt.stopImmediatePropagation === 'function') {
             evt.stopImmediatePropagation();
           }
-          if (shouldBePlaying) {
-            safeResumeVideo(video, [60, 260]);
-          }
-        } else if (mode === 'inline' && (prev === 'fullscreen' || prev === 'picture-in-picture')) {
+        } else if (mode === 'inline' && prev === 'fullscreen') {
           lastFullscreenExitTime = Date.now();
           if (shouldBePlaying) {
             safeResumeVideo(video, [60, 220, 480]);
@@ -334,7 +353,7 @@
           shouldBePlaying = false;
           return;
         }
-        if (shouldProtectPlayback(video, now) && resumeAttemptsForCycle < 3) {
+        if (shouldAutoResumeNativePause(video, now) && resumeAttemptsForCycle < 3) {
           resumeAttemptsForCycle++;
           if (evt && typeof evt.stopImmediatePropagation === 'function') {
             evt.stopImmediatePropagation();
