@@ -10,11 +10,14 @@ function runSyntaxChecks() {
   const jsFiles = [
     'background.js',
     'src/page-adblock.js',
+    'src/safari-bg-play.js',
     'src/content-bridge.js',
     'src/logo-replacer.js',
     'src/speed-controller.js',
     'popup/popup.js',
-    'scripts/generate-icons.js'
+    'safari/youtube-premium-shield.user.js',
+    'scripts/generate-icons.js',
+    'scripts/build-package.js'
   ];
 
   for (const rel of jsFiles) {
@@ -22,7 +25,7 @@ function runSyntaxChecks() {
     assert.ok(fs.existsSync(full), `Missing JS file: ${rel}`);
     execFileSync(process.execPath, ['--check', full], { stdio: 'pipe' });
   }
-  console.log('[PASS] Syntax checks (7 JS files)');
+  console.log(`[PASS] Syntax checks (${jsFiles.length} JS files)`);
 }
 
 function runManifestAndDnrChecks() {
@@ -98,6 +101,7 @@ function runUnitTests() {
   assert.ok(SKIP_SUBTREE_KEYS.has('streamingData') && SKIP_SUBTREE_KEYS.has('adaptiveFormats') && SKIP_SUBTREE_KEYS.has('captions'));
   const { clampSpeed, formatSpeed } = require(path.join(ROOT, 'src/speed-controller.js'));
   const { sanitizeLogoText, sanitizeLogoColor, isOfficialPremiumText, parseRgbLuminance } = require(path.join(ROOT, 'src/logo-replacer.js'));
+  const { isSafariBrowser } = require(path.join(ROOT, 'src/safari-bg-play.js'));
 
   const samplePlayer = {
     videoDetails: { videoId: 'abc123', title: 'Test Video' },
@@ -204,7 +208,29 @@ function runUnitTests() {
   assert.ok(parseRgbLuminance('rgb(255, 255, 255)') > 250);
   assert.strictEqual(parseRgbLuminance('rgba(0, 0, 0, 0)'), null);
 
-  console.log('[PASS] Unit tests (pruneYouTubeData, speed helpers, logo helpers)');
+  // Safari UA detection unit tests
+  assert.strictEqual(
+    isSafariBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1', 'Apple Computer, Inc.'),
+    true
+  );
+  assert.strictEqual(
+    isSafariBrowser('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15', 'Apple Computer, Inc.'),
+    true
+  );
+  assert.strictEqual(
+    isSafariBrowser('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36', 'Google Inc.'),
+    false
+  );
+  assert.strictEqual(
+    isSafariBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/126.0.0.0 Mobile/15E148 Safari/604.1', 'Apple Computer, Inc.'),
+    false
+  );
+  assert.strictEqual(
+    isSafariBrowser('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Edg/126.0.0.0', 'Google Inc.'),
+    false
+  );
+
+  console.log('[PASS] Unit tests (pruneYouTubeData, speed helpers, logo helpers, Safari UA detection)');
 }
 
 // =========================================================================
@@ -1066,12 +1092,129 @@ async function testBackgroundRuntime() {
   console.log('[PASS] Runtime integration test: background.js');
 }
 
+async function testSafariBgPlayRuntime() {
+  const code = fs.readFileSync(path.join(ROOT, 'src/safari-bg-play.js'), 'utf8');
+
+  // 1. On Chrome desktop UA -> script must NOT touch document.hidden or visibilityState
+  {
+    const doc = createMockDocument();
+    let realHidden = true;
+    Object.defineProperty(doc, 'hidden', { configurable: true, get: () => realHidden });
+    Object.defineProperty(doc, 'visibilityState', { configurable: true, get: () => (realHidden ? 'hidden' : 'visible') });
+    const winEvents = createEventTarget();
+    const ctx = {
+      console,
+      document: doc,
+      navigator: {
+        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36',
+        vendor: 'Google Inc.'
+      },
+      addEventListener: winEvents.addEventListener.bind(winEvents),
+      dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
+      setTimeout,
+      setInterval: () => 0,
+      localStorage: { getItem: () => null }
+    };
+    ctx.window = ctx;
+    vm.runInNewContext(code, ctx);
+    assert.strictEqual(doc.hidden, true, 'Chrome must NOT have document.hidden spoofed');
+    assert.strictEqual(doc.visibilityState, 'hidden', 'Chrome must NOT have visibilityState spoofed');
+  }
+
+  // 2. On iPhone Safari UA -> spoofs visibility, blocks visibilitychange/pagehide, auto-resumes lock-screen pause, supports live toggle
+  {
+    const doc = createMockDocument();
+    let realHidden = true;
+    Object.defineProperty(doc, 'hidden', { configurable: true, get: () => realHidden });
+    Object.defineProperty(doc, 'webkitHidden', { configurable: true, get: () => realHidden });
+    Object.defineProperty(doc, 'visibilityState', { configurable: true, get: () => (realHidden ? 'hidden' : 'visible') });
+    Object.defineProperty(doc, 'webkitVisibilityState', { configurable: true, get: () => (realHidden ? 'hidden' : 'visible') });
+    doc.hasFocus = () => false;
+
+    const video = createMockElement('video');
+    video.className = 'video-stream';
+    let playCalls = 0;
+    video.play = () => {
+      playCalls++;
+      video.paused = false;
+      return Promise.resolve();
+    };
+    video.pause = () => { video.paused = true; };
+    doc.body.appendChild(video);
+
+    const mediaHandlers = new Map();
+    const winEvents = createEventTarget();
+    let intervalFn = null;
+
+    const ctx = {
+      console,
+      document: doc,
+      WeakSet,
+      Promise,
+      navigator: {
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+        vendor: 'Apple Computer, Inc.',
+        mediaSession: {
+          setActionHandler(action, fn) { mediaHandlers.set(action, fn); }
+        }
+      },
+      MutationObserver: class { observe() {} disconnect() {} },
+      addEventListener: winEvents.addEventListener.bind(winEvents),
+      dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
+      setTimeout,
+      clearTimeout,
+      setInterval: (fn) => { intervalFn = fn; return 1; },
+      localStorage: { getItem: () => null }
+    };
+    ctx.window = ctx;
+
+    vm.runInNewContext(code, ctx);
+
+    // Visibility APIs spoofed for YouTube
+    assert.strictEqual(doc.hidden, false);
+    assert.strictEqual(doc.webkitHidden, false);
+    assert.strictEqual(doc.visibilityState, 'visible');
+    assert.strictEqual(doc.webkitVisibilityState, 'visible');
+    assert.strictEqual(doc.hasFocus(), true);
+    assert.ok(mediaHandlers.has('play') && mediaHandlers.has('pause'), 'MediaSession lockscreen handlers must be registered');
+
+    // visibilitychange & pagehide stopImmediatePropagation called
+    let stopped = false;
+    doc.dispatchEvent({
+      type: 'visibilitychange',
+      stopImmediatePropagation() { stopped = true; }
+    });
+    assert.strictEqual(stopped, true, 'visibilitychange must be stopped on Safari');
+
+    // Simulate iOS native pause right after screen lock -> auto-resumes via video.play()
+    video.paused = true;
+    video.ended = false;
+    video.dispatchEvent({ type: 'pause' });
+    await new Promise((r) => setTimeout(r, 180));
+    assert.ok(playCalls >= 1 && video.paused === false, 'Lock-screen native pause on Safari must auto-resume');
+
+    // _lact keep-alive refreshes timestamp while playing
+    assert.strictEqual(typeof intervalFn, 'function');
+    intervalFn();
+    assert.ok(typeof ctx._lact === 'number' && ctx._lact > 0, '_lact keep-alive must be updated');
+
+    // Live toggle off via ytp-ext-config-update restores real hidden/visibilityState
+    winEvents.dispatchEvent({ type: 'ytp-ext-config-update', detail: { safariBgPlay: false } });
+    assert.strictEqual(doc.hidden, true);
+    assert.strictEqual(doc.visibilityState, 'hidden');
+    assert.strictEqual(doc.hasFocus(), false);
+  }
+
+  console.log('[PASS] Runtime integration test: safari-bg-play.js');
+}
+
 async function main() {
   runSyntaxChecks();
   runManifestAndDnrChecks();
   runTrustedTypesAudit();
   runUnitTests();
   await testPageAdblockRuntime();
+  await testSafariBgPlayRuntime();
   testLogoReplacerRuntime();
   testSpeedControllerRuntime();
   await testBackgroundRuntime();

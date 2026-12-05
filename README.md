@@ -15,8 +15,13 @@ Tiện ích mở rộng Chrome/Edge/Brave (Manifest V3) giúp xem YouTube không
    - Hỗ trợ đồng bộ với popup tiện ích, cả YouTube thường và YouTube Shorts, giữ nguyên cao độ âm thanh (`preservesPitch = true`), tự động ghi nhớ tốc độ giữa các video.
 
 3. **Thay thế Logo YouTube (mặc định `Premium`)**
-   - Thay thế chữ **YouTube** trên thanh tiêu đề (và menu trượt) bằng chữ tùy chỉnh (mặc định: **Premium**) kèm biểu tượng Play sắc nét.
-   - Tùy chỉnh trực tiếp màu biểu tượng, ẩn/hiện mã quốc gia (`VN`/`US`), tự động tương thích Dark/Light mode của YouTube.
+   - Thay thế chữ **YouTube** trên thanh tiêu đề (và menu trượt) bằng chữ tùy chỉnh (mặc định: **Premium** chuẩn vector gốc của YouTube) kèm biểu tượng Play sắc nét.
+   - Tùy chỉnh trực tiếp màu biểu tượng, ẩn/hiện mã quốc gia (`VN`/`US`), tự động đổi màu chính xác theo Dark/Light mode của YouTube.
+
+4. **Phát khi tắt màn hình dành riêng cho Safari (iOS / iPadOS / macOS)**
+   - Tự động nhận diện trình duyệt **Safari** (`src/safari-bg-play.js`) — hoàn toàn không can thiệp trên Chrome/Edge/Brave.
+   - Giả lập Page Visibility API (`hidden`, `webkitHidden`, `visibilityState`, `webkitVisibilityState`, `hasFocus`), chặn sự kiện `visibilitychange`/`pagehide`/`freeze` dừng video, tự tiếp tục phát nếu iOS tạm dừng khi khóa màn hình, đồng bộ nút điều khiển trên màn hình khóa (`MediaSession`) và làm mới `_lact` chống popup "Tiếp tục xem?".
+   - Có sẵn bản Userscript độc lập cho Safari iOS tại `safari/youtube-premium-shield.user.js`.
 
 ## Phím tắt nhanh trên YouTube
 
@@ -25,6 +30,17 @@ Tiện ích mở rộng Chrome/Edge/Brave (Manifest V3) giúp xem YouTube không
 | `]` | Tăng tốc độ thêm `+0.25x` (tối đa `8x`) |
 | `[` | Giảm tốc độ `-0.25x` (tối thiểu `0.25x`) |
 | `\` | Chuyển nhanh giữa `1x` và tốc độ tùy chỉnh trước đó (mặc định `2x`) |
+
+## Hướng dẫn cài đặt trên Safari (iPhone / iPad / Mac)
+
+- **Cách 1 (Không cần máy Mac — dùng Userscript trên iPhone/iPad):**
+  1. Cài ứng dụng miễn phí **Userscripts** trên App Store và bật trong **Cài đặt → Safari → Phần mở rộng → Userscripts**.
+  2. Chép file `safari/youtube-premium-shield.user.js` vào thư mục của ứng dụng Userscripts và mở `m.youtube.com` trên Safari.
+  3. Khi khóa màn hình, âm thanh tiếp tục phát (nếu iOS tạm dừng ở lần đầu, kéo **Trung tâm điều khiển / Màn hình khóa** và bấm **Play**).
+- **Cách 2 (Chuyển đổi thành Safari Web Extension bằng Xcode trên Mac):**
+  ```bash
+  xcrun safari-web-extension-converter ./release/unpacked --project-location ./safari-xcode --app-name "YouTube Premium Shield"
+  ```
 
 ## Hướng dẫn cài đặt (Developer Mode)
 

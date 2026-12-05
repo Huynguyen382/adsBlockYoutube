@@ -1,6 +1,7 @@
 const DEFAULT_SETTINGS = {
   adblockEnabled: true,
   hideAntiAdblock: true,
+  safariBgPlay: true,
   speed: 1.0,
   rememberSpeed: true,
   logoEnabled: true,

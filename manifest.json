@@ -40,7 +40,7 @@
   "content_scripts": [
     {
       "matches": ["*://*.youtube.com/*"],
-      "js": ["src/page-adblock.js"],
+      "js": ["src/page-adblock.js", "src/safari-bg-play.js"],
       "run_at": "document_start",
       "world": "MAIN",
       "all_frames": true

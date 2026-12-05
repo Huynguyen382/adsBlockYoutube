@@ -4,13 +4,15 @@
   const CFG_KEY = '__ytp_ext_cfg';
   const DEFAULTS = {
     adblockEnabled: true,
-    hideAntiAdblock: true
+    hideAntiAdblock: true,
+    safariBgPlay: true
   };
 
   function applyConfig(cfg) {
     const adblockEnabled = cfg.adblockEnabled !== false;
     const hideAntiAdblock = cfg.hideAntiAdblock !== false;
-    const payload = { adblockEnabled, hideAntiAdblock };
+    const safariBgPlay = cfg.safariBgPlay !== false;
+    const payload = { adblockEnabled, hideAntiAdblock, safariBgPlay };
 
     try {
       window.localStorage.setItem(CFG_KEY, JSON.stringify(payload));
@@ -58,7 +60,7 @@
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'sync') return;
-      if (changes.adblockEnabled || changes.hideAntiAdblock) {
+      if (changes.adblockEnabled || changes.hideAntiAdblock || changes.safariBgPlay) {
         syncFromStorage();
       }
     });

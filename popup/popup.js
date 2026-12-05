@@ -4,6 +4,7 @@
   const DEFAULT_SETTINGS = {
     adblockEnabled: true,
     hideAntiAdblock: true,
+    safariBgPlay: true,
     speed: 1.0,
     rememberSpeed: true,
     logoEnabled: true,
@@ -17,6 +18,7 @@
     headerBadge: document.getElementById('headerBadge'),
     adblockEnabled: document.getElementById('adblockEnabled'),
     hideAntiAdblock: document.getElementById('hideAntiAdblock'),
+    safariBgPlay: document.getElementById('safariBgPlay'),
     tabBlockedCount: document.getElementById('tabBlockedCount'),
     totalBlockedCount: document.getElementById('totalBlockedCount'),
     speedBadge: document.getElementById('speedBadge'),
@@ -119,6 +121,7 @@
     const cfg = { ...DEFAULT_SETTINGS, ...settings };
     els.adblockEnabled.checked = Boolean(cfg.adblockEnabled);
     els.hideAntiAdblock.checked = Boolean(cfg.hideAntiAdblock);
+    els.safariBgPlay.checked = Boolean(cfg.safariBgPlay);
     els.rememberSpeed.checked = Boolean(cfg.rememberSpeed);
     els.logoEnabled.checked = Boolean(cfg.logoEnabled);
     els.hideCountryCode.checked = Boolean(cfg.hideCountryCode);
@@ -144,6 +147,10 @@
 
     els.hideAntiAdblock.addEventListener('change', () => {
       chrome.storage.sync.set({ hideAntiAdblock: els.hideAntiAdblock.checked });
+    });
+
+    els.safariBgPlay.addEventListener('change', () => {
+      chrome.storage.sync.set({ safariBgPlay: els.safariBgPlay.checked });
     });
 
     els.rememberSpeed.addEventListener('change', () => {
