@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      1.9.1
-// @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x & PiP nổi bật ngay dưới video, bấm logo Premium về trang chủ giữ PiP, phát tắt màn hình Safari và tự động báo cập nhật từ GitHub.
+// @version      2.0.0
+// @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x & PiP nổi bật ngay dưới video, vuốt video xuống hoặc bấm logo Premium để thu nhỏ PiP và về Trang chủ, phát tắt màn hình Safari và báo cập nhật tức thì từ GitHub.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
 // @match        https://m.youtube.com/*
@@ -16,7 +16,9 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '1.9.1';
+  const SCRIPT_VERSION = '2.0.0';
+  const UPDATE_COMMITS_API_URL =
+    'https://api.github.com/repos/Huynguyen382/adsBlockYoutube/commits/feat/safari-background-play';
   const UPDATE_RAW_URL =
     'https://raw.githubusercontent.com/Huynguyen382/adsBlockYoutube/feat/safari-background-play/safari/youtube-premium-shield.user.js';
   const UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
@@ -176,7 +178,6 @@
   let pipProtectionReleasedForNewVideo = 0;
   let protectedPipVideo = null;
   let protectedWatchVideoId = '';
-  const keptHiddenAncestors = new Set();
 
   function getWatchVideoId(href) {
     try {
@@ -206,12 +207,6 @@
     );
   }
 
-  function isHomeOrTransitionPipProtected() {
-    if (!protectedPipVideo || !isPipProtectedNow(protectedPipVideo)) return false;
-    const isNonWatch = !/^\/watch/.test(window.location.pathname || '');
-    return isNonWatch || (Date.now() - lastHomePipNavTime < 15000);
-  }
-
   function syncPipHomeOverlayClass() {
     const html = document.documentElement;
     if (!html) return;
@@ -227,12 +222,6 @@
     if (protectedPipVideo && protectedPipVideo.classList) {
       protectedPipVideo.classList.remove('ytp-safari-pip-video');
     }
-    keptHiddenAncestors.forEach((el) => {
-      try {
-        if (el && el.classList) el.classList.remove('ytp-safari-pip-hidden-ancestor');
-      } catch (e) {}
-    });
-    keptHiddenAncestors.clear();
     protectedPipVideo = null;
     protectedWatchVideoId = '';
     lastHomePipNavTime = 0;
@@ -244,7 +233,7 @@
   // =========================================================
   // 0b. Automatic GitHub Update Checker & In-App Notification Popup
   // =========================================================
-  function showUpdateNotificationPopup(remoteVersion) {
+  function showUpdateNotificationPopup(remoteVersion, directInstallUrl) {
     const old = document.getElementById('ytp-safari-update-popup');
     if (old) old.remove();
 
@@ -261,7 +250,7 @@
 
     const sub = document.createElement('div');
     sub.className = 'ytp-upd-sub';
-    sub.textContent = `Bản hiện tại v${SCRIPT_VERSION} • Chạm "Cập nhật" để cài bản mới nhất từ GitHub`;
+    sub.textContent = `Bản hiện tại v${SCRIPT_VERSION} • Chạm "Cập nhật ngay" để cài bản mới nhất từ GitHub`;
     textCol.appendChild(sub);
 
     const btnRow = document.createElement('div');
@@ -278,7 +267,7 @@
       meta.dismissedVersion = remoteVersion;
       saveUpdateMeta(meta);
       popup.remove();
-      window.location.href = `${UPDATE_RAW_URL}?v=${encodeURIComponent(remoteVersion)}`;
+      window.location.href = directInstallUrl || `${UPDATE_RAW_URL}?v=${encodeURIComponent(remoteVersion)}`;
     });
 
     const laterBtn = document.createElement('button');
@@ -302,31 +291,47 @@
     (document.body || document.documentElement).appendChild(popup);
   }
 
+  async function resolveUncachedRawUrl(now) {
+    try {
+      const apiResp = await origFetch(`${UPDATE_COMMITS_API_URL}?t=${now}`, { cache: 'no-store' });
+      if (apiResp && apiResp.ok) {
+        const data = await apiResp.json();
+        const sha = data && typeof data.sha === 'string' && /^[0-9a-f]{7,40}$/i.test(data.sha) ? data.sha : '';
+        if (sha) {
+          return `https://raw.githubusercontent.com/Huynguyen382/adsBlockYoutube/${sha}/safari/youtube-premium-shield.user.js`;
+        }
+      }
+    } catch (e) {}
+    return `${UPDATE_RAW_URL}?t=${now}`;
+  }
+
   async function checkForGitHubUpdate(forceManual) {
     if (!origFetch) return { status: 'unsupported' };
     const meta = loadUpdateMeta();
     const now = Date.now();
     if (!forceManual && meta.lastCheckedAt && (now - meta.lastCheckedAt < UPDATE_CHECK_INTERVAL_MS)) {
       if (meta.latestVersion && compareVersions(meta.latestVersion, SCRIPT_VERSION) > 0 && meta.dismissedVersion !== meta.latestVersion) {
-        showUpdateNotificationPopup(meta.latestVersion);
+        showUpdateNotificationPopup(meta.latestVersion, meta.latestUrl || '');
       }
       return { status: 'cached', latestVersion: meta.latestVersion || SCRIPT_VERSION };
     }
 
     try {
-      const resp = await origFetch(`${UPDATE_RAW_URL}?t=${now}`, { cache: 'no-store' });
+      const fetchUrl = await resolveUncachedRawUrl(now);
+      const resp = await origFetch(fetchUrl, { cache: 'no-store' });
       if (!resp || !resp.ok) return { status: 'error' };
       const text = await resp.text();
       const remoteVersion = extractRemoteVersion(text);
       meta.lastCheckedAt = now;
       if (remoteVersion) {
         meta.latestVersion = remoteVersion;
+        meta.latestUrl = fetchUrl;
       }
       saveUpdateMeta(meta);
 
       if (remoteVersion && compareVersions(remoteVersion, SCRIPT_VERSION) > 0) {
         if (forceManual || meta.dismissedVersion !== remoteVersion) {
-          showUpdateNotificationPopup(remoteVersion);
+          showUpdateNotificationPopup(remoteVersion, fetchUrl);
         }
         return { status: 'update-available', latestVersion: remoteVersion };
       }
@@ -463,43 +468,9 @@
       }
     } catch (e) {}
 
-    // Protect an active PiP <video> WITHOUT ever detaching it from the DOM
-    // (detaching/reparenting via appendChild fires WebKit HTMLVideoElement::removedFromAncestor and kills PiP!)
-    const origRemoveChild = typeof Node !== 'undefined' && Node.prototype && Node.prototype.removeChild;
-    if (typeof origRemoveChild === 'function') {
-      try {
-        Node.prototype.removeChild = function (child) {
-          if (protectedPipVideo && isPipProtectedNow(protectedPipVideo) && child && (child === protectedPipVideo || (child.contains && child.contains(protectedPipVideo)))) {
-            if (child !== protectedPipVideo && child.classList) {
-              child.classList.add('ytp-safari-pip-hidden-ancestor');
-              keptHiddenAncestors.add(child);
-            }
-            syncPipHomeOverlayClass();
-            return child;
-          }
-          return origRemoveChild.call(this, child);
-        };
-      } catch (e) {}
-    }
-
-    const origElemRemove = typeof Element !== 'undefined' && Element.prototype && Element.prototype.remove;
-    if (typeof origElemRemove === 'function') {
-      try {
-        Element.prototype.remove = function () {
-          if (protectedPipVideo && isPipProtectedNow(protectedPipVideo) && (this === protectedPipVideo || (this.contains && this.contains(protectedPipVideo)))) {
-            if (this !== protectedPipVideo && this.classList) {
-              this.classList.add('ytp-safari-pip-hidden-ancestor');
-              keptHiddenAncestors.add(this);
-            }
-            syncPipHomeOverlayClass();
-            return;
-          }
-          return origElemRemove.call(this);
-        };
-      } catch (e) {}
-    }
-
-    // Protect MediaSource / ManagedMediaSource (iOS 17+) & SourceBuffer & Blob URL from teardown during PiP Home nav
+    // Protect active PiP video's blob URL from being revoked during SPA Home navigation
+    // (NOTE: never block Node.removeChild or MediaSource.removeSourceBuffer, as YouTube's
+    // while-loops over firstChild / sourceBuffers.length would spin forever and freeze the page!)
     try {
       if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
         const origRevokeObjectURL = URL.revokeObjectURL.bind(URL);
@@ -509,51 +480,6 @@
           }
           return origRevokeObjectURL(url);
         };
-      }
-      [typeof MediaSource !== 'undefined' ? MediaSource : null, typeof ManagedMediaSource !== 'undefined' ? ManagedMediaSource : null].forEach((MS) => {
-        if (!MS || !MS.prototype) return;
-        if (typeof MS.prototype.endOfStream === 'function') {
-          const origEnd = MS.prototype.endOfStream;
-          MS.prototype.endOfStream = function () {
-            if (isHomeOrTransitionPipProtected() && protectedPipVideo && !protectedPipVideo.ended) {
-              const dur = protectedPipVideo.duration;
-              const cur = protectedPipVideo.currentTime || 0;
-              if (!Number.isFinite(dur) || cur < dur - 2) {
-                return;
-              }
-            }
-            return origEnd.apply(this, arguments);
-          };
-        }
-        if (typeof MS.prototype.removeSourceBuffer === 'function') {
-          const origRemoveSB = MS.prototype.removeSourceBuffer;
-          MS.prototype.removeSourceBuffer = function () {
-            if (isHomeOrTransitionPipProtected()) return;
-            return origRemoveSB.apply(this, arguments);
-          };
-        }
-      });
-      if (typeof SourceBuffer !== 'undefined' && SourceBuffer.prototype) {
-        if (typeof SourceBuffer.prototype.abort === 'function') {
-          const origAbort = SourceBuffer.prototype.abort;
-          SourceBuffer.prototype.abort = function () {
-            if (isHomeOrTransitionPipProtected()) return;
-            return origAbort.apply(this, arguments);
-          };
-        }
-        if (typeof SourceBuffer.prototype.remove === 'function') {
-          const origSbRemove = SourceBuffer.prototype.remove;
-          SourceBuffer.prototype.remove = function (start, end) {
-            if (isHomeOrTransitionPipProtected() && protectedPipVideo) {
-              const cur = protectedPipVideo.currentTime || 0;
-              // Allow normal past-segment eviction (end < cur - 1); block player teardown wipes covering current/future time
-              if (!Number.isFinite(end) || end >= cur - 1) {
-                return;
-              }
-            }
-            return origSbRemove.apply(this, arguments);
-          };
-        }
       }
     } catch (e) {}
 
@@ -1407,21 +1333,8 @@
     }, 1450);
   }
 
-  let globalLogoClickDelegated = false;
-  let lastLogoTapHandledAt = 0;
-
-  function handleLogoHomeTap(evt) {
-    const target = evt && evt.target;
-    if (!target || typeof target.closest !== 'function') return;
-    const logoHit = target.closest(
-      '.ytp-safari-premium-svg, .ytp-safari-logo-host, ytm-home-logo, button.mobile-topbar-header-endpoint, a.mobile-topbar-header-endpoint, ytd-topbar-logo-renderer a#logo'
-    );
-    if (!logoHit) return;
-
+  function triggerPipAndNavigateHome(fromSwipeGesture) {
     const tapTime = Date.now();
-    if (tapTime - lastLogoTapHandledAt < 300) return;
-    lastLogoTapHandledAt = tapTime;
-
     const beforeHref = window.location.href;
     const beforePath = window.location.pathname || '';
     const isWatch = /\/(?:watch|shorts)/.test(beforePath);
@@ -1439,8 +1352,27 @@
     }
 
     if (beforePath !== '/') {
-      setTimeout(() => ensureNavigateHomeAfterLogoTap(beforeHref, tapTime), 350);
+      const delayMs = fromSwipeGesture ? 120 : 350;
+      setTimeout(() => ensureNavigateHomeAfterLogoTap(beforeHref, tapTime), delayMs);
     }
+  }
+
+  let globalLogoClickDelegated = false;
+  let lastLogoTapHandledAt = 0;
+
+  function handleLogoHomeTap(evt) {
+    const target = evt && evt.target;
+    if (!target || typeof target.closest !== 'function') return;
+    const logoHit = target.closest(
+      '.ytp-safari-premium-svg, .ytp-safari-logo-host, ytm-home-logo, button.mobile-topbar-header-endpoint, a.mobile-topbar-header-endpoint, ytd-topbar-logo-renderer a#logo'
+    );
+    if (!logoHit) return;
+
+    const tapTime = Date.now();
+    if (tapTime - lastLogoTapHandledAt < 300) return;
+    lastLogoTapHandledAt = tapTime;
+
+    triggerPipAndNavigateHome(false);
   }
 
   function bindLogoHomeWithPip(host) {
@@ -1453,6 +1385,142 @@
     if (host.dataset.ytpHomePipBound === '1') return;
     host.dataset.ytpHomePipBound = '1';
     host.addEventListener('click', handleLogoHomeTap, true);
+  }
+
+  // Swipe DOWN on video player -> enter iOS PiP synchronously in touchend + navigate SPA Home
+  let swipeDownBound = false;
+  function initVideoSwipeDownToPipHome() {
+    if (swipeDownBound) return;
+    swipeDownBound = true;
+
+    let tracking = false;
+    let isDraggingDown = false;
+    let startX = 0;
+    let startY = 0;
+    let startTime = 0;
+    let lastDx = 0;
+    let lastDy = 0;
+
+    function getSwipeHintEl() {
+      let el = document.getElementById('ytp-safari-swipe-hint');
+      if (!el && document.body) {
+        el = document.createElement('div');
+        el.id = 'ytp-safari-swipe-hint';
+        el.textContent = '↓ Thả để thu nhỏ PiP & về Trang chủ';
+        document.body.appendChild(el);
+      }
+      return el;
+    }
+
+    function hideSwipeHint() {
+      const el = document.getElementById('ytp-safari-swipe-hint');
+      if (el) {
+        el.style.display = 'none';
+        el.style.opacity = '0';
+      }
+    }
+
+    function isInsidePlayerForSwipe(target) {
+      if (!target || typeof target.closest !== 'function') return false;
+      if (
+        target.closest(
+          '.ytp-progress-bar-container, .player-controls-bottom, [role="slider"], input, button, #ytp-safari-watch-bar, #ytp-safari-sheet-backdrop'
+        )
+      ) {
+        return false;
+      }
+      return Boolean(target.closest('#player-container-id, #player, #movie_player, .html5-video-player'));
+    }
+
+    document.addEventListener(
+      'touchstart',
+      (evt) => {
+        tracking = false;
+        isDraggingDown = false;
+        lastDx = 0;
+        lastDy = 0;
+        if (!/^\/watch/.test(window.location.pathname || '')) return;
+        if (!evt.touches || evt.touches.length !== 1) return;
+        if (document.fullscreenElement || document.webkitFullscreenElement) return;
+        const v = getActiveVideo();
+        if (!v || v.webkitPresentationMode === 'fullscreen') return;
+        if (!isInsidePlayerForSwipe(evt.target)) return;
+
+        tracking = true;
+        startX = evt.touches[0].clientX;
+        startY = evt.touches[0].clientY;
+        startTime = Date.now();
+      },
+      { passive: true, capture: true }
+    );
+
+    document.addEventListener(
+      'touchmove',
+      (evt) => {
+        if (!tracking || !evt.touches || evt.touches.length !== 1) return;
+        const dx = evt.touches[0].clientX - startX;
+        const dy = evt.touches[0].clientY - startY;
+        lastDx = dx;
+        lastDy = dy;
+
+        if (!isDraggingDown) {
+          if (dy < -12 || Math.abs(dx) > 36) {
+            tracking = false;
+            hideSwipeHint();
+            return;
+          }
+          if (dy > 22 && dy > Math.abs(dx) * 1.45) {
+            isDraggingDown = true;
+          }
+        }
+
+        if (isDraggingDown) {
+          // Prevent iOS Safari Pull-to-Refresh reload while swiping down on the video player
+          if ((window.scrollY || 0) <= 5 && evt.cancelable) {
+            evt.preventDefault();
+          }
+          const hint = getSwipeHintEl();
+          if (hint) {
+            const progress = Math.min(1, Math.max(0.25, dy / 70));
+            hint.style.display = 'block';
+            hint.style.opacity = String(progress);
+            hint.textContent = dy >= 65 ? '↓ Thả ngay → PiP & Trang chủ' : '↓ Vuốt xuống để thu nhỏ PiP';
+          }
+        }
+      },
+      { passive: false, capture: true }
+    );
+
+    document.addEventListener(
+      'touchend',
+      () => {
+        const shouldTrigger =
+          tracking &&
+          isDraggingDown &&
+          lastDy >= 65 &&
+          Math.abs(lastDx) < lastDy * 0.75 &&
+          Date.now() - startTime < 1200;
+
+        tracking = false;
+        isDraggingDown = false;
+        hideSwipeHint();
+
+        if (shouldTrigger) {
+          triggerPipAndNavigateHome(true);
+        }
+      },
+      { passive: true, capture: true }
+    );
+
+    document.addEventListener(
+      'touchcancel',
+      () => {
+        tracking = false;
+        isDraggingDown = false;
+        hideSwipeHint();
+      },
+      { passive: true, capture: true }
+    );
   }
 
   function applyPremiumLogo() {
@@ -1722,13 +1790,13 @@
   }
 
   const injectStyle = () => {
-    ['ytp-shield-safari-css', 'ytp-shield-safari-css-v18'].forEach((oldId) => {
+    ['ytp-shield-safari-css', 'ytp-shield-safari-css-v18', 'ytp-shield-safari-css-v19'].forEach((oldId) => {
       const old = document.getElementById(oldId);
       if (old) old.remove();
     });
-    if (document.getElementById('ytp-shield-safari-css-v19')) return;
+    if (document.getElementById('ytp-shield-safari-css-v20')) return;
     const style = document.createElement('style');
-    style.id = 'ytp-shield-safari-css-v19';
+    style.id = 'ytp-shield-safari-css-v20';
     style.textContent = [
       // Hide ads + all in-page "Open in YouTube App" banners/dialogs/buttons
       'ytd-ad-slot-renderer, ytm-promoted-sparkles-web-renderer, ytm-promoted-video-renderer,',
@@ -1738,12 +1806,15 @@
       '.open-app-button, a[href^="vnd.youtube"], a[href^="intent://"], a[href*="applinks"],',
       '#player-ads, #masthead-ad, .ad-showing .ytp-ad-overlay-container { display: none !important; }',
 
-      // Keep active PiP <video> rendered (NEVER display:none and NEVER detached!) while browsing Home
-      '.ytp-safari-pip-hidden-ancestor { position: fixed !important; top: 0 !important; left: 0 !important; width: 2px !important; height: 2px !important; opacity: 0.01 !important; pointer-events: none !important; overflow: hidden !important; z-index: -1 !important; display: block !important; visibility: visible !important; }',
+      // Keep active PiP <video> rendered (overrides #player[hidden] { display: none }) while browsing Home
       'html.ytp-safari-pip-home-active #player-container-id, html.ytp-safari-pip-home-active .player-container,',
-      'html.ytp-safari-pip-home-active #player, html.ytp-safari-pip-home-active #movie_player,',
-      'html.ytp-safari-pip-home-active .html5-video-container, html.ytp-safari-pip-home-active video.ytp-safari-pip-video { display: block !important; visibility: visible !important; }',
+      'html.ytp-safari-pip-home-active #player, html.ytp-safari-pip-home-active #player[hidden],',
+      'html.ytp-safari-pip-home-active #movie_player, html.ytp-safari-pip-home-active .html5-video-container,',
+      'html.ytp-safari-pip-home-active video.ytp-safari-pip-video { display: block !important; visibility: visible !important; }',
       'html.ytp-safari-pip-home-active #player-container-id { position: fixed !important; top: 0 !important; left: 0 !important; width: 2px !important; height: 2px !important; opacity: 0.01 !important; pointer-events: none !important; overflow: hidden !important; z-index: -1 !important; }',
+
+      // Swipe-down gesture hint pill over the video player
+      '#ytp-safari-swipe-hint { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 2147483645; display: none; opacity: 0; background: rgba(10,132,255,0.94); color: #FFFFFF; border-radius: 20px; padding: 8px 16px; font: 800 13px -apple-system, sans-serif; box-shadow: 0 6px 20px rgba(0,0,0,0.45); pointer-events: none; white-space: nowrap; }',
 
       // Single crisp Premium logo (reliable touch target on iOS Safari)
       '.ytp-safari-orig-logo-hidden { display: none !important; }',
@@ -1788,6 +1859,7 @@
     injectStyle();
     applyPremiumLogo();
     ensureInlineControls();
+    initVideoSwipeDownToPipHome();
     [300, 1000, 2500].forEach((ms) => {
       setTimeout(() => {
         removeSmartAppBannerMeta();
