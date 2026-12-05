@@ -629,11 +629,16 @@
   }
 
   function updateInjectedSpeedUi() {
+    const speedLabel = formatSpeed(config.speed);
+    document.querySelectorAll('.ytp-android-video-speed-btn').forEach((btn) => {
+      if (btn.textContent !== speedLabel) btn.textContent = speedLabel;
+      btn.classList.toggle('is-fast', Math.abs(config.speed - 1.0) >= 0.01);
+    });
+
     document.querySelectorAll('.ytp-android-speed-widget').forEach((w) => {
       const readout = w.querySelector('.ytp-android-speed-readout');
       if (readout) {
-        const next = formatSpeed(config.speed);
-        if (readout.textContent !== next) readout.textContent = next;
+        if (readout.textContent !== speedLabel) readout.textContent = speedLabel;
       }
       const slider = w.querySelector('.ytp-android-range');
       if (slider) {
@@ -654,7 +659,7 @@
       if (!SPEED_LABEL_REGEX.test(text)) return;
       const valueEl = item.querySelector('.ytp-menuitem-content, .yt-core-attributed-string--link-inherit-color, .menu-item-subtitle, [class*="subtitle"], [class*="secondary"]');
       if (valueEl && !valueEl.closest('.ytp-android-speed-widget')) {
-        const expected = Math.abs(config.speed - 1.0) < 0.01 ? 'Chuẩn' : formatSpeed(config.speed);
+        const expected = Math.abs(config.speed - 1.0) < 0.01 ? 'Chuẩn' : speedLabel;
         if (valueEl.textContent !== expected) {
           valueEl.textContent = expected;
         }
@@ -817,36 +822,200 @@
     updateInjectedSpeedUi();
   }
 
-  // Inject subtle minimize (⌄) button in top-left of mobile player so user can collapse video & search anytime
+  // =========================================================
+  // 6b. In-Video Native Speed Button + Translucent Speed Modal
+  // =========================================================
+  let overlayHideTimer = null;
+  let speedModalOpen = false;
+  const hookedPlayerContainers = new WeakSet();
+
+  function openInVideoSpeedModal() {
+    closeInVideoSpeedModal();
+    speedModalOpen = true;
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'ytp-android-speed-modal';
+    backdrop.className = 'ytp-android-speed-modal';
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeInVideoSpeedModal();
+    });
+
+    const card = document.createElement('div');
+    card.className = 'ytp-android-speed-card';
+    card.addEventListener('click', (e) => e.stopPropagation());
+
+    const topBar = document.createElement('div');
+    topBar.className = 'ytp-android-speed-card-top';
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'ytp-android-speed-close';
+    closeBtn.textContent = '✕';
+    closeBtn.addEventListener('click', closeInVideoSpeedModal);
+
+    topBar.appendChild(closeBtn);
+    card.appendChild(topBar);
+    card.appendChild(buildUnifiedSpeedWidget());
+
+    const footer = document.createElement('div');
+    footer.className = 'ytp-android-speed-footer';
+
+    const makeFootBtn = (txt, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ytp-android-foot-btn';
+      b.textContent = txt;
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeInVideoSpeedModal();
+        fn();
+      });
+      return b;
+    };
+
+    footer.appendChild(makeFootBtn('⌄ Thu nhỏ', () => {
+      if (window.AndroidBridge?.enterMiniplayer) window.AndroidBridge.enterMiniplayer(false);
+    }));
+    footer.appendChild(makeFootBtn('⧉ PiP', () => {
+      if (window.AndroidBridge?.enterSystemPip) window.AndroidBridge.enterSystemPip();
+    }));
+    footer.appendChild(makeFootBtn('🛡 Cài đặt', () => {
+      if (window.AndroidBridge?.openNativeSettings) window.AndroidBridge.openNativeSettings();
+    }));
+
+    card.appendChild(footer);
+    backdrop.appendChild(card);
+
+    // Mount inside fullscreen player if active so it works in fullscreen landscape too
+    const mountParent = document.fullscreenElement || document.body || document.documentElement;
+    mountParent.appendChild(backdrop);
+    updateInjectedSpeedUi();
+  }
+
+  function closeInVideoSpeedModal() {
+    speedModalOpen = false;
+    const modal = document.getElementById('ytp-android-speed-modal');
+    if (modal) modal.remove();
+  }
+
+  function showInVideoOverlayTemporarily() {
+    const bar = document.getElementById('ytp-android-video-bar');
+    if (!bar) return;
+    bar.classList.add('is-visible');
+    if (overlayHideTimer) clearTimeout(overlayHideTimer);
+    overlayHideTimer = setTimeout(() => {
+      if (!speedModalOpen) {
+        bar.classList.remove('is-visible');
+      }
+    }, 3500);
+  }
+
+  // Embed both Minimize (⌄) and Speed (1x..4x) controls directly onto the video player (auto-hides while watching!)
   function injectMiniplayerButton() {
-    const isWatch = window.location.pathname === '/watch' || window.location.href.includes('/watch?');
-    const existing = document.getElementById('ytp-android-mini-btn');
+    const isWatch = window.location.pathname === '/watch' || window.location.href.includes('/watch?') || window.location.pathname.startsWith('/shorts/');
+    const existingBar = document.getElementById('ytp-android-video-bar');
+    const existingInlineSpeed = document.getElementById('ytp-android-inline-speed-btn');
+
     if (!isWatch || document.documentElement.classList.contains('ytp-android-video-only')) {
-      if (existing) existing.remove();
+      if (existingBar) existingBar.remove();
+      if (existingInlineSpeed) existingInlineSpeed.remove();
+      closeInVideoSpeedModal();
       return;
     }
 
-    const host =
+    // 1. If native mobile player top controls bar exists, inject speed button right next to ⚙ inside it!
+    const nativeTopControls =
       document.querySelector('#player-control-overlay .player-controls-top') ||
       document.querySelector('.player-controls-top') ||
-      document.querySelector('#movie_player .ytp-chrome-top');
-    if (!host) return;
-    if (host.querySelector('#ytp-android-mini-btn')) return;
+      document.querySelector('#movie_player .ytp-chrome-top-buttons');
 
-    const btn = document.createElement('button');
-    btn.id = 'ytp-android-mini-btn';
-    btn.type = 'button';
-    btn.className = 'ytp-android-mini-btn';
-    btn.setAttribute('aria-label', 'Thu nhỏ video để tìm kiếm');
-    btn.textContent = '⌄';
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      e.preventDefault();
-      if (window.AndroidBridge?.enterMiniplayer) {
-        window.AndroidBridge.enterMiniplayer(false);
+    if (nativeTopControls) {
+      if (!nativeTopControls.querySelector('#ytp-android-mini-btn') && !window.location.pathname.startsWith('/shorts/')) {
+        const miniBtn = document.createElement('button');
+        miniBtn.id = 'ytp-android-mini-btn';
+        miniBtn.type = 'button';
+        miniBtn.className = 'ytp-android-mini-btn';
+        miniBtn.setAttribute('aria-label', 'Thu nhỏ video để tìm kiếm');
+        miniBtn.textContent = '⌄';
+        miniBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          if (window.AndroidBridge?.enterMiniplayer) window.AndroidBridge.enterMiniplayer(false);
+        });
+        nativeTopControls.insertBefore(miniBtn, nativeTopControls.firstChild);
       }
-    });
-    host.insertBefore(btn, host.firstChild);
+
+      if (!nativeTopControls.querySelector('#ytp-android-inline-speed-btn')) {
+        const speedBtn = document.createElement('button');
+        speedBtn.id = 'ytp-android-inline-speed-btn';
+        speedBtn.type = 'button';
+        speedBtn.className = 'ytp-android-video-speed-btn';
+        speedBtn.setAttribute('aria-label', 'Tốc độ phát video');
+        speedBtn.textContent = formatSpeed(config.speed);
+        speedBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          openInVideoSpeedModal();
+        });
+        nativeTopControls.appendChild(speedBtn);
+      }
+      if (existingBar) existingBar.remove();
+      updateInjectedSpeedUi();
+      return;
+    }
+
+    // 2. Universal fallback: attach auto-hiding in-video overlay directly inside #player-container-id / #movie_player
+    const playerHost =
+      document.getElementById('player-container-id') ||
+      document.getElementById('movie_player') ||
+      getActiveVideo()?.parentElement;
+    if (!playerHost) return;
+
+    if (!hookedPlayerContainers.has(playerHost)) {
+      hookedPlayerContainers.add(playerHost);
+      playerHost.addEventListener('touchstart', showInVideoOverlayTemporarily, { passive: true });
+      playerHost.addEventListener('click', showInVideoOverlayTemporarily, true);
+    }
+
+    if (!playerHost.querySelector('#ytp-android-video-bar')) {
+      const bar = document.createElement('div');
+      bar.id = 'ytp-android-video-bar';
+      bar.className = 'ytp-android-video-bar is-visible';
+
+      if (!window.location.pathname.startsWith('/shorts/')) {
+        const miniBtn = document.createElement('button');
+        miniBtn.type = 'button';
+        miniBtn.className = 'ytp-android-mini-btn';
+        miniBtn.setAttribute('aria-label', 'Thu nhỏ video để tìm kiếm');
+        miniBtn.textContent = '⌄';
+        miniBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          if (window.AndroidBridge?.enterMiniplayer) window.AndroidBridge.enterMiniplayer(false);
+        });
+        bar.appendChild(miniBtn);
+      }
+
+      const spacer = document.createElement('span');
+      spacer.className = 'ytp-android-bar-spacer';
+      bar.appendChild(spacer);
+
+      const speedBtn = document.createElement('button');
+      speedBtn.type = 'button';
+      speedBtn.className = 'ytp-android-video-speed-btn';
+      speedBtn.setAttribute('aria-label', 'Tốc độ phát video');
+      speedBtn.textContent = formatSpeed(config.speed);
+      speedBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        openInVideoSpeedModal();
+      });
+      bar.appendChild(speedBtn);
+
+      playerHost.appendChild(bar);
+      showInVideoOverlayTemporarily();
+    }
+    updateInjectedSpeedUi();
   }
 
   // Trigger quick check when user taps player Settings gear, menu items, OR Search icon while watching
@@ -1033,9 +1202,21 @@
       '.ytp-android-menu-text { display: flex; flex-direction: column; gap: 2px; }',
       '.ytp-android-menu-title { font-size: 14px; font-weight: 600; color: #ffffff; }',
       '.ytp-android-menu-sub { font-size: 11px; color: #aaaaaa; }',
-      '.ytp-android-mini-btn { width: 38px; height: 38px; border-radius: 50%; border: none; background: rgba(0,0,0,0.45); color: #ffffff; font-size: 24px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; margin-right: 6px; padding-bottom: 6px; }',
+      '.ytp-android-mini-btn { width: 38px; height: 38px; border-radius: 50%; border: none; background: rgba(0,0,0,0.45); color: #ffffff; font-size: 24px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; margin-right: 6px; padding-bottom: 6px; pointer-events: auto; }',
+      '.ytp-android-video-speed-btn { height: 30px; min-width: 44px; padding: 0 11px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.28); background: rgba(15,15,15,0.68); color: #ffffff; font-family: Roboto, Arial, sans-serif; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; margin: 4px 6px; pointer-events: auto; }',
+      '.ytp-android-video-speed-btn.is-fast { background: rgba(255,0,0,0.88); border-color: rgba(255,255,255,0.45); }',
+      '.ytp-android-video-bar { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; align-items: center; z-index: 9990; pointer-events: none; opacity: 0; transition: opacity 0.2s ease; }',
+      '.ytp-android-video-bar.is-visible { opacity: 1; }',
+      '.ytp-android-video-bar:not(.is-visible) button { pointer-events: none; }',
+      '.ytp-android-bar-spacer { flex: 1; }',
+      '.ytp-android-speed-modal { position: fixed; inset: 0; background: rgba(0,0,0,0.58); z-index: 2147483646; display: flex; align-items: flex-end; justify-content: center; padding: 12px; box-sizing: border-box; }',
+      '.ytp-android-speed-card { width: 100%; max-width: 420px; border-radius: 18px; background: rgba(24,24,24,0.96); border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 12px 32px rgba(0,0,0,0.6); overflow: hidden; }',
+      '.ytp-android-speed-card-top { display: flex; justify-content: flex-end; padding: 8px 10px 0 10px; }',
+      '.ytp-android-speed-close { width: 30px; height: 30px; border-radius: 50%; border: none; background: rgba(255,255,255,0.12); color: #ffffff; font-size: 14px; font-weight: 700; }',
+      '.ytp-android-speed-footer { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 0 16px 16px 16px; }',
+      '.ytp-android-foot-btn { height: 34px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.08); color: #f1f1f1; font-size: 12px; font-weight: 600; }',
       'html.ytp-android-video-only, html.ytp-android-video-only body { overflow: hidden !important; background: #000000 !important; }',
-      'html.ytp-android-video-only ytm-mobile-topbar-renderer, html.ytp-android-video-only ytd-masthead, html.ytp-android-video-only ytm-watch-metadata, html.ytp-android-video-only ytm-item-section-renderer, html.ytp-android-video-only ytm-pivot-bar-renderer, html.ytp-android-video-only #player-control-overlay, html.ytp-android-video-only .player-controls-overlay, html.ytp-android-video-only .ytp-chrome-top, html.ytp-android-video-only .ytp-chrome-bottom, html.ytp-android-video-only .ytp-android-mini-btn { display: none !important; }',
+      'html.ytp-android-video-only ytm-mobile-topbar-renderer, html.ytp-android-video-only ytd-masthead, html.ytp-android-video-only ytm-watch-metadata, html.ytp-android-video-only ytm-item-section-renderer, html.ytp-android-video-only ytm-pivot-bar-renderer, html.ytp-android-video-only #player-control-overlay, html.ytp-android-video-only .player-controls-overlay, html.ytp-android-video-only .ytp-chrome-top, html.ytp-android-video-only .ytp-chrome-bottom, html.ytp-android-video-only .ytp-android-mini-btn, html.ytp-android-video-only .ytp-android-video-bar, html.ytp-android-video-only .ytp-android-video-speed-btn { display: none !important; }',
       'html.ytp-android-video-only #player-container-id, html.ytp-android-video-only #movie_player, html.ytp-android-video-only .html5-video-player, html.ytp-android-video-only .html5-video-container { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; margin: 0 !important; padding: 0 !important; z-index: 2147483647 !important; background: #000000 !important; }',
       'html.ytp-android-video-only video { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; object-fit: contain !important; background: #000000 !important; }'
     ].join('\n');
