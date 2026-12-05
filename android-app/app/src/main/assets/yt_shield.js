@@ -7,6 +7,14 @@
   // =========================================================
   // 1. Sync Config with Native AndroidBridge
   // =========================================================
+  const MIN_SPEED = 0.25;
+  const MAX_SPEED = 4.0;
+  const SPEED_STEP = 0.25;
+  const SPEED_PRESETS = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4];
+  const SPEED_LABEL_REGEX = /playback speed|tốc độ phát|tốc độ|velocidad|vitesse|geschwindigkeit|velocità|velocidade|再生速度|재생 속도|播放速度|скорость/i;
+  const OPEN_APP_PROMPT_REGEX = /mở ứng dụng|mở bằng ứng dụng|dùng ứng dụng youtube|xem trong ứng dụng|tiếp tục trong ứng dụng|open app|use the youtube app|switch to the youtube app|get the youtube app/i;
+  const DISMISS_APP_BTN_REGEX = /không phải bây giờ|ở lại|tiếp tục trên web|hủy|đóng|not now|stay on web|no thanks|cancel|dismiss|close/i;
+
   let config = {
     adblockEnabled: true,
     bgPlayEnabled: true,
@@ -18,7 +26,13 @@
   function clampSpeed(v) {
     const n = Number(v);
     if (!Number.isFinite(n)) return 1.0;
-    return Math.round(Math.min(4.0, Math.max(0.25, n)) * 100) / 100;
+    return Math.round(Math.min(MAX_SPEED, Math.max(MIN_SPEED, n)) * 100) / 100;
+  }
+
+  function formatSpeed(v) {
+    const clean = clampSpeed(v);
+    const str = Number.isInteger(clean) ? String(clean) : String(Number(clean.toFixed(2)));
+    return `${str}x`;
   }
 
   function loadInitialConfig() {
@@ -44,6 +58,14 @@
     try {
       if (window.AndroidBridge && typeof window.AndroidBridge.onAdBlocked === 'function') {
         window.AndroidBridge.onAdBlocked(Math.max(1, count | 0));
+      }
+    } catch (e) {}
+  }
+
+  function notifyNativeSpeedChanged(speed) {
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge.onSpeedChanged === 'function') {
+        window.AndroidBridge.onSpeedChanged(speed);
       }
     } catch (e) {}
   }
@@ -92,7 +114,7 @@
   });
 
   // =========================================================
-  // 3. Brave/uAssets-Style Zero-Stutter YouTube Ad Pruning
+  // 3. Brave/uAssets-Style Zero-Stutter YouTube Ad & Open-App Pruning
   // =========================================================
   const AD_KEYS = [
     'adPlacements',
@@ -100,7 +122,11 @@
     'adSlots',
     'adBreakHeartbeatParams',
     'adBreakParams',
-    'adSafetyReason'
+    'adSafetyReason',
+    'openAppPrompt',
+    'appPromoRenderer',
+    'mobileAppPromoRenderer',
+    'upsellDialogRenderer'
   ];
 
   const AD_RENDERERS = new Set([
@@ -120,7 +146,10 @@
     'actionCompanionAdRenderer',
     'brandVideoShelfRenderer',
     'brandVideoSingletonRenderer',
-    'playerLegacyDesktopWatchAdsRenderer'
+    'playerLegacyDesktopWatchAdsRenderer',
+    'appPromoRenderer',
+    'mobileAppPromoRenderer',
+    'upsellDialogRenderer'
   ]);
 
   const FEED_ARRAY_KEYS = new Set(['contents', 'items', 'results', 'continuationItems', 'engagementPanels']);
@@ -145,7 +174,7 @@
     'attestation'
   ]);
 
-  const AD_TEXT_REGEX = /adPlacements|playerAds|adSlots|adSlotRenderer|adClientParams|promotedSparkles|adBreakHeartbeatParams|adBreakParams|mealbarPromoRenderer|primetimePromoRenderer|displayAdRenderer|videoMastheadAdV3Renderer|inFeedAdLayoutRenderer|engagement-panel-ads/;
+  const AD_TEXT_REGEX = /adPlacements|playerAds|adSlots|adSlotRenderer|adClientParams|promotedSparkles|adBreakHeartbeatParams|adBreakParams|mealbarPromoRenderer|primetimePromoRenderer|displayAdRenderer|videoMastheadAdV3Renderer|inFeedAdLayoutRenderer|engagement-panel-ads|upsellDialogRenderer|appPromoRenderer|openAppPrompt/;
   const API_URL_REGEX = /(?:\/youtubei\/v1\/(?:player|next|get_watch|browse|search|reel\/reel_watch_sequence|navigation\/resolve_url)|\/watch\?|\/playlist\?)/;
 
   function isPlainObject(v) {
@@ -392,6 +421,15 @@
     } catch (e) {}
   }
 
+  function setSpeedFromUi(nextSpeed, persistNative = true) {
+    const clean = clampSpeed(nextSpeed);
+    config.speed = clean;
+    const video = getActiveVideo();
+    if (video) applySpeed(video);
+    updateInjectedSpeedUi();
+    if (persistNative) notifyNativeSpeedChanged(clean);
+  }
+
   function extractMediaMeta() {
     const rawTitle =
       document.querySelector('h2.slim-video-information-title')?.textContent?.trim() ||
@@ -468,7 +506,243 @@
   }
 
   // =========================================================
-  // 5. Cosmetic CSS & Mobile YouTube Premium Logo
+  // 5. Dismiss "Open in YouTube App" Prompts & Banners
+  // =========================================================
+  function dismissOpenAppPrompts() {
+    // Hide open-app links/buttons cleanly
+    document.querySelectorAll('a[href^="intent://"], a[href^="vnd.youtube://"], a[href*="play.google.com/store/apps/details?id=com.google.android.youtube"]').forEach((el) => {
+      const container = el.closest('ytm-open-app-button, ytm-mealbar-promo-renderer, ytm-upsell-dialog-renderer, .open-app-button, button-view-model');
+      if (container) {
+        container.classList.add('ytp-android-hidden');
+      } else {
+        el.classList.add('ytp-android-hidden');
+      }
+    });
+
+    // Dismiss modal / bottom-sheet prompts asking to open the native YouTube app
+    const dialogs = document.querySelectorAll('ytm-upsell-dialog-renderer, ytm-mealbar-promo-renderer, ytm-dialog-renderer, bottom-sheet-container, ytm-bottom-sheet-renderer');
+    dialogs.forEach((dlg) => {
+      if (dlg.classList.contains('ytp-android-hidden')) return;
+      const text = (dlg.textContent || '').trim();
+      if (!text || text.length > 500) return;
+      // Never touch player Settings or Playback Speed sheets
+      if (SPEED_LABEL_REGEX.test(text) || /chất lượng|quality|phụ đề|captions/i.test(text)) return;
+
+      if (OPEN_APP_PROMPT_REGEX.test(text)) {
+        const buttons = dlg.querySelectorAll('button, [role="button"]');
+        let clicked = false;
+        for (const btn of buttons) {
+          const btnText = (btn.textContent || btn.getAttribute('aria-label') || '').trim();
+          if (DISMISS_APP_BTN_REGEX.test(btnText)) {
+            btn.click();
+            clicked = true;
+            break;
+          }
+        }
+        if (!clicked) {
+          dlg.classList.add('ytp-android-hidden');
+        }
+      }
+    });
+  }
+
+  // =========================================================
+  // 6. Native Mobile Player Settings (⚙) -> 4x Unified Speed Slider
+  // =========================================================
+  function buildUnifiedSpeedWidget() {
+    const wrap = document.createElement('div');
+    wrap.className = 'ytp-android-speed-widget';
+    wrap.addEventListener('click', (e) => e.stopPropagation());
+
+    const title = document.createElement('div');
+    title.className = 'ytp-android-speed-title';
+    title.textContent = 'Tốc độ phát (tối đa 4x)';
+
+    const readout = document.createElement('div');
+    readout.className = 'ytp-android-speed-readout';
+    readout.textContent = formatSpeed(config.speed);
+
+    const row = document.createElement('div');
+    row.className = 'ytp-android-speed-row';
+
+    const decBtn = document.createElement('button');
+    decBtn.type = 'button';
+    decBtn.className = 'ytp-android-circle-btn';
+    decBtn.textContent = '−';
+    decBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setSpeedFromUi(config.speed - SPEED_STEP, true);
+    });
+
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.className = 'ytp-android-range';
+    slider.min = String(MIN_SPEED);
+    slider.max = String(MAX_SPEED);
+    slider.step = String(SPEED_STEP);
+    slider.value = String(config.speed);
+    slider.addEventListener('input', (e) => {
+      e.stopPropagation();
+      setSpeedFromUi(e.target.value, false);
+    });
+    slider.addEventListener('change', (e) => {
+      e.stopPropagation();
+      setSpeedFromUi(e.target.value, true);
+    });
+
+    const incBtn = document.createElement('button');
+    incBtn.type = 'button';
+    incBtn.className = 'ytp-android-circle-btn';
+    incBtn.textContent = '+';
+    incBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setSpeedFromUi(config.speed + SPEED_STEP, true);
+    });
+
+    row.appendChild(decBtn);
+    row.appendChild(slider);
+    row.appendChild(incBtn);
+
+    const chips = document.createElement('div');
+    chips.className = 'ytp-android-chips';
+    SPEED_PRESETS.forEach((sp) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'ytp-android-chip';
+      chip.dataset.speed = String(sp);
+      chip.textContent = formatSpeed(sp);
+      if (Math.abs(sp - config.speed) < 0.01) chip.classList.add('is-active');
+      chip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setSpeedFromUi(sp, true);
+      });
+      chips.appendChild(chip);
+    });
+
+    wrap.appendChild(title);
+    wrap.appendChild(readout);
+    wrap.appendChild(row);
+    wrap.appendChild(chips);
+    return wrap;
+  }
+
+  function updateInjectedSpeedUi() {
+    document.querySelectorAll('.ytp-android-speed-widget').forEach((w) => {
+      const readout = w.querySelector('.ytp-android-speed-readout');
+      if (readout) {
+        const next = formatSpeed(config.speed);
+        if (readout.textContent !== next) readout.textContent = next;
+      }
+      const slider = w.querySelector('.ytp-android-range');
+      if (slider) {
+        if (Number(slider.value) !== config.speed) slider.value = String(config.speed);
+        const pct = ((config.speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED)) * 100;
+        slider.style.setProperty('--ytp-pct', `${pct.toFixed(1)}%`);
+      }
+      w.querySelectorAll('.ytp-android-chip').forEach((chip) => {
+        const active = Math.abs(Number(chip.dataset.speed) - config.speed) < 0.01;
+        chip.classList.toggle('is-active', active);
+      });
+    });
+
+    // Also update speed label inside mobile Settings main menu rows
+    const menuItems = document.querySelectorAll('ytm-menu-item, yt-list-item-view-model, .menu-item-button, .ytp-menuitem');
+    menuItems.forEach((item) => {
+      const text = item.textContent || '';
+      if (!SPEED_LABEL_REGEX.test(text)) return;
+      const valueEl = item.querySelector('.ytp-menuitem-content, .yt-core-attributed-string--link-inherit-color, .menu-item-subtitle, [class*="subtitle"], [class*="secondary"]');
+      if (valueEl && !valueEl.closest('.ytp-android-speed-widget')) {
+        const expected = Math.abs(config.speed - 1.0) < 0.01 ? 'Chuẩn' : formatSpeed(config.speed);
+        if (valueEl.textContent !== expected) {
+          valueEl.textContent = expected;
+        }
+      }
+    });
+  }
+
+  function isMobileSpeedSheet(container) {
+    if (!container) return false;
+    const text = container.textContent || '';
+    if (!text) return false;
+    // Detect classic speed list (0.25x, 0.5x, 1.5x, 2x) OR modern YouTube mobile speed slider sheet
+    const hasNativeRadioMarks =
+      /0[.,]25/.test(text) && /0[.,]5/.test(text) && /1[.,]5/.test(text) && /\b2(?:[.,]0)?x?\b/.test(text);
+    const hasSpeedSlider = Boolean(
+      container.querySelector('input[type="range"]:not(.ytp-android-range), .ytp-speedslider, [class*="playback-rate-slider"], [class*="speed-slider"]')
+    );
+    const hasHeaderSpeed = Boolean(
+      container.querySelector('.ytp-panel-title, .bottom-sheet-title, h2, h3') &&
+      SPEED_LABEL_REGEX.test((container.querySelector('.ytp-panel-title, .bottom-sheet-title, h2, h3')?.textContent || ''))
+    );
+    return hasNativeRadioMarks || (hasSpeedSlider && (SPEED_LABEL_REGEX.test(text) || /chuẩn|normal/i.test(text))) || hasHeaderSpeed;
+  }
+
+  function enhancePlayerSettingsSpeedMenu() {
+    // Check both mobile bottom-sheets and desktop-like .ytp-settings-menu panels
+    const candidates = document.querySelectorAll(
+      'bottom-sheet-container .bottom-sheet-content, ytm-bottom-sheet-renderer .bottom-sheet-content, ytm-bottom-sheet-renderer, .ytp-settings-menu .ytp-panel'
+    );
+
+    candidates.forEach((panel) => {
+      // Skip nested duplicate matches if an ancestor or descendant is already enhanced
+      if (panel.parentElement?.closest('.ytp-android-speed-host')) return;
+
+      if (isMobileSpeedSheet(panel)) {
+        panel.classList.add('ytp-android-speed-host');
+        const children = Array.from(panel.children || []);
+        for (const ch of children) {
+          if (
+            ch.classList.contains('ytp-panel-header') ||
+            ch.classList.contains('bottom-sheet-header') ||
+            ch.classList.contains('ytp-android-speed-widget')
+          ) {
+            continue;
+          }
+          ch.classList.add('ytp-android-hidden');
+        }
+        if (!panel.querySelector('.ytp-android-speed-widget')) {
+          panel.appendChild(buildUnifiedSpeedWidget());
+        }
+      } else if (panel.classList.contains('ytp-android-speed-host')) {
+        panel.classList.remove('ytp-android-speed-host');
+        const existing = panel.querySelector('.ytp-android-speed-widget');
+        if (existing) existing.remove();
+        panel.querySelectorAll('.ytp-android-hidden').forEach((el) => el.classList.remove('ytp-android-hidden'));
+      }
+    });
+
+    // Fallback for m.youtube.com settings dialog with <select> dropdown for playback speed
+    const selects = document.querySelectorAll('select.select');
+    selects.forEach((sel) => {
+      const opts = Array.from(sel.options || []).map((o) => o.value || o.textContent);
+      const isSpeedSelect = opts.some((v) => /0[.,]25/.test(v)) && opts.some((v) => /1[.,]5/.test(v));
+      if (!isSpeedSelect) return;
+
+      const parent = sel.parentElement;
+      if (!parent) return;
+      sel.classList.add('ytp-android-hidden');
+      if (!parent.querySelector('.ytp-android-speed-widget')) {
+        parent.appendChild(buildUnifiedSpeedWidget());
+      }
+    });
+
+    updateInjectedSpeedUi();
+  }
+
+  // Trigger quick check when user taps player Settings gear or menu items
+  document.addEventListener('click', (e) => {
+    const t = e.target;
+    if (!t || typeof t.closest !== 'function') return;
+    if (
+      t.closest('.player-settings-icon, .ytp-settings-button, .ytp-settings-menu, bottom-sheet-container, ytm-bottom-sheet-renderer, ytm-menu-item, yt-list-item-view-model')
+    ) {
+      setTimeout(enhancePlayerSettingsSpeedMenu, 60);
+      setTimeout(enhancePlayerSettingsSpeedMenu, 220);
+    }
+  }, true);
+
+  // =========================================================
+  // 7. Cosmetic CSS & Deduplicated Mobile YouTube Premium Logo
   // =========================================================
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const PLAY_BG =
@@ -545,19 +819,33 @@
   }
 
   function applyMobileLogo() {
-    const hosts = document.querySelectorAll('ytm-home-logo, .mobile-topbar-header-endpoint');
+    // Prefer ONLY ytm-home-logo; fall back to .mobile-topbar-header-endpoint ONLY if it has no ytm-home-logo inside!
+    const homeLogos = Array.from(document.querySelectorAll('ytm-home-logo'));
+    const fallbackEndpoints = Array.from(document.querySelectorAll('.mobile-topbar-header-endpoint')).filter(
+      (ep) => !ep.querySelector('ytm-home-logo') && !ep.closest('ytm-home-logo')
+    );
+    const hosts = homeLogos.length > 0 ? homeLogos : fallbackEndpoints;
+    const targets = hosts.map((host) => host.querySelector('a') || host);
+
+    // Clean up any stray duplicate logos outside our chosen targets
+    document.querySelectorAll('.ytp-android-custom-logo').forEach((el) => {
+      if (!targets.includes(el.parentElement)) el.remove();
+    });
+
     const wordColor = detectDarkBg() ? '#FFFFFF' : '#212121';
-    hosts.forEach((host) => {
-      const existing = host.querySelector('.ytp-android-custom-logo');
-      const nativeIcons = host.querySelectorAll('c3-icon, yt-icon, svg:not(.ytp-android-logo-svg)');
+    targets.forEach((target) => {
+      const existing = target.querySelector(':scope > .ytp-android-custom-logo');
+      const nativeChildren = Array.from(target.children || []).filter(
+        (ch) => !ch.classList.contains('ytp-android-custom-logo')
+      );
 
       if (!config.logoEnabled) {
-        nativeIcons.forEach((el) => el.classList.remove('ytp-android-hidden'));
+        nativeChildren.forEach((el) => el.classList.remove('ytp-android-hidden'));
         if (existing) existing.remove();
         return;
       }
 
-      nativeIcons.forEach((el) => el.classList.add('ytp-android-hidden'));
+      nativeChildren.forEach((el) => el.classList.add('ytp-android-hidden'));
       const key = `${config.logoText}|${wordColor}`;
       if (existing && existing.dataset.key === key) return;
       if (existing) existing.remove();
@@ -566,7 +854,7 @@
       span.className = 'ytp-android-custom-logo';
       span.dataset.key = key;
       span.appendChild(buildLogoSvg(config.logoText, wordColor));
-      host.appendChild(span);
+      target.appendChild(span);
     });
   }
 
@@ -581,6 +869,10 @@
       'html:not([data-ytp-adblock="off"]) ad-slot-renderer,',
       'html:not([data-ytp-adblock="off"]) ytm-companion-ad-renderer,',
       'html:not([data-ytp-adblock="off"]) ytm-mealbar-promo-renderer,',
+      'html:not([data-ytp-adblock="off"]) ytm-open-app-button,',
+      'html:not([data-ytp-adblock="off"]) ytm-app-banner-renderer,',
+      'html:not([data-ytp-adblock="off"]) ytm-upsell-dialog-renderer,',
+      'html:not([data-ytp-adblock="off"]) .open-app-button,',
       'html:not([data-ytp-adblock="off"]) ytd-ad-slot-renderer,',
       'html:not([data-ytp-adblock="off"]) ytd-mealbar-promo-renderer,',
       'html:not([data-ytp-adblock="off"]) ytd-enforcement-message-view-model,',
@@ -589,7 +881,17 @@
       'html:not([data-ytp-adblock="off"]) #masthead-ad { display: none !important; }',
       '.ytp-android-hidden { display: none !important; }',
       '.ytp-android-custom-logo { display: inline-flex; align-items: center; height: 20px; padding-left: 4px; }',
-      '.ytp-android-logo-svg { display: block; height: 20px; overflow: visible; }'
+      '.ytp-android-logo-svg { display: block; height: 20px; overflow: visible; flex-shrink: 0; }',
+      '.ytp-android-speed-widget { padding: 14px 16px 18px 16px; display: flex; flex-direction: column; gap: 12px; color: #ffffff; font-family: Roboto, Arial, sans-serif; box-sizing: border-box; }',
+      '.ytp-android-speed-title { font-size: 12px; font-weight: 600; color: rgba(255,255,255,0.72); text-align: center; text-transform: uppercase; letter-spacing: 0.04em; }',
+      '.ytp-android-speed-readout { text-align: center; font-size: 22px; font-weight: 700; color: #ffffff; line-height: 1.2; }',
+      '.ytp-android-speed-row { display: flex; align-items: center; gap: 12px; }',
+      '.ytp-android-circle-btn { width: 36px; height: 36px; border-radius: 50%; border: none; background: rgba(255,255,255,0.16); color: #ffffff; font-size: 20px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }',
+      '.ytp-android-range { -webkit-appearance: none; appearance: none; flex: 1; height: 5px; border-radius: 999px; background: linear-gradient(to right, #ffffff 0%, #ffffff var(--ytp-pct, 20%), rgba(255,255,255,0.28) var(--ytp-pct, 20%), rgba(255,255,255,0.28) 100%); outline: none; }',
+      '.ytp-android-range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 18px; height: 18px; border-radius: 50%; background: #ffffff; }',
+      '.ytp-android-chips { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }',
+      '.ytp-android-chip { height: 34px; border-radius: 999px; border: none; background: rgba(255,255,255,0.14); color: #f1f1f1; font-size: 13px; font-weight: 600; }',
+      '.ytp-android-chip.is-active { background: #ffffff; color: #0f0f0f; }'
     ].join('\n');
     (document.head || document.documentElement).appendChild(style);
   }
@@ -603,10 +905,11 @@
     const video = getActiveVideo();
     if (video) hookVideo(video);
     checkAdFallback();
+    dismissOpenAppPrompts();
     applyMobileLogo();
+    enhancePlayerSettingsSpeedMenu();
   }
 
-  // Expose native-to-JS control hooks called by MainActivity & MediaPlaybackService
   window.__ytpAndroidUpdateConfig = function (next) {
     if (!next || typeof next !== 'object') return;
     if (typeof next.adblockEnabled === 'boolean') config.adblockEnabled = next.adblockEnabled;
@@ -644,11 +947,10 @@
       timer = setTimeout(() => {
         timer = null;
         syncDomState();
-      }, 300);
+      }, 280);
     });
     obs.observe(document.documentElement || document, { childList: true, subtree: true });
 
-    // Keep YouTube _lact activity fresh every 4 minutes so background playback never pauses
     setInterval(() => {
       const v = getActiveVideo();
       if (config.bgPlayEnabled && v && !v.paused) {

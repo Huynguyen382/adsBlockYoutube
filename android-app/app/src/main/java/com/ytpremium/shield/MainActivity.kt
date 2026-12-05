@@ -116,8 +116,9 @@ class MainActivity : AppCompatActivity() {
             loadWithOverviewMode = true
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             cacheMode = WebSettings.LOAD_DEFAULT
-            // Remove "; wv" token so YouTube serves full mobile web capabilities & smooth playback
-            userAgentString = userAgentString.replace("; wv", "")
+            javaScriptCanOpenWindowsAutomatically = true
+            // Strip "; wv" AND "Version/x.x" so Google Sign-In does not reject WebView with 403 disallowed_useragent
+            userAgentString = cleanUserAgentForGoogleLogin(userAgentString)
         }
 
         CookieManager.getInstance().apply {
@@ -161,33 +162,41 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): Boolean {
                 val uri = request?.url ?: return false
+                val scheme = uri.scheme?.lowercase().orEmpty()
+                val rawUrl = uri.toString()
+
+                // Block "Open in YouTube App" intent/deep-link redirects so user stays inside our app
+                if (isOpenAppRedirect(scheme, rawUrl)) {
+                    return true
+                }
+
                 val host = uri.host?.lowercase().orEmpty()
-                val isYouTubeOrGoogleAuth =
-                    host.endsWith("youtube.com") ||
-                        host == "youtu.be" ||
-                        host.endsWith("google.com") ||
-                        host.endsWith("googleapis.com") ||
-                        host.endsWith("gstatic.com")
-                if (isYouTubeOrGoogleAuth) {
+                if (isAllowedInWebViewHost(host)) {
                     return false
                 }
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, uri))
-                } catch (_: Exception) {
+                if (scheme == "http" || scheme == "https") {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    } catch (_: Exception) {
+                    }
                 }
                 return true
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                if (!documentStartInjected && view != null) {
+                if (!documentStartInjected && view != null && isYouTubePageUrl(url)) {
                     view.evaluateJavascript(shieldJsSource, null)
                 }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                pushConfigToWebView()
+                // Persist Google login cookies cleanly across restarts
+                CookieManager.getInstance().flush()
+                if (isYouTubePageUrl(url)) {
+                    pushConfigToWebView()
+                }
             }
         }
 
@@ -516,5 +525,46 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val MOBILE_YOUTUBE_URL = "https://m.youtube.com"
+        private val GOOGLE_DOMAIN_REGEX = Regex("(^|\\.)google\\.[a-z.]+$")
+
+        internal fun cleanUserAgentForGoogleLogin(rawUa: String): String {
+            return rawUa
+                .replace("; wv", "")
+                .replace(Regex("\\s*Version/\\d+(?:\\.\\d+)*"), "")
+                .replace(Regex("\\s{2,}"), " ")
+                .trim()
+        }
+
+        internal fun isOpenAppRedirect(scheme: String, rawUrl: String): Boolean {
+            if (scheme == "intent" || scheme == "vnd.youtube" || scheme == "vnd.youtube.launch" || scheme == "market") {
+                return true
+            }
+            val lower = rawUrl.lowercase()
+            if (lower.contains("play.google.com/store/apps/details") && lower.contains("com.google.android.youtube")) {
+                return true
+            }
+            return false
+        }
+
+        internal fun isAllowedInWebViewHost(host: String): Boolean {
+            if (host.isEmpty()) return false
+            return host == "youtube.com" ||
+                host.endsWith(".youtube.com") ||
+                host == "youtu.be" ||
+                GOOGLE_DOMAIN_REGEX.containsMatchIn(host) ||
+                host.endsWith(".googleapis.com") ||
+                host.endsWith(".gstatic.com") ||
+                host.endsWith(".googleusercontent.com")
+        }
+
+        private fun isYouTubePageUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            val host = try {
+                Uri.parse(url).host?.lowercase().orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+            return host == "youtube.com" || host.endsWith(".youtube.com")
+        }
     }
 }
