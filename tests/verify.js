@@ -1452,8 +1452,10 @@ async function testSafariBgPlayRuntime() {
     winEvents.addEventListener('navigate', (e) => {
       spaNavigateCount++;
       spaNavigateDetail = e && e.detail;
-      if (spaNavigateDetail && spaNavigateDetail.href === '/') {
-        ctx.history.pushState({}, '', '/');
+      if (spaNavigateDetail && spaNavigateDetail.href) {
+        const nextPath = spaNavigateDetail.href.split('?')[0];
+        ctx.history.pushState({}, '', spaNavigateDetail.href);
+        mockLocation.pathname = nextPath;
       }
     });
 
@@ -1505,10 +1507,24 @@ async function testSafariBgPlayRuntime() {
     doc.dispatchEvent({ type: 'touchend', target: video, touches: [] });
     assert.strictEqual(pullToRefreshPrevented, true, 'Swiping down on video must prevent Safari Pull-to-Refresh reload');
     assert.ok(modeCalls.length > modeCountBeforeSwipe && modeCalls[modeCalls.length - 1] === 'picture-in-picture', 'Swiping down on video must enter PiP synchronously in touchend');
+    video.dispatchEvent({ type: 'webkitpresentationmodechanged' });
     await new Promise((r) => setTimeout(r, 40));
     assert.ok(spaNavigateCount > spaCountBeforeSwipe && mockLocation.pathname === '/', 'Swiping down on video must navigate to Home via SPA');
 
+    // Tapping Expand (restore) on floating PiP while on Home (mode -> inline while STILL playing)
+    // MUST restore /watch?v=xyz789 via SPA instead of leaving the user stuck on Home!
+    await new Promise((r) => setTimeout(r, 270));
+    video.paused = false;
+    video.webkitPresentationMode = 'inline';
+    video.dispatchEvent({ type: 'webkitpresentationmodechanged' });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.strictEqual(mockLocation.pathname, '/watch', 'Expanding PiP from Home must navigate back to /watch');
+    assert.ok(mockLocation.href.includes('v=xyz789'), 'Expanding PiP from Home must restore the exact active videoId');
+    assert.strictEqual(doc.documentElement.classList.contains('ytp-safari-pip-home-active'), false, 'Home PiP overlay class must clear after restoring watch page');
+
     // Manual pause inside floating PiP after exiting Safari MUST still stay paused (never auto-resume)
+    video.webkitPresentationMode = 'picture-in-picture';
+    video.dispatchEvent({ type: 'webkitpresentationmodechanged' });
     winEvents.dispatchEvent({ type: 'blur', stopImmediatePropagation() {} });
     doc.dispatchEvent({ type: 'visibilitychange', stopImmediatePropagation() {} });
     const playCallsBeforeManualPause = playCalls;

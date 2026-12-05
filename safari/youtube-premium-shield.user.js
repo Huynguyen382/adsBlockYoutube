@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.0.1
+// @version      2.0.2
 // @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x & PiP nổi bật ngay dưới video, vuốt video xuống hoặc bấm logo Premium để thu nhỏ PiP và về Trang chủ, phát tắt màn hình Safari và báo cập nhật tức thì từ GitHub.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '2.0.1';
+  const SCRIPT_VERSION = '2.0.2';
   const UPDATE_COMMITS_API_URL =
     'https://api.github.com/repos/Huynguyen382/adsBlockYoutube/commits/feat/safari-background-play';
   const UPDATE_RAW_URL =
@@ -935,8 +935,26 @@
               safeResumeVideo(video, [60, 220, 480]);
             }
           } else if (mode === 'inline') {
-            if (video === protectedPipVideo && (Date.now() - lastHomePipNavTime > 1200)) {
-              releasePipProtection();
+            const wasPipOnNonWatch =
+              (prev === 'picture-in-picture' || video === protectedPipVideo) &&
+              !/^\/watch/.test(window.location.pathname || '') &&
+              Boolean(protectedWatchVideoId) &&
+              (prev === 'picture-in-picture' ? (Date.now() - lastHomePipNavTime > 250) : (Date.now() - lastHomePipNavTime > 800));
+
+            if (wasPipOnNonWatch) {
+              const targetVid = protectedWatchVideoId;
+              const resumeSec = Math.floor(video.currentTime || 0);
+              // Wait 120ms to distinguish iOS PiP Expand (stays playing: !paused) vs Close X (pauses video)
+              setTimeout(() => {
+                if (video.webkitPresentationMode === 'picture-in-picture') return;
+                if (!video.paused && !video.ended && !/^\/watch/.test(window.location.pathname || '')) {
+                  restoreWatchPageFromPip(targetVid, resumeSec);
+                } else if (video === protectedPipVideo) {
+                  releasePipProtection(false);
+                }
+              }, 120);
+            } else if (video === protectedPipVideo && (Date.now() - lastHomePipNavTime > 1200)) {
+              releasePipProtection(false);
             }
           }
         },
@@ -1364,6 +1382,74 @@
       }
     } catch (e) {}
     return false;
+  }
+
+  function dispatchMobileYouTubeWatchSpa(videoId, startTimeSec) {
+    if (!videoId) return;
+    const watchUrl = `/watch?v=${encodeURIComponent(videoId)}`;
+    const watchEndpoint = {
+      watchEndpoint: {
+        videoId: videoId,
+        startTimeSeconds: Math.max(0, Math.floor(startTimeSec || 0))
+      },
+      commandMetadata: {
+        webCommandMetadata: {
+          url: watchUrl,
+          webPageType: 'WEB_PAGE_TYPE_WATCH',
+          rootVe: 3832
+        }
+      }
+    };
+    try {
+      if (typeof CustomEvent === 'function' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(
+          new CustomEvent('navigate', {
+            detail: {
+              href: watchUrl,
+              Vd: 3832,
+              pushState: true,
+              endpoint: watchEndpoint
+            }
+          })
+        );
+      }
+    } catch (e) {}
+
+    try {
+      const ytdApp = document.querySelector('ytd-app');
+      if (ytdApp && typeof CustomEvent === 'function') {
+        ytdApp.dispatchEvent(
+          new CustomEvent('yt-navigate', {
+            bubbles: true,
+            composed: true,
+            detail: { endpoint: watchEndpoint }
+          })
+        );
+      }
+    } catch (e) {}
+  }
+
+  function restoreWatchPageFromPip(videoId, resumeSec) {
+    if (!videoId) {
+      releasePipProtection(false);
+      return;
+    }
+    releasePipProtection(true);
+    try {
+      const playerEl = document.getElementById('player');
+      if (playerEl) playerEl.hidden = false;
+    } catch (e) {}
+
+    const beforeHref = window.location.href;
+    dispatchMobileYouTubeWatchSpa(videoId, resumeSec);
+
+    // Fallback if SPA router did not transition back to /watch
+    setTimeout(() => {
+      if (window.location.href === beforeHref && !/^\/watch/.test(window.location.pathname || '')) {
+        const tParam = resumeSec > 1 ? `&t=${Math.floor(resumeSec)}s` : '';
+        window.location.assign(`/watch?v=${encodeURIComponent(videoId)}${tParam}`);
+      }
+    }, 800);
   }
 
   function dispatchMobileYouTubeHomeSpa() {

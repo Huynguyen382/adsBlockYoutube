@@ -6,7 +6,7 @@ Phiên bản chuyên biệt dành cho **Safari trên iPhone, iPad và macOS** (n
 
 ---
 
-## Tính năng nổi bật (`v2.0.1`)
+## Tính năng nổi bật (`v2.0.2`)
 
 1. **Chặn quảng cáo kiểu Brave & Ẩn gợi ý mở app YouTube trong trang**
    - Lọc trực tiếp `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams` khỏi `ytInitialPlayerResponse`, `ytInitialData`, `JSON.parse` và `fetch.json()` trước khi trình phát đọc.
@@ -119,7 +119,7 @@ Xem thêm hướng dẫn chi tiết tại [safari/INSTALL-IPHONE.md](safari/INST
 ## Xử lý nhanh lỗi thường gặp
 
 - **Không thấy script hoạt động:** Kiểm tra lại **Cài đặt → Safari → Phần mở rộng → Userscripts** đã bật **Cho phép** cho `youtube.com` / `Tất cả trang web` chưa; đảm bảo tên file có đuôi `.user.js` (không bị dính `.txt`).
-- **Bị hiển thị 2 logo YouTube Premium hoặc vẫn thấy nút `1x`/`PiP` màu đen cũ ở góc dưới phải:** Mở menu **Userscripts** trên Safari (hoặc trong app **Tệp / Files → Userscripts**) và **xóa sạch mọi bản script cũ**, chỉ giữ lại **duy nhất 1 bản mới nhất (`v2.0.1`)** rồi tải lại trang (bấm nút `⚡ 1x` để xác nhận tiêu đề ghi `Safari v2.0.1`).
+- **Bị hiển thị 2 logo YouTube Premium hoặc vẫn thấy nút `1x`/`PiP` màu đen cũ ở góc dưới phải:** Mở menu **Userscripts** trên Safari (hoặc trong app **Tệp / Files → Userscripts**) và **xóa sạch mọi bản script cũ**, chỉ giữ lại **duy nhất 1 bản mới nhất (`v2.0.2`)** rồi tải lại trang (bấm nút `⚡ 1x` để xác nhận tiêu đề ghi `Safari v2.0.2`).
 - **Thanh có nút `MỞ` xanh dương ("Mở trong ứng dụng YouTube") trên cùng Safari:** Đây là thanh Universal Links do chính hệ điều hành iOS hiển thị bên ngoài trang web khi iPhone có cài sẵn ứng dụng YouTube gốc — không extension nào ẩn được; bạn chỉ có thể gỡ ứng dụng YouTube gốc hoặc bật *Yêu cầu trang web cho máy tính*.
 - **Thoát Safari khi đang xem video nhỏ (chưa bật PiP) bị iOS tạm dừng:** Đây là cơ chế tiết kiệm pin của iOS WebKit đối với luồng MSE inline. Hãy bấm nút **`PiP`** trước khi vuốt thoát Safari, hoặc kéo **Trung tâm điều khiển (Control Center)** bấm **Play (`▶`)** 1 lần.
 
