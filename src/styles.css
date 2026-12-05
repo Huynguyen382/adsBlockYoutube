@@ -101,10 +101,25 @@ html[data-ytp-hide-country="on"] ytd-topbar-logo-renderer #country-code {
 
 .ytp-settings-menu .ytp-panel.ytp-ext-speed-panel {
   overflow-y: auto !important;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+}
+
+.ytp-settings-menu .ytp-panel.ytp-ext-speed-panel::-webkit-scrollbar {
+  width: 5px;
+}
+
+.ytp-settings-menu .ytp-panel.ytp-ext-speed-panel::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ytp-settings-menu .ytp-panel.ytp-ext-speed-panel::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.24);
+  border-radius: 9999px;
 }
 
 .ytp-ext-unified-speed {
-  padding: 10px 16px 14px 16px;
+  padding: 12px 16px 14px 16px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -114,9 +129,10 @@ html[data-ytp-hide-country="on"] ytd-topbar-logo-renderer #country-code {
 
 .ytp-ext-unified-readout {
   text-align: center;
-  font-family: "YouTube Sans", "Roboto", Arial, sans-serif;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Roboto", Arial, sans-serif;
   font-size: 20px;
-  font-weight: 700;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: #ffffff;
   line-height: 1.2;
 }
@@ -131,11 +147,11 @@ html[data-ytp-hide-country="on"] ytd-topbar-logo-renderer #country-code {
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  border: none;
-  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.12);
   color: #ffffff;
-  font-size: 20px;
-  font-weight: 500;
+  font-size: 18px;
+  font-weight: 400;
   line-height: 1;
   cursor: pointer;
   display: inline-flex;
@@ -147,40 +163,71 @@ html[data-ytp-hide-country="on"] ytd-topbar-logo-renderer #country-code {
 }
 
 .ytp-ext-unified-circle-btn:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.ytp-ext-progress-slider {
+  position: relative;
+  flex: 1;
+  height: 28px;
+  display: flex;
+  align-items: center;
+}
+
+.ytp-ext-progress-track {
+  position: relative;
+  height: 7px;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.ytp-ext-progress-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 9999px;
+  background: #ffffff;
+  transform-origin: left center;
+  transform: scaleX(0.0968);
+  transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.ytp-ext-progress-thumb {
+  position: absolute;
+  top: 50%;
+  left: 9.68%;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid #1c1c1c;
+  background: #ffffff;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition: left 0.16s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.15s ease, transform 0.12s ease;
+}
+
+.ytp-ext-progress-slider:hover .ytp-ext-progress-thumb {
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.2);
+}
+
+.ytp-ext-progress-slider.is-dragging .ytp-ext-progress-fill,
+.ytp-ext-progress-slider.is-dragging .ytp-ext-progress-thumb {
+  transition: none;
+}
+
+.ytp-ext-progress-slider.is-dragging .ytp-ext-progress-thumb {
+  transform: translate(-50%, -50%) scale(1.1);
 }
 
 .ytp-ext-unified-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  flex: 1;
-  height: 4px;
-  border-radius: 999px;
-  background: linear-gradient(
-    to right,
-    #ffffff 0%,
-    #ffffff var(--ytp-ext-pct, 10%),
-    rgba(255, 255, 255, 0.28) var(--ytp-ext-pct, 10%),
-    rgba(255, 255, 255, 0.28) 100%
-  );
-  outline: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
   cursor: pointer;
-}
-
-.ytp-ext-unified-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
-  cursor: pointer;
-  transition: transform 0.12s ease;
-}
-
-.ytp-ext-unified-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.18);
 }
 
 .ytp-ext-unified-chips {
@@ -190,25 +237,28 @@ html[data-ytp-hide-country="on"] ytd-topbar-logo-renderer #country-code {
 }
 
 .ytp-ext-unified-chip {
-  height: 32px;
+  height: 34px;
   border-radius: 999px;
-  border: none;
-  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.10);
   color: #f1f1f1;
-  font-family: "Roboto", Arial, sans-serif;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Roboto", Arial, sans-serif;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
 }
 
 .ytp-ext-unified-chip:hover {
-  background: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.20);
 }
 
 .ytp-ext-unified-chip.is-active {
   background: #ffffff;
+  border-color: #ffffff;
   color: #0f0f0f;
+  font-weight: 500;
 }
 
 /* 5. Speed OSD Toast */
@@ -219,12 +269,13 @@ html[data-ytp-hide-country="on"] ytd-topbar-logo-renderer #country-code {
   transform: translate(-50%, -8px);
   padding: 8px 18px;
   border-radius: 999px;
-  background: rgba(15, 15, 15, 0.86);
+  background: rgba(15, 15, 15, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.18);
   color: #ffffff;
-  font-family: "YouTube Sans", "Roboto", Arial, sans-serif;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Roboto", Arial, sans-serif;
   font-size: 16px;
-  font-weight: 700;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.18s ease, transform 0.18s ease;

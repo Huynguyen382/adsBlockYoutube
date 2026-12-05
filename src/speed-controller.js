@@ -240,6 +240,20 @@
       setSpeed(currentSpeed - STEP);
     });
 
+    const sliderWrap = document.createElement('div');
+    sliderWrap.className = 'ytp-ext-progress-slider';
+
+    const sliderTrack = document.createElement('div');
+    sliderTrack.className = 'ytp-ext-progress-track';
+
+    const sliderFill = document.createElement('div');
+    sliderFill.className = 'ytp-ext-progress-fill';
+    sliderTrack.appendChild(sliderFill);
+
+    const sliderThumb = document.createElement('span');
+    sliderThumb.className = 'ytp-ext-progress-thumb';
+    sliderThumb.setAttribute('aria-hidden', 'true');
+
     const slider = document.createElement('input');
     slider.type = 'range';
     slider.className = 'ytp-ext-unified-slider';
@@ -248,14 +262,25 @@
     slider.step = String(STEP);
     slider.value = String(currentSpeed);
     slider.setAttribute('aria-label', 'Tốc độ phát video');
+    slider.addEventListener('pointerdown', () => {
+      sliderWrap.classList.add('is-dragging');
+    });
+    slider.addEventListener('pointerup', () => {
+      sliderWrap.classList.remove('is-dragging');
+    });
     slider.addEventListener('input', (e) => {
       e.stopPropagation();
       setSpeed(e.target.value, { showToast: false, persist: false });
     });
     slider.addEventListener('change', (e) => {
       e.stopPropagation();
+      sliderWrap.classList.remove('is-dragging');
       setSpeed(e.target.value, { showToast: true, persist: true });
     });
+
+    sliderWrap.appendChild(sliderTrack);
+    sliderWrap.appendChild(sliderThumb);
+    sliderWrap.appendChild(slider);
 
     const incBtn = document.createElement('button');
     incBtn.type = 'button';
@@ -269,7 +294,7 @@
     });
 
     sliderRow.appendChild(decBtn);
-    sliderRow.appendChild(slider);
+    sliderRow.appendChild(sliderWrap);
     sliderRow.appendChild(incBtn);
 
     const chipsGrid = document.createElement('div');
@@ -308,14 +333,25 @@
     }
 
     const slider = unified.querySelector('.ytp-ext-unified-slider');
+    const ratio = Math.min(1, Math.max(0, (currentSpeed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED)));
+    const pct = ratio * 100;
     if (slider) {
       if (Number(slider.value) !== currentSpeed) {
         slider.value = String(currentSpeed);
       }
-      const pct = ((currentSpeed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED)) * 100;
       if (slider.style && typeof slider.style.setProperty === 'function') {
         slider.style.setProperty('--ytp-ext-pct', `${pct.toFixed(1)}%`);
       }
+    }
+
+    const sliderFill = unified.querySelector('.ytp-ext-progress-fill');
+    if (sliderFill && sliderFill.style && typeof sliderFill.style.setProperty === 'function') {
+      sliderFill.style.setProperty('transform', `scaleX(${ratio.toFixed(4)})`);
+    }
+
+    const sliderThumb = unified.querySelector('.ytp-ext-progress-thumb');
+    if (sliderThumb && sliderThumb.style && typeof sliderThumb.style.setProperty === 'function') {
+      sliderThumb.style.setProperty('left', `${pct.toFixed(2)}%`);
     }
 
     unified.querySelectorAll('.ytp-ext-unified-chip').forEach((chip) => {
@@ -577,10 +613,19 @@
       }
     });
 
-    chrome.runtime.onMessage.addListener((msg) => {
-      if (msg && msg.type === 'SET_SPEED') {
+    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+      if (!msg || typeof msg.type !== 'string') return false;
+      if (msg.type === 'SET_SPEED') {
         setSpeed(msg.speed, { showToast: true, persist: true });
+        return false;
       }
+      if (msg.type === 'GET_SPEED') {
+        if (typeof sendResponse === 'function') {
+          sendResponse({ speed: currentSpeed });
+        }
+        return false;
+      }
+      return false;
     });
   } catch (err) {
     // Ignore

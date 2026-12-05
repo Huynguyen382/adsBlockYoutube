@@ -32,10 +32,14 @@ function runManifestAndDnrChecks() {
   assert.strictEqual(manifest.manifest_version, 3, 'manifest_version must be 3');
   assert.ok(manifest.background?.service_worker, 'Missing background.service_worker');
   assert.ok(manifest.action?.default_popup, 'Missing action.default_popup');
+  assert.ok(Array.isArray(manifest.permissions) && manifest.permissions.includes('sidePanel'), 'Missing sidePanel permission');
+  assert.ok(manifest.side_panel?.default_path, 'Missing side_panel.default_path');
 
+  const sidePanelPath = String(manifest.side_panel.default_path).split('?')[0];
   const referencedFiles = [
     manifest.background.service_worker,
     manifest.action.default_popup,
+    sidePanelPath,
     ...Object.values(manifest.icons || {}),
     ...Object.values(manifest.action?.default_icon || {}),
     ...(manifest.declarative_net_request?.rule_resources || []).map((r) => r.path),
@@ -83,14 +87,35 @@ function runManifestAndDnrChecks() {
 
 function runTrustedTypesAudit() {
   const srcDir = path.join(ROOT, 'src');
-  const files = fs.readdirSync(srcDir).filter((f) => f.endsWith('.js'));
+  const files = fs.readdirSync(srcDir).filter((f) => f.endsWith('.js')).map((f) => path.join('src', f));
+  files.push(path.join('popup', 'popup.js'));
   const forbidden = /\.(?:innerHTML|outerHTML)\s*=|insertAdjacentHTML\s*\(/;
 
-  for (const file of files) {
-    const content = fs.readFileSync(path.join(srcDir, file), 'utf8');
-    assert.ok(!forbidden.test(content), `Forbidden DOM HTML API found in src/${file}`);
+  for (const rel of files) {
+    const content = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.ok(!forbidden.test(content), `Forbidden DOM HTML API found in ${rel}`);
   }
   console.log('[PASS] Trusted Types static audit (no innerHTML/outerHTML/insertAdjacentHTML)');
+}
+
+function runDesignSystemAudit() {
+  const popupHtml = fs.readFileSync(path.join(ROOT, 'popup/popup.html'), 'utf8');
+  const popupCss = fs.readFileSync(path.join(ROOT, 'popup/popup.css'), 'utf8');
+  const playerCss = fs.readFileSync(path.join(ROOT, 'src/styles.css'), 'utf8');
+
+  for (const [name, css] of [['popup/popup.css', popupCss], ['src/styles.css', playerCss]]) {
+    assert.ok(!/(?:linear|radial|conic)-gradient\s*\(/i.test(css), `Gradient must not be used in ${name}`);
+    assert.ok(!/font-weight:\s*(?:[6-9]\d{2}|bold|bolder)\b/i.test(css), `Bold font-weight must not be used in ${name}`);
+  }
+
+  const fontSizes = [...popupCss.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/gi)].map((m) => Number(m[1]));
+  assert.ok(fontSizes.length > 0 && fontSizes.every((sz) => sz >= 13), 'All popup.css font sizes must be >= 13px');
+  assert.ok(/::-webkit-scrollbar\s*\{[^}]*width:\s*[45]px/.test(popupCss), 'popup.css must define thin scrollbar');
+  assert.ok(/@media\s*\(prefers-color-scheme:\s*dark\)/.test(popupCss), 'popup.css must adapt to browser dark mode');
+  assert.ok(/<meta\s+name="color-scheme"\s+content="light dark"/i.test(popupHtml), 'popup.html must declare light dark color-scheme');
+  assert.ok(popupHtml.includes('id="statsProgressFill"') && popupHtml.includes('id="speedProgressFill"'), 'popup.html must render progress bar elements');
+
+  console.log('[PASS] Design system audit (flat surfaces, light/dark, no bold weights, >=13px fonts, thin scrollbar, progress UI)');
 }
 
 function runUnitTests() {
@@ -516,11 +541,24 @@ async function testPageAdblockRuntime() {
   MockXMLHttpRequest.prototype.responseType = '';
 
   function MockNode() {}
-  MockNode.prototype.appendChild = function (n) { return n; };
+  const origMockAppendChild = function (n) { return n; };
+  MockNode.prototype.appendChild = origMockAppendChild;
   MockNode.prototype.insertBefore = function (n) { return n; };
 
+  class MockHTMLIFrameElement {
+    constructor(win, sandboxAttr = null) {
+      this._win = win;
+      this._sandbox = sandboxAttr;
+    }
+    hasAttribute(name) { return name === 'sandbox' && this._sandbox !== null; }
+    getAttribute(name) { return name === 'sandbox' ? this._sandbox : null; }
+    get contentWindow() { return this._win; }
+    get contentDocument() { return { defaultView: this._win }; }
+  }
+
+  const adObservers = [];
   class MockMutationObserver {
-    constructor(cb) { this.cb = cb; }
+    constructor(cb) { this.cb = cb; adObservers.push(this); }
     observe() {}
     disconnect() {}
   }
@@ -543,6 +581,7 @@ async function testPageAdblockRuntime() {
     Response: MockResponse,
     XMLHttpRequest: MockXMLHttpRequest,
     Node: MockNode,
+    HTMLIFrameElement: MockHTMLIFrameElement,
     MutationObserver: MockMutationObserver,
     CustomEvent,
     Promise,
@@ -653,7 +692,40 @@ async function testPageAdblockRuntime() {
   await context.Promise.resolve().then(checkAbnormality);
   assert.strictEqual(abnormalityCalled, false, 'onAbnormalityDetected callback must be neutralized');
 
-  // 7. Disabling via ytp-ext-config-update passes ads through untouched
+  // 6b. Iframe bypass prevention hooks contentWindow without wrapping Node.prototype.appendChild
+  assert.strictEqual(MockNode.prototype.appendChild, origMockAppendChild, 'Node.prototype.appendChild must remain native');
+  const rawIframeFetch = () => {};
+  const rawIframeJsonParse = () => {};
+  const normalIframe = new MockHTMLIFrameElement({ fetch: rawIframeFetch, JSON: { parse: rawIframeJsonParse, stringify: JSON.stringify } });
+  assert.strictEqual(normalIframe.contentWindow.fetch, context.fetch, 'Normal same-origin iframe fetch must be patched');
+  assert.strictEqual(normalIframe.contentWindow.JSON.parse, context.JSON.parse, 'Normal same-origin iframe JSON.parse must be patched');
+
+  const sandboxedIframe = new MockHTMLIFrameElement({ fetch: rawIframeFetch, JSON: { parse: rawIframeJsonParse } }, '');
+  assert.strictEqual(sandboxedIframe.contentWindow.fetch, rawIframeFetch, 'Sandboxed iframe without allow-scripts must be skipped safely');
+
+  // 7. DOM ad watcher deduplicates ad-blocked count across repeated ticks while ad is active
+  const player = createMockElement('div', 'movie_player');
+  player.classList.add('ad-showing');
+  const adVideo = createMockElement('video');
+  adVideo.classList.add('html5-main-video');
+  adVideo.duration = 15;
+  const skipBtn = createMockElement('button');
+  skipBtn.classList.add('ytp-skip-ad-button');
+  player.appendChild(adVideo);
+  player.appendChild(skipBtn);
+  document.body.appendChild(player);
+
+  // Flush any prior batched ad-blocked events before testing DOM ad deduplication
+  await new Promise((r) => setTimeout(r, 80));
+  const countBeforeDomAd = adBlockedEvents.reduce((sum, e) => sum + e.count, 0);
+  adObservers.forEach((obs) => obs.cb([]));
+  await new Promise((r) => setTimeout(r, 80));
+  adObservers.forEach((obs) => obs.cb([]));
+  await new Promise((r) => setTimeout(r, 120));
+  const countAfterDomAd = adBlockedEvents.reduce((sum, e) => sum + e.count, 0);
+  assert.strictEqual(countAfterDomAd - countBeforeDomAd, 1, 'Active DOM ad must only be counted once across repeated ticks');
+
+  // 8. Disabling via ytp-ext-config-update passes ads through untouched
   winEvents.dispatchEvent(CustomEvent('ytp-ext-config-update', { detail: { adblockEnabled: false } }));
   const unpruned = context.JSON.parse('{"adPlacements":[1],"videoDetails":{"videoId":"raw"}}');
   assert.ok(Array.isArray(unpruned.adPlacements));
@@ -900,6 +972,9 @@ function testSpeedControllerRuntime() {
   const unified = speedPanel.querySelector('.ytp-ext-unified-speed');
   assert.ok(unified, 'Unified single-slider speed control must be mounted');
   assert.strictEqual(unified.querySelectorAll('.ytp-ext-unified-slider').length, 1, 'Must render exactly ONE slider');
+  assert.ok(unified.querySelector('.ytp-ext-progress-track'), 'Must render progress track');
+  assert.ok(unified.querySelector('.ytp-ext-progress-fill'), 'Must render progress fill');
+  assert.ok(unified.querySelector('.ytp-ext-progress-thumb'), 'Must render progress thumb');
   const chips = unified.querySelectorAll('.ytp-ext-unified-chip');
   assert.strictEqual(chips.length, 8, 'Should render 8 preset chips (0.5x -> 8x)');
 
@@ -926,6 +1001,8 @@ function testSpeedControllerRuntime() {
   assert.strictEqual(video.preservesPitch, true);
   assert.ok(chip8x.classList.contains('is-active'));
   assert.strictEqual(unified.querySelector('.ytp-ext-unified-readout').textContent, '8x');
+  assert.strictEqual(unified.querySelector('.ytp-ext-progress-fill').style.getPropertyValue('transform'), 'scaleX(1.0000)');
+  assert.strictEqual(unified.querySelector('.ytp-ext-progress-thumb').style.getPropertyValue('left'), '100.00%');
   assert.strictEqual(speedRowContent.textContent, '8x', 'Main settings row should display 8x');
 
   // Simulate YouTube resetting playbackRate on loadedmetadata -> ratechange should re-assert 8x
@@ -970,6 +1047,11 @@ function testSpeedControllerRuntime() {
   winEvents.dispatchEvent({ type: 'ytp-ext-ad-ended' });
   assert.strictEqual(video.playbackRate, 8, 'ytp-ext-ad-ended must restore user speed immediately');
 
+  // Verify GET_SPEED returns current live speed
+  let liveSpeedResp = null;
+  onMessageListeners.forEach((fn) => fn({ type: 'GET_SPEED' }, {}, (resp) => { liveSpeedResp = resp; }));
+  assert.strictEqual(liveSpeedResp?.speed, 8);
+
   console.log('[PASS] Runtime integration test: speed-controller.js');
 }
 
@@ -987,6 +1069,7 @@ async function testBackgroundRuntime() {
     onMessage: []
   };
   const dnrState = { enabled: [] };
+  const sidePanelState = { openPanelOnActionClick: null };
   const badges = new Map();
 
   const context = {
@@ -1008,6 +1091,11 @@ async function testBackgroundRuntime() {
           for (const id of enableRulesetIds) {
             if (!dnrState.enabled.includes(id)) dnrState.enabled.push(id);
           }
+        }
+      },
+      sidePanel: {
+        async setPanelBehavior({ openPanelOnActionClick }) {
+          sidePanelState.openPanelOnActionClick = Boolean(openPanelOnActionClick);
         }
       },
       action: {
@@ -1034,6 +1122,7 @@ async function testBackgroundRuntime() {
   for (const fn of lifecycle.onInstalled) await fn();
   assert.strictEqual(syncStorage._store.logoText, 'Premium');
   assert.strictEqual(syncStorage._store.adblockEnabled, true);
+  assert.strictEqual(syncStorage._store.blockedCount, undefined, 'blockedCount must stay in local storage, not sync');
   assert.deepStrictEqual(dnrState.enabled, ['youtube_ads_rules']);
 
   // Helper to send message
@@ -1054,14 +1143,34 @@ async function testBackgroundRuntime() {
   assert.strictEqual(localStorageArea._store.blockedCount, 3);
   assert.strictEqual(badges.get(42), '3');
 
-  // 3. GET_STATS returns persisted per-tab & total counts
+  // 2b. Concurrent AD_BLOCKED_EVENT calls must serialize cleanly without losing increments
+  await Promise.all([
+    sendMessage({ type: 'AD_BLOCKED_EVENT', count: 2 }, { tab: { id: 42 } }),
+    sendMessage({ type: 'AD_BLOCKED_EVENT', count: 4 }, { tab: { id: 42 } })
+  ]);
+  const afterConcurrent = await sendMessage({ type: 'GET_STATS', tabId: 42 });
+  assert.strictEqual(afterConcurrent.tabBlocked, 9);
+  assert.strictEqual(afterConcurrent.totalBlocked, 9);
+  assert.strictEqual(badges.get(42), '9');
+
+  // 3. RESET_STATS clears tab & total counts and badge
+  const resetRes = await sendMessage({ type: 'RESET_STATS' });
+  assert.strictEqual(resetRes.ok, true);
   const stats = await sendMessage({ type: 'GET_STATS', tabId: 42 });
-  assert.strictEqual(stats.tabBlocked, 3);
-  assert.strictEqual(stats.totalBlocked, 3);
+  assert.strictEqual(stats.tabBlocked, 0);
+  assert.strictEqual(stats.totalBlocked, 0);
+  assert.strictEqual(badges.get(42), '');
 
   // 4. Toggle adblockEnabled off -> disables DNR ruleset
   await syncStorage.set({ adblockEnabled: false });
   assert.deepStrictEqual(dnrState.enabled, []);
+
+  // 5. Toggle uiMode -> updates sidePanel.setPanelBehavior
+  assert.strictEqual(sidePanelState.openPanelOnActionClick, false);
+  await syncStorage.set({ uiMode: 'sidebar' });
+  assert.strictEqual(sidePanelState.openPanelOnActionClick, true);
+  await syncStorage.set({ uiMode: 'popup' });
+  assert.strictEqual(sidePanelState.openPanelOnActionClick, false);
 
   console.log('[PASS] Runtime integration test: background.js');
 }
@@ -1070,6 +1179,7 @@ async function main() {
   runSyntaxChecks();
   runManifestAndDnrChecks();
   runTrustedTypesAudit();
+  runDesignSystemAudit();
   runUnitTests();
   await testPageAdblockRuntime();
   testLogoReplacerRuntime();

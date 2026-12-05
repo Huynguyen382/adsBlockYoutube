@@ -7,12 +7,19 @@ const DEFAULT_SETTINGS = {
   logoText: 'Premium',
   logoColor: '#FF0000',
   hideCountryCode: false,
-  blockedCount: 0
+  uiMode: 'popup'
 };
 
 const RULESET_ID = 'youtube_ads_rules';
 const SESSION_TAB_COUNTS_KEY = 'tabCounts';
 const fallbackTabCounts = new Map();
+let statsQueue = Promise.resolve();
+
+function enqueueStatsTask(task) {
+  const next = statsQueue.then(task, task);
+  statsQueue = next.catch(() => {});
+  return next;
+}
 
 function hasSessionStorage() {
   return Boolean(typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session);
@@ -94,6 +101,18 @@ async function syncRuleset(enabled) {
   }
 }
 
+async function syncSidePanelBehavior(uiMode) {
+  try {
+    if (chrome.sidePanel && typeof chrome.sidePanel.setPanelBehavior === 'function') {
+      await chrome.sidePanel.setPanelBehavior({
+        openPanelOnActionClick: uiMode === 'sidebar'
+      });
+    }
+  } catch (err) {
+    // Ignore if sidePanel API unavailable
+  }
+}
+
 async function updateTabBadge(tabId, count) {
   if (typeof tabId !== 'number' || tabId < 0) return;
   try {
@@ -123,7 +142,9 @@ chrome.runtime.onInstalled.addListener(async () => {
     }
 
     const adblockEnabled = existing.adblockEnabled !== undefined ? existing.adblockEnabled : DEFAULT_SETTINGS.adblockEnabled;
+    const uiMode = existing.uiMode !== undefined ? existing.uiMode : DEFAULT_SETTINGS.uiMode;
     await syncRuleset(Boolean(adblockEnabled));
+    await syncSidePanelBehavior(uiMode);
   } catch (err) {
     // Safe fallback
   }
@@ -131,27 +152,37 @@ chrome.runtime.onInstalled.addListener(async () => {
 
 chrome.runtime.onStartup.addListener(async () => {
   try {
-    const { adblockEnabled } = await chrome.storage.sync.get({ adblockEnabled: true });
+    const { adblockEnabled, uiMode } = await chrome.storage.sync.get({
+      adblockEnabled: true,
+      uiMode: DEFAULT_SETTINGS.uiMode
+    });
     await syncRuleset(Boolean(adblockEnabled));
+    await syncSidePanelBehavior(uiMode);
   } catch (err) {
     // Safe fallback
   }
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'sync' && changes.adblockEnabled) {
+  if (area !== 'sync') return;
+  if (changes.adblockEnabled) {
     syncRuleset(Boolean(changes.adblockEnabled.newValue));
+  }
+  if (changes.uiMode) {
+    syncSidePanelBehavior(changes.uiMode.newValue);
   }
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  deleteTabCount(tabId);
+  enqueueStatsTask(() => deleteTabCount(tabId));
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === 'loading' && changeInfo.url) {
-    setTabCount(tabId, 0);
-    updateTabBadge(tabId, 0);
+    enqueueStatsTask(async () => {
+      await setTabCount(tabId, 0);
+      await updateTabBadge(tabId, 0);
+    });
   }
 });
 
@@ -162,50 +193,62 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const count = Math.max(1, Number(message.count) || 1);
     const tabId = sender?.tab?.id;
 
-    (async () => {
-      if (typeof tabId === 'number') {
-        const currentTabCount = await getTabCount(tabId);
-        const nextTabCount = currentTabCount + count;
-        await setTabCount(tabId, nextTabCount);
-        await updateTabBadge(tabId, nextTabCount);
-      }
+    enqueueStatsTask(async () => {
+      try {
+        if (typeof tabId === 'number') {
+          const currentTabCount = await getTabCount(tabId);
+          const nextTabCount = currentTabCount + count;
+          await setTabCount(tabId, nextTabCount);
+          await updateTabBadge(tabId, nextTabCount);
+        }
 
-      const { blockedCount = 0 } = await chrome.storage.local.get(['blockedCount']);
-      const nextTotal = blockedCount + count;
-      await chrome.storage.local.set({ blockedCount: nextTotal });
-      sendResponse({ ok: true, totalBlocked: nextTotal });
-    })();
+        const { blockedCount = 0 } = await chrome.storage.local.get(['blockedCount']);
+        const nextTotal = (Number(blockedCount) || 0) + count;
+        await chrome.storage.local.set({ blockedCount: nextTotal });
+        sendResponse({ ok: true, totalBlocked: nextTotal });
+      } catch (err) {
+        sendResponse({ ok: false, totalBlocked: 0 });
+      }
+    });
 
     return true;
   }
 
   if (message.type === 'GET_STATS') {
-    (async () => {
-      let tabId = message.tabId;
-      if (typeof tabId !== 'number') {
-        const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        tabId = activeTab?.id;
+    enqueueStatsTask(async () => {
+      try {
+        let tabId = message.tabId;
+        if (typeof tabId !== 'number') {
+          const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+          tabId = activeTab?.id;
+        }
+        const tabBlocked = typeof tabId === 'number' ? await getTabCount(tabId) : 0;
+        const { blockedCount = 0 } = await chrome.storage.local.get(['blockedCount']);
+        sendResponse({ tabBlocked, totalBlocked: Number(blockedCount) || 0 });
+      } catch (err) {
+        sendResponse({ tabBlocked: 0, totalBlocked: 0 });
       }
-      const tabBlocked = typeof tabId === 'number' ? await getTabCount(tabId) : 0;
-      const { blockedCount = 0 } = await chrome.storage.local.get(['blockedCount']);
-      sendResponse({ tabBlocked, totalBlocked: blockedCount });
-    })();
+    });
 
     return true;
   }
 
   if (message.type === 'RESET_STATS') {
-    (async () => {
-      await clearTabCounts();
-      await chrome.storage.local.set({ blockedCount: 0 });
-      const tabs = await chrome.tabs.query({});
-      for (const tab of tabs) {
-        if (typeof tab.id === 'number') {
-          await updateTabBadge(tab.id, 0);
+    enqueueStatsTask(async () => {
+      try {
+        await clearTabCounts();
+        await chrome.storage.local.set({ blockedCount: 0 });
+        const tabs = await chrome.tabs.query({});
+        for (const tab of tabs) {
+          if (typeof tab.id === 'number') {
+            await updateTabBadge(tab.id, 0);
+          }
         }
+        sendResponse({ ok: true });
+      } catch (err) {
+        sendResponse({ ok: false });
       }
-      sendResponse({ ok: true });
-    })();
+    });
 
     return true;
   }

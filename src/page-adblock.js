@@ -695,12 +695,17 @@
     });
   }
 
-  // 8. Prevent DOM iframe bypass (trusted-prevent-dom-bypass)
-  function patchIframeWindow(node) {
-    if (!node || node.tagName !== 'IFRAME') return;
+  // 8. Prevent DOM iframe bypass via contentWindow/contentDocument getters
+  // (avoids wrapping Node.prototype.appendChild, which causes Chrome to attribute YouTube's sandboxed about:blank warnings to this script)
+  function patchIframeWin(win, iframeEl) {
+    if (!win) return;
     try {
-      const win = node.contentWindow;
-      if (!win) return;
+      if (iframeEl && typeof iframeEl.hasAttribute === 'function' && iframeEl.hasAttribute('sandbox')) {
+        const sb = iframeEl.getAttribute('sandbox') || '';
+        if (!sb.includes('allow-same-origin') || !sb.includes('allow-scripts')) {
+          return;
+        }
+      }
       if (win.fetch && win.fetch !== wrappedFetch) {
         win.fetch = wrappedFetch;
       }
@@ -711,27 +716,53 @@
         win.JSON.stringify = wrappedJSONStringify;
       }
     } catch (err) {
-      // Cross-origin iframe; ignore safely
+      // Cross-origin or opaque sandboxed iframe; ignore safely
     }
   }
 
-  const origAppendChild = Node.prototype.appendChild;
-  Node.prototype.appendChild = function (node) {
-    const res = origAppendChild.call(this, node);
-    if (config.adblockEnabled) patchIframeWindow(node);
-    return res;
-  };
+  if (typeof HTMLIFrameElement !== 'undefined' && HTMLIFrameElement.prototype) {
+    try {
+      const cwDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow');
+      if (cwDesc && typeof cwDesc.get === 'function' && cwDesc.configurable) {
+        const origContentWindowGet = cwDesc.get;
+        Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+          configurable: true,
+          enumerable: cwDesc.enumerable,
+          get() {
+            const win = origContentWindowGet.call(this);
+            if (config.adblockEnabled && win) {
+              patchIframeWin(win, this);
+            }
+            return win;
+          }
+        });
 
-  const origInsertBefore = Node.prototype.insertBefore;
-  Node.prototype.insertBefore = function (node, ref) {
-    const res = origInsertBefore.call(this, node, ref);
-    if (config.adblockEnabled) patchIframeWindow(node);
-    return res;
-  };
+        const cdDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentDocument');
+        if (cdDesc && typeof cdDesc.get === 'function' && cdDesc.configurable) {
+          const origContentDocumentGet = cdDesc.get;
+          Object.defineProperty(HTMLIFrameElement.prototype, 'contentDocument', {
+            configurable: true,
+            enumerable: cdDesc.enumerable,
+            get() {
+              if (config.adblockEnabled) {
+                const win = origContentWindowGet.call(this);
+                if (win) patchIframeWin(win, this);
+              }
+              return origContentDocumentGet.call(this);
+            }
+          });
+        }
+      }
+    } catch (err) {
+      // Ignore if descriptor cannot be wrapped
+    }
+  }
 
   // 9. Low-overhead Player Watcher: instant SSAP/DOM ad skip + anti-adblock stall recovery
   let savedMuteState = null;
   let wasHandlingAd = false;
+  let adReportedForCurrentAd = false;
+  const dismissedEnforcementEls = new WeakSet();
   let lastNavigateTime = Date.now();
   let lastDeepCheckTime = 0;
 
@@ -748,7 +779,6 @@
       const btn = player.querySelector(sel);
       if (btn && typeof btn.click === 'function') {
         btn.click();
-        notifyBlocked(1);
         return true;
       }
     }
@@ -785,7 +815,10 @@
     if (video && video.paused) {
       video.play().catch(() => {});
     }
-    notifyBlocked(1);
+    if (!dismissedEnforcementEls.has(enforcement)) {
+      dismissedEnforcementEls.add(enforcement);
+      notifyBlocked(1);
+    }
   }
 
   function triggerVideoRecovery(player, response) {
@@ -850,6 +883,10 @@
     const isSSAPAd = Boolean(stats?.debug_info?.startsWith?.('SSAP, AD'));
 
     if (isSSAPAd || isDomAd) {
+      if (!adReportedForCurrentAd) {
+        adReportedForCurrentAd = true;
+        notifyBlocked(1);
+      }
       if (video) {
         if (!wasHandlingAd) {
           savedMuteState = video.muted;
@@ -874,9 +911,10 @@
         }
       }
       clickSkipButton(player);
-      notifyBlocked(1);
       return;
     }
+
+    adReportedForCurrentAd = false;
 
     if (wasHandlingAd && video) {
       if (savedMuteState !== null) {
@@ -978,6 +1016,7 @@
     window.addEventListener('yt-navigate-finish', () => {
       lastNavigateTime = Date.now();
       stallSignalDetected = false;
+      adReportedForCurrentAd = false;
       setClientUserAgentTag('');
       attachPlayerObserver();
       schedulePlayerCheckImmediate();

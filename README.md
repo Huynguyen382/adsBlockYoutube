@@ -32,5 +32,5 @@ Tiện ích mở rộng Chrome/Edge/Brave (Manifest V3) giúp xem YouTube không
    `chrome://extensions`
 2. Bật công tắc **Chế độ dành cho nhà phát triển (Developer mode)** ở góc trên bên phải.
 3. Nhấn **Tải tiện ích đã giải nén (Load unpacked)**.
-4. Chọn thư mục **`d:\BlockAds`**.
+4. Chọn thư mục gốc của project (thư mục chứa `manifest.json`).
 5. Ghim biểu tượng **YouTube Premium Shield** lên thanh công cụ và mở YouTube để trải nghiệm!

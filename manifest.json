@@ -5,7 +5,8 @@
   "description": "Chặn quảng cáo YouTube mượt mà như Brave, tăng tốc video đến 8x và tùy chỉnh logo YouTube Premium.",
   "permissions": [
     "storage",
-    "declarativeNetRequest"
+    "declarativeNetRequest",
+    "sidePanel"
   ],
   "host_permissions": [
     "*://*.youtube.com/*",
@@ -13,6 +14,9 @@
   ],
   "background": {
     "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "popup/popup.html?mode=sidebar"
   },
   "action": {
     "default_popup": "popup/popup.html",

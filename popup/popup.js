@@ -9,18 +9,45 @@
     logoEnabled: true,
     logoText: 'Premium',
     logoColor: '#FF0000',
-    hideCountryCode: false
+    hideCountryCode: false,
+    uiMode: 'popup'
   };
+
+  const SWATCH_COLORS = {
+    '#FF0000': '#FF0000',
+    '#D97706': '#D97706',
+    '#0F766E': '#0F766E',
+    '#00629F': '#00629F',
+    '#111827': '#111827'
+  };
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const isSidebarView = urlParams.get('mode') === 'sidebar';
+  let activeWindowId = null;
 
   const els = {
     statusPill: document.getElementById('statusPill'),
     headerBadge: document.getElementById('headerBadge'),
+    modePopupBtn: document.getElementById('modePopupBtn'),
+    modeSidebarBtn: document.getElementById('modeSidebarBtn'),
+    tabButtons: Array.from(document.querySelectorAll('.tab-btn')),
+    tabPanels: Array.from(document.querySelectorAll('.tab-panel')),
     adblockEnabled: document.getElementById('adblockEnabled'),
     hideAntiAdblock: document.getElementById('hideAntiAdblock'),
+    resetStatsBtn: document.getElementById('resetStatsBtn'),
     tabBlockedCount: document.getElementById('tabBlockedCount'),
     totalBlockedCount: document.getElementById('totalBlockedCount'),
+    statsShareLabel: document.getElementById('statsShareLabel'),
+    statsSharePercent: document.getElementById('statsSharePercent'),
+    statsProgressBar: document.getElementById('statsProgressBar'),
+    statsProgressFill: document.getElementById('statsProgressFill'),
+    legendTabText: document.getElementById('legendTabText'),
+    legendOtherText: document.getElementById('legendOtherText'),
     speedBadge: document.getElementById('speedBadge'),
     resetSpeedBtn: document.getElementById('resetSpeedBtn'),
+    speedProgressSlider: document.getElementById('speedProgressSlider'),
+    speedProgressFill: document.getElementById('speedProgressFill'),
+    speedProgressThumb: document.getElementById('speedProgressThumb'),
     speedSlider: document.getElementById('speedSlider'),
     speedPresets: document.getElementById('speedPresets'),
     rememberSpeed: document.getElementById('rememberSpeed'),
@@ -34,6 +61,10 @@
     hideCountryCode: document.getElementById('hideCountryCode'),
     resetDefaultsBtn: document.getElementById('resetDefaultsBtn')
   };
+
+  if (isSidebarView) {
+    document.body.classList.add('is-sidebar');
+  }
 
   function clampSpeed(val) {
     const num = Number(val);
@@ -54,6 +85,37 @@
     return trimmed ? trimmed.slice(0, 24) : 'Premium';
   }
 
+  function paintSwatches() {
+    els.colorSwatches.querySelectorAll('.swatch').forEach((btn) => {
+      const c = btn.dataset.color;
+      if (c && SWATCH_COLORS[c]) {
+        btn.style.backgroundColor = SWATCH_COLORS[c];
+      }
+    });
+  }
+
+  function setActiveTab(tabKey) {
+    els.tabButtons.forEach((btn) => {
+      const active = btn.dataset.tab === tabKey;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    els.tabPanels.forEach((panel) => {
+      const active = panel.dataset.panel === tabKey;
+      panel.classList.toggle('is-active', active);
+      panel.hidden = !active;
+    });
+  }
+
+  function updateDisplayModeUI(uiMode) {
+    const mode = uiMode === 'sidebar' ? 'sidebar' : 'popup';
+    const isPopup = mode === 'popup';
+    els.modePopupBtn.classList.toggle('is-active', isPopup);
+    els.modePopupBtn.setAttribute('aria-pressed', isPopup ? 'true' : 'false');
+    els.modeSidebarBtn.classList.toggle('is-active', !isPopup);
+    els.modeSidebarBtn.setAttribute('aria-pressed', !isPopup ? 'true' : 'false');
+  }
+
   function updateStatusUI(enabled) {
     if (enabled) {
       els.statusPill.textContent = 'Đang bảo vệ';
@@ -66,8 +128,16 @@
 
   function updateSpeedUI(speed) {
     const clean = clampSpeed(speed);
+    const ratio = Math.min(1, Math.max(0, (clean - 0.25) / (8.0 - 0.25)));
+    const pct = (ratio * 100).toFixed(2);
     els.speedBadge.textContent = formatSpeed(clean);
     els.speedSlider.value = String(clean);
+    if (els.speedProgressFill) {
+      els.speedProgressFill.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    }
+    if (els.speedProgressThumb) {
+      els.speedProgressThumb.style.left = `${pct}%`;
+    }
     els.speedPresets.querySelectorAll('.preset-btn').forEach((btn) => {
       const val = Number(btn.dataset.speed);
       btn.classList.toggle('is-active', Math.abs(val - clean) < 0.01);
@@ -103,38 +173,138 @@
     });
   }
 
+  function syncLiveTabSpeed() {
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      const tab = tabs && tabs[0];
+      if (!tab || typeof tab.id !== 'number') return;
+      chrome.tabs.sendMessage(tab.id, { type: 'GET_SPEED' }, (res) => {
+        if (chrome.runtime.lastError || !res || typeof res.speed !== 'number') return;
+        updateSpeedUI(res.speed);
+      });
+    });
+  }
+
+  function renderStats(tabBlocked, totalBlocked) {
+    const tabNum = Math.max(0, Number(tabBlocked) || 0);
+    const totalNum = Math.max(tabNum, Number(totalBlocked) || 0);
+    const otherNum = Math.max(0, totalNum - tabNum);
+    const ratio = totalNum > 0 ? Math.min(1, tabNum / totalNum) : 0;
+    const pct = Math.round(ratio * 100);
+
+    els.tabBlockedCount.textContent = String(tabNum);
+    els.totalBlockedCount.textContent = String(totalNum);
+    els.headerBadge.textContent = String(totalNum);
+
+    if (els.statsShareLabel) {
+      els.statsShareLabel.textContent = totalNum > 0 ? 'Tỷ trọng trên tab hiện tại' : 'Chưa có lượt chặn nào';
+    }
+    if (els.statsSharePercent) {
+      els.statsSharePercent.textContent = `${pct}%`;
+    }
+    if (els.statsProgressBar) {
+      els.statsProgressBar.setAttribute('aria-valuenow', String(pct));
+    }
+    if (els.statsProgressFill) {
+      els.statsProgressFill.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    }
+    if (els.legendTabText) {
+      els.legendTabText.textContent = `${tabNum} tab này`;
+    }
+    if (els.legendOtherText) {
+      els.legendOtherText.textContent = `${otherNum} các tab khác`;
+    }
+  }
+
   function refreshStats() {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      const tabId = tabs?.[0]?.id;
+      const tab = tabs?.[0];
+      if (tab && typeof tab.windowId === 'number') {
+        activeWindowId = tab.windowId;
+      }
+      const tabId = tab?.id;
       chrome.runtime.sendMessage({ type: 'GET_STATS', tabId }, (res) => {
         if (chrome.runtime.lastError || !res) return;
-        els.tabBlockedCount.textContent = String(res.tabBlocked || 0);
-        els.totalBlockedCount.textContent = String(res.totalBlocked || 0);
-        els.headerBadge.textContent = String(res.totalBlocked || 0);
+        renderStats(res.tabBlocked, res.totalBlocked);
       });
     });
   }
 
   function renderAll(settings) {
     const cfg = { ...DEFAULT_SETTINGS, ...settings };
+    const rememberSpeed = Boolean(cfg.rememberSpeed);
     els.adblockEnabled.checked = Boolean(cfg.adblockEnabled);
     els.hideAntiAdblock.checked = Boolean(cfg.hideAntiAdblock);
-    els.rememberSpeed.checked = Boolean(cfg.rememberSpeed);
+    els.rememberSpeed.checked = rememberSpeed;
     els.logoEnabled.checked = Boolean(cfg.logoEnabled);
     els.hideCountryCode.checked = Boolean(cfg.hideCountryCode);
     els.logoTextInput.value = cfg.logoText || 'Premium';
 
+    updateDisplayModeUI(cfg.uiMode);
     updateStatusUI(Boolean(cfg.adblockEnabled));
-    updateSpeedUI(cfg.speed);
+    updateSpeedUI(rememberSpeed ? cfg.speed : 1.0);
     updateLogoPreview(cfg.logoText, cfg.logoColor, Boolean(cfg.logoEnabled));
   }
 
+  async function switchDisplayMode(nextMode) {
+    const uiMode = nextMode === 'sidebar' ? 'sidebar' : 'popup';
+    updateDisplayModeUI(uiMode);
+    chrome.storage.sync.set({ uiMode });
+
+    if (chrome.sidePanel) {
+      try {
+        // Call sidePanel.open() synchronously inside the user gesture before any await
+        let openPromise = null;
+        if (
+          uiMode === 'sidebar' &&
+          !isSidebarView &&
+          typeof activeWindowId === 'number' &&
+          typeof chrome.sidePanel.open === 'function'
+        ) {
+          openPromise = chrome.sidePanel.open({ windowId: activeWindowId });
+        }
+        if (typeof chrome.sidePanel.setPanelBehavior === 'function') {
+          await chrome.sidePanel.setPanelBehavior({
+            openPanelOnActionClick: uiMode === 'sidebar'
+          });
+        }
+        if (openPromise) {
+          await openPromise;
+          window.close();
+        }
+      } catch (err) {
+        // Ignore if sidePanel API is restricted on current browser version
+      }
+    }
+  }
+
   function init() {
+    paintSwatches();
+
+    els.tabButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setActiveTab(btn.dataset.tab || 'adblock');
+      });
+    });
+
+    els.modePopupBtn.addEventListener('click', () => switchDisplayMode('popup'));
+    els.modeSidebarBtn.addEventListener('click', () => switchDisplayMode('sidebar'));
+
     chrome.storage.sync.get(DEFAULT_SETTINGS, (res) => {
       if (chrome.runtime.lastError) return;
       renderAll(res);
+      syncLiveTabSpeed();
     });
     refreshStats();
+
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'sync') return;
+      chrome.storage.sync.get(DEFAULT_SETTINGS, (res) => {
+        if (!chrome.runtime.lastError && res) {
+          renderAll(res);
+          syncLiveTabSpeed();
+        }
+      });
+    });
 
     els.adblockEnabled.addEventListener('change', () => {
       const adblockEnabled = els.adblockEnabled.checked;
@@ -146,21 +316,47 @@
       chrome.storage.sync.set({ hideAntiAdblock: els.hideAntiAdblock.checked });
     });
 
+    els.resetStatsBtn.addEventListener('click', () => {
+      chrome.runtime.sendMessage({ type: 'RESET_STATS' }, (res) => {
+        if (chrome.runtime.lastError) return;
+        if (!res || res.ok) {
+          renderStats(0, 0);
+        }
+      });
+    });
+
     els.rememberSpeed.addEventListener('change', () => {
-      chrome.storage.sync.set({ rememberSpeed: els.rememberSpeed.checked });
+      const rememberSpeed = els.rememberSpeed.checked;
+      const speed = rememberSpeed ? clampSpeed(els.speedSlider.value) : 1.0;
+      chrome.storage.sync.set({ rememberSpeed, speed });
     });
 
     function applySpeedChange(val) {
       const speed = clampSpeed(val);
       updateSpeedUI(speed);
-      chrome.storage.sync.set({ speed });
+      if (els.rememberSpeed.checked) {
+        chrome.storage.sync.set({ speed });
+      }
       sendSpeedToActiveTab(speed);
     }
 
+    els.speedSlider.addEventListener('pointerdown', () => {
+      els.speedProgressSlider?.classList.add('is-dragging');
+    });
+    window.addEventListener('pointerup', () => {
+      els.speedProgressSlider?.classList.remove('is-dragging');
+    });
+    els.speedSlider.addEventListener('focus', () => {
+      els.speedProgressSlider?.classList.add('is-focused');
+    });
+    els.speedSlider.addEventListener('blur', () => {
+      els.speedProgressSlider?.classList.remove('is-focused');
+    });
     els.speedSlider.addEventListener('input', () => {
       updateSpeedUI(els.speedSlider.value);
     });
     els.speedSlider.addEventListener('change', () => {
+      els.speedProgressSlider?.classList.remove('is-dragging');
       applySpeedChange(els.speedSlider.value);
     });
 
