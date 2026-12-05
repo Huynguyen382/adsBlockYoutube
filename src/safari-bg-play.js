@@ -129,7 +129,7 @@
     }
   }
 
-  // Prevent YouTube from disabling Picture-in-Picture on Safari iOS
+  // Prevent YouTube from disabling Picture-in-Picture or kicking active PiP back to inline on Safari iOS
   try {
     if (typeof HTMLVideoElement !== 'undefined' && HTMLVideoElement.prototype) {
       Object.defineProperty(HTMLVideoElement.prototype, 'disablePictureInPicture', {
@@ -137,6 +137,15 @@
         get: () => false,
         set: () => {}
       });
+      if (typeof HTMLVideoElement.prototype.webkitSetPresentationMode === 'function') {
+        const origSetMode = HTMLVideoElement.prototype.webkitSetPresentationMode;
+        HTMLVideoElement.prototype.webkitSetPresentationMode = function (mode) {
+          if (enabled && mode !== 'picture-in-picture' && isInPipMode(this)) {
+            return;
+          }
+          return origSetMode.call(this, mode);
+        };
+      }
     }
   } catch (err) {
     // Ignore
@@ -273,10 +282,20 @@
   const hookedVideos = new WeakSet();
 
   function getActiveVideo() {
+    if (document.pictureInPictureElement && document.pictureInPictureElement.tagName === 'VIDEO') {
+      return document.pictureInPictureElement;
+    }
+    const videos = document.querySelectorAll('video');
+    for (let i = 0; i < videos.length; i++) {
+      if (videos[i].webkitPresentationMode === 'picture-in-picture') {
+        return videos[i];
+      }
+    }
     return (
       document.querySelector('#movie_player video.html5-main-video') ||
       document.querySelector('video.video-stream') ||
-      document.querySelector('video')
+      videos[0] ||
+      null
     );
   }
 

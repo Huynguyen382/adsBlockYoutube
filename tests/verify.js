@@ -1238,8 +1238,10 @@ async function testSafariBgPlayRuntime() {
     assert.strictEqual(doc.hasFocus(), false);
   }
 
-  // 3. Userscript v1.8.0: single dark-mode Premium logo inside clickable button/anchor, Smart App Banner meta removal,
-  //    inline below-video 1x/PiP bar (no landscape rotate), legacy v1.4 mini-bar cleanup, tap logo -> PiP + Home, and update popup
+  // 3. Userscript v1.9.0: single dark-mode Premium logo inside clickable button/anchor, Smart App Banner meta removal,
+  //    inline below-video 1x/PiP bar, PiP survival across Safari exit & Home SPA teardown (no videoTracks disable,
+  //    no DOM detach, MediaSource/SourceBuffer/revokeObjectURL/webkitSetPresentationMode guards, no accidental reload),
+  //    manual Pause inside PiP respected, and GitHub update popup
   {
     const userScriptCode = fs.readFileSync(path.join(ROOT, 'safari/youtube-premium-shield.user.js'), 'utf8');
     const doc = createMockDocument();
@@ -1250,7 +1252,7 @@ async function testSafariBgPlayRuntime() {
     doc.head.appendChild(smartBannerMeta);
     doc.documentElement.appendChild(doc.head);
 
-    // Simulate leftover v1.4.x floating mini-bar to ensure v1.8.0 cleans it up
+    // Simulate leftover v1.4.x floating mini-bar to ensure v1.9.0 cleans it up
     const legacyMiniBar = createMockElement('div', 'ytp-safari-mini-bar');
     doc.body.appendChild(legacyMiniBar);
 
@@ -1272,16 +1274,46 @@ async function testSafariBgPlayRuntime() {
     video.className = 'video-stream';
     video.paused = false;
     video.ended = false;
+    video.currentTime = 30;
+    video.duration = 600;
+    video.src = 'blob:https://m.youtube.com/pip-stream-1';
+    video.currentSrc = 'blob:https://m.youtube.com/pip-stream-1';
+    video.isConnected = true;
     video.videoWidth = 1920;
     video.videoHeight = 1080;
+    video.videoTracks = [{ selected: true }];
     video.webkitPresentationMode = 'inline';
     const modeCalls = [];
-    video.webkitSetPresentationMode = (mode) => {
+    const origSetMode = function (mode) {
       modeCalls.push(mode);
-      video.webkitPresentationMode = mode;
+      this.webkitPresentationMode = mode;
+    };
+    function MockHTMLVideoElement() {}
+    MockHTMLVideoElement.prototype = { webkitSetPresentationMode: origSetMode };
+    Object.setPrototypeOf(video, MockHTMLVideoElement.prototype);
+    let playCalls = 0;
+    video.play = () => {
+      playCalls++;
+      video.paused = false;
+      return Promise.resolve();
     };
     playerContainer.appendChild(video);
     doc.body.appendChild(playerContainer);
+
+    // Mock MediaSource, ManagedMediaSource, SourceBuffer & URL.revokeObjectURL to test teardown guards
+    let msEnded = false;
+    let msRemovedSb = false;
+    let sbAborted = false;
+    let sbRemovedRanges = [];
+    let revokedUrls = [];
+    function MockManagedMediaSource() {}
+    MockManagedMediaSource.prototype.endOfStream = function () { msEnded = true; };
+    MockManagedMediaSource.prototype.removeSourceBuffer = function () { msRemovedSb = true; };
+    function MockSourceBuffer() {}
+    MockSourceBuffer.prototype.abort = function () { sbAborted = true; };
+    MockSourceBuffer.prototype.remove = function (s, e) { sbRemovedRanges.push([s, e]); };
+    class MockURL extends URL {}
+    MockURL.revokeObjectURL = (u) => { revokedUrls.push(u); };
 
     const metaSection = createMockElement('ytm-slim-video-metadata-section-renderer');
     const titleEl = createMockElement('h2');
@@ -1292,21 +1324,34 @@ async function testSafariBgPlayRuntime() {
     const winEvents = createEventTarget();
     const audioSession = { type: 'auto' };
     let assignedHref = null;
+    const mockLocation = {
+      href: 'https://m.youtube.com/watch?v=abc123',
+      pathname: '/watch',
+      assign(url) { assignedHref = url; }
+    };
+    const mockHistory = {
+      length: 2,
+      pushState(_state, _title, nextUrl) {
+        mockLocation.pathname = nextUrl;
+        mockLocation.href = `https://m.youtube.com${nextUrl}`;
+      },
+      replaceState() {},
+      back() {}
+    };
     const ctx = {
       console,
-      URL,
+      URL: MockURL,
+      HTMLVideoElement: MockHTMLVideoElement,
+      ManagedMediaSource: MockManagedMediaSource,
+      SourceBuffer: MockSourceBuffer,
       WeakSet,
       Set,
       Promise,
       document: doc,
       innerWidth: 390,
       innerHeight: 844,
-      history: { length: 1, back() {} },
-      location: {
-        href: 'https://m.youtube.com/watch?v=abc123',
-        pathname: '/watch',
-        assign(url) { assignedHref = url; }
-      },
+      history: mockHistory,
+      location: mockLocation,
       navigator: {
         userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
         vendor: 'Apple Computer, Inc.',
@@ -1348,7 +1393,7 @@ async function testSafariBgPlayRuntime() {
     assert.strictEqual(svgs[0].parentNode, endpoint, 'Premium SVG must be mounted INSIDE the clickable logo endpoint');
     assert.strictEqual(svgs[0].querySelector('.ytp-safari-wordmark').getAttribute('fill'), '#FFFFFF');
 
-    // Watch bar must mount inline as first child of metadata section with ONLY 1x & PiP (no landscape rotate button)
+    // Watch bar must mount inline as first child of metadata section with ONLY 1x & PiP
     const watchBar = doc.getElementById('ytp-safari-watch-bar');
     assert.ok(watchBar, 'Inline watch control bar must be created');
     assert.strictEqual(watchBar.parentNode, metaSection, 'Watch bar must mount inside ytm-slim-video-metadata-section-renderer');
@@ -1356,17 +1401,54 @@ async function testSafariBgPlayRuntime() {
     assert.ok(watchBar.classList.contains('ytp-safari-bar-inline'));
     assert.strictEqual(doc.getElementById('ytp-safari-fs-btn'), null, 'Landscape rotate button must be removed');
 
+    // Exiting Safari (visibilitychange/pagehide/blur) MUST NOT disable video.videoTracks (which kills iOS PiP!)
+    winEvents.dispatchEvent({ type: 'blur', stopImmediatePropagation() {} });
+    doc.dispatchEvent({ type: 'visibilitychange', stopImmediatePropagation() {} });
+    assert.strictEqual(video.videoTracks[0].selected, true, 'Background transition must NEVER disable videoTracks');
+
     // Tapping clickable endpoint inside Premium logo while watching:
-    // 1) enters PiP synchronously, 2) does NOT cancel native click, 3) falls back to '/' if SPA did not navigate
+    // 1) enters PiP synchronously, 2) lets YouTube SPA pushState('/') run, 3) does NOT force full reload
     let nativeEndpointClicked = false;
-    endpoint.addEventListener('click', () => { nativeEndpointClicked = true; });
+    endpoint.addEventListener('click', () => {
+      nativeEndpointClicked = true;
+      ctx.history.pushState({}, '', '/');
+    });
     endpoint.click();
     assert.strictEqual(modeCalls[modeCalls.length - 1], 'picture-in-picture');
     assert.strictEqual(nativeEndpointClicked, true, 'Tapping Premium logo must NOT block YouTube native click handler');
-    await new Promise((r) => setTimeout(r, 90));
-    assert.strictEqual(assignedHref, '/', 'Tapping Premium logo must guarantee navigation back to Home if SPA did not navigate');
+    assert.ok(doc.documentElement.classList.contains('ytp-safari-pip-home-active'), 'Home PiP CSS keep-alive class must activate on Home');
 
-    // Auto-update checker shows popup when GitHub has a newer version (9.9.9 > 1.8.0)
+    // YouTube SPA teardown attempts during PiP on Home MUST be blocked:
+    video.webkitSetPresentationMode('inline');
+    assert.strictEqual(video.webkitPresentationMode, 'picture-in-picture', 'YouTube must NOT kick active PiP back to inline');
+    ctx.URL.revokeObjectURL(video.src);
+    assert.strictEqual(revokedUrls.length, 0, 'Active PiP blob URL must NOT be revoked on Home nav');
+    const ms = new ctx.ManagedMediaSource();
+    const sb = new ctx.SourceBuffer();
+    ms.endOfStream();
+    ms.removeSourceBuffer(sb);
+    sb.abort();
+    sb.remove(0, Infinity);
+    sb.remove(0, 10); // normal past-segment eviction (< currentTime - 1) MUST still be allowed
+    assert.strictEqual(msEnded, false, 'ManagedMediaSource.endOfStream must be blocked during Home PiP');
+    assert.strictEqual(msRemovedSb, false, 'ManagedMediaSource.removeSourceBuffer must be blocked during Home PiP');
+    assert.strictEqual(sbAborted, false, 'SourceBuffer.abort must be blocked during Home PiP');
+    assert.deepStrictEqual(sbRemovedRanges, [[0, 10]], 'Full-range SourceBuffer.remove must be blocked while past-buffer eviction remains allowed');
+
+    await new Promise((r) => setTimeout(r, 90));
+    assert.strictEqual(assignedHref, null, 'Fallback must NOT force full-page location.assign when SPA pushState navigated');
+
+    // Manual pause inside floating PiP after exiting Safari MUST still stay paused (never auto-resume)
+    winEvents.dispatchEvent({ type: 'blur', stopImmediatePropagation() {} });
+    doc.dispatchEvent({ type: 'visibilitychange', stopImmediatePropagation() {} });
+    const playCallsBeforeManualPause = playCalls;
+    video.paused = true;
+    video.dispatchEvent({ type: 'pause' });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.strictEqual(video.paused, true, 'Manual pause inside floating PiP must stay paused');
+    assert.strictEqual(playCalls, playCallsBeforeManualPause, 'Manual pause inside PiP must NOT auto-resume');
+
+    // Auto-update checker shows popup when GitHub has a newer version (9.9.9 > 1.9.0)
     const updPopup = doc.getElementById('ytp-safari-update-popup');
     assert.ok(updPopup, 'Update notification popup must appear when newer version exists on GitHub');
     assert.ok(updPopup.querySelector('.ytp-upd-title').textContent.includes('v9.9.9'));

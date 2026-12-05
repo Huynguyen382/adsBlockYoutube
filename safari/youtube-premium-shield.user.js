@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      1.8.0
+// @version      1.9.0
 // @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x & PiP nổi bật ngay dưới video, bấm logo Premium về trang chủ giữ PiP, phát tắt màn hình Safari và tự động báo cập nhật từ GitHub.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '1.8.0';
+  const SCRIPT_VERSION = '1.9.0';
   const UPDATE_RAW_URL =
     'https://raw.githubusercontent.com/Huynguyen382/adsBlockYoutube/feat/safari-background-play/safari/youtube-premium-shield.user.js';
   const UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
@@ -105,10 +105,32 @@
     !/Chrome|Chromium|CriOS|FxiOS|Edg|EdgiOS|EdgA|OPR|OPiOS|Brave|Firefox|SamsungBrowser|Vivaldi/i.test(ua) &&
     (/Safari/i.test(ua) || (/(?:iPhone|iPad|iPod)/i.test(ua) && /AppleWebKit/i.test(ua)));
 
-  const getActiveVideo = () =>
-    document.querySelector('#movie_player video.html5-main-video') ||
-    document.querySelector('video.video-stream') ||
-    document.querySelector('video');
+  function getActiveVideo() {
+    try {
+      if (document.pictureInPictureElement && document.pictureInPictureElement.tagName === 'VIDEO') {
+        return document.pictureInPictureElement;
+      }
+      const allVideos = document.querySelectorAll('video');
+      for (let i = 0; i < allVideos.length; i++) {
+        if (allVideos[i].webkitPresentationMode === 'picture-in-picture') {
+          return allVideos[i];
+        }
+      }
+      if (protectedPipVideo && protectedPipVideo.isConnected && !protectedPipVideo.ended) {
+        return protectedPipVideo;
+      }
+      const primary =
+        document.querySelector('#movie_player video.html5-main-video') ||
+        document.querySelector('video.video-stream');
+      if (primary) return primary;
+      for (let i = 0; i < allVideos.length; i++) {
+        if (!allVideos[i].paused && !allVideos[i].ended) return allVideos[i];
+      }
+      return allVideos[0] || null;
+    } catch (e) {
+      return document.querySelector('video');
+    }
+  }
 
   // Keep original fetch early for GitHub update check & ad-pruning wrapper
   const origFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
@@ -149,9 +171,23 @@
   let shouldBePlaying = false;
   let lastPipTransitionTime = 0;
   let lastHomePipNavTime = 0;
+  let lastSpaNavEventTime = 0;
+  let lastSpaBrowseFetchTime = 0;
+  let allowExitPip = false;
+  let pipProtectionReleasedForNewVideo = 0;
   let protectedPipVideo = null;
-  let protectedOriginalParent = null;
-  let protectedNextSibling = null;
+  let protectedWatchVideoId = '';
+  const keptHiddenAncestors = new Set();
+
+  function getWatchVideoId(href) {
+    try {
+      const u = new URL(href || window.location.href);
+      return u.searchParams.get('v') || '';
+    } catch (e) {
+      const m = String(href || '').match(/[?&]v=([^&#]+)/);
+      return m ? m[1] : '';
+    }
+  }
 
   function isInPipMode(video) {
     if (!video) return false;
@@ -162,37 +198,48 @@
   }
 
   function isPipProtectedNow(video) {
-    if (!video) return false;
+    if (!video || !cfg.bgPlayEnabled) return false;
+    if (Date.now() - pipProtectionReleasedForNewVideo < 4000) return false;
+    if (isInPipMode(video)) return true;
     return (
       video === protectedPipVideo &&
-      (isInPipMode(video) || (Date.now() - lastHomePipNavTime < 5000))
+      ((Date.now() - lastHomePipNavTime < 6000) || (Date.now() - lastPipTransitionTime < 4000))
     );
   }
 
-  function ensurePipKeeperContainer() {
-    let keeper = document.getElementById('ytp-safari-pip-keeper');
-    if (!keeper && document.body) {
-      keeper = document.createElement('div');
-      keeper.id = 'ytp-safari-pip-keeper';
-      document.body.appendChild(keeper);
-    }
-    return keeper;
+  function isHomeOrTransitionPipProtected() {
+    if (!protectedPipVideo || !isPipProtectedNow(protectedPipVideo)) return false;
+    const isNonWatch = !/^\/watch/.test(window.location.pathname || '');
+    return isNonWatch || (Date.now() - lastHomePipNavTime < 15000);
   }
 
-  function restoreProtectedPipVideoIfNeeded() {
-    if (!protectedPipVideo) return;
-    if (protectedOriginalParent && protectedOriginalParent.isConnected && protectedPipVideo.parentNode !== protectedOriginalParent) {
-      try {
-        if (protectedNextSibling && protectedNextSibling.parentNode === protectedOriginalParent) {
-          protectedOriginalParent.insertBefore(protectedPipVideo, protectedNextSibling);
-        } else {
-          protectedOriginalParent.appendChild(protectedPipVideo);
-        }
-      } catch (e) {}
+  function syncPipHomeOverlayClass() {
+    const html = document.documentElement;
+    if (!html) return;
+    const isNonWatch = !/^\/watch/.test(window.location.pathname || '');
+    const active = Boolean(protectedPipVideo && isPipProtectedNow(protectedPipVideo) && isNonWatch);
+    html.classList.toggle('ytp-safari-pip-home-active', active);
+  }
+
+  function releasePipProtection(forNewVideo) {
+    if (forNewVideo) {
+      pipProtectionReleasedForNewVideo = Date.now();
     }
+    if (protectedPipVideo && protectedPipVideo.classList) {
+      protectedPipVideo.classList.remove('ytp-safari-pip-video');
+    }
+    keptHiddenAncestors.forEach((el) => {
+      try {
+        if (el && el.classList) el.classList.remove('ytp-safari-pip-hidden-ancestor');
+      } catch (e) {}
+    });
+    keptHiddenAncestors.clear();
     protectedPipVideo = null;
-    protectedOriginalParent = null;
-    protectedNextSibling = null;
+    protectedWatchVideoId = '';
+    lastHomePipNavTime = 0;
+    if (document.documentElement) {
+      document.documentElement.classList.remove('ytp-safari-pip-home-active');
+    }
   }
 
   // =========================================================
@@ -347,6 +394,7 @@
       } catch (e) {}
     }
 
+    let origWebkitSetPresentationMode = null;
     try {
       if (typeof HTMLVideoElement !== 'undefined' && HTMLVideoElement.prototype) {
         Object.defineProperty(HTMLVideoElement.prototype, 'disablePictureInPicture', {
@@ -359,26 +407,64 @@
           get: () => false,
           set: () => {}
         });
+        if (typeof HTMLVideoElement.prototype.webkitSetPresentationMode === 'function') {
+          origWebkitSetPresentationMode = HTMLVideoElement.prototype.webkitSetPresentationMode;
+          HTMLVideoElement.prototype.webkitSetPresentationMode = function (mode) {
+            if (!allowExitPip && cfg.bgPlayEnabled && mode !== 'picture-in-picture' && isPipProtectedNow(this)) {
+              return;
+            }
+            return origWebkitSetPresentationMode.call(this, mode);
+          };
+        }
+      }
+      if (typeof document.exitPictureInPicture === 'function') {
+        const origExitPip = document.exitPictureInPicture.bind(document);
+        document.exitPictureInPicture = function () {
+          if (!allowExitPip && cfg.bgPlayEnabled && document.pictureInPictureElement && isPipProtectedNow(document.pictureInPictureElement)) {
+            return Promise.resolve();
+          }
+          return origExitPip();
+        };
       }
     } catch (e) {}
 
-    // Protect an active PiP <video> from being detached or having src cleared by YouTube SPA on Home nav
+    // Track SPA history transitions so Home fallback NEVER force-reloads while SPA is navigating
+    try {
+      if (window.history) {
+        const origPushState = typeof window.history.pushState === 'function' ? window.history.pushState.bind(window.history) : null;
+        const origReplaceState = typeof window.history.replaceState === 'function' ? window.history.replaceState.bind(window.history) : null;
+        if (origPushState) {
+          window.history.pushState = function () {
+            lastSpaNavEventTime = Date.now();
+            const res = origPushState.apply(window.history, arguments);
+            syncPipHomeOverlayClass();
+            return res;
+          };
+        }
+        if (origReplaceState) {
+          window.history.replaceState = function () {
+            lastSpaNavEventTime = Date.now();
+            const res = origReplaceState.apply(window.history, arguments);
+            syncPipHomeOverlayClass();
+            return res;
+          };
+        }
+      }
+    } catch (e) {}
+
+    // Protect an active PiP <video> WITHOUT ever detaching it from the DOM
+    // (detaching/reparenting via appendChild fires WebKit HTMLVideoElement::removedFromAncestor and kills PiP!)
     const origRemoveChild = typeof Node !== 'undefined' && Node.prototype && Node.prototype.removeChild;
     if (typeof origRemoveChild === 'function') {
       try {
         Node.prototype.removeChild = function (child) {
           if (protectedPipVideo && isPipProtectedNow(protectedPipVideo) && child && (child === protectedPipVideo || (child.contains && child.contains(protectedPipVideo)))) {
-            const keeper = ensurePipKeeperContainer();
-            if (keeper && protectedPipVideo.parentNode !== keeper) {
-              keeper.appendChild(protectedPipVideo);
-              if (protectedPipVideo.paused && shouldBePlaying && !protectedPipVideo.ended) {
-                try {
-                  const p = protectedPipVideo.play();
-                  if (p && typeof p.catch === 'function') p.catch(() => {});
-                } catch (e) {}
-              }
+            if (child !== protectedPipVideo && child.classList) {
+              child.classList.add('ytp-safari-pip-hidden-ancestor');
+              keptHiddenAncestors.add(child);
             }
-            if (child === protectedPipVideo) return child;
+            syncPipHomeOverlayClass();
+            return child;
           }
           return origRemoveChild.call(this, child);
         };
@@ -390,22 +476,75 @@
       try {
         Element.prototype.remove = function () {
           if (protectedPipVideo && isPipProtectedNow(protectedPipVideo) && (this === protectedPipVideo || (this.contains && this.contains(protectedPipVideo)))) {
-            const keeper = ensurePipKeeperContainer();
-            if (keeper && protectedPipVideo.parentNode !== keeper) {
-              keeper.appendChild(protectedPipVideo);
-              if (protectedPipVideo.paused && shouldBePlaying && !protectedPipVideo.ended) {
-                try {
-                  const p = protectedPipVideo.play();
-                  if (p && typeof p.catch === 'function') p.catch(() => {});
-                } catch (e) {}
-              }
+            if (this !== protectedPipVideo && this.classList) {
+              this.classList.add('ytp-safari-pip-hidden-ancestor');
+              keptHiddenAncestors.add(this);
             }
-            if (this === protectedPipVideo) return;
+            syncPipHomeOverlayClass();
+            return;
           }
           return origElemRemove.call(this);
         };
       } catch (e) {}
     }
+
+    // Protect MediaSource / ManagedMediaSource (iOS 17+) & SourceBuffer & Blob URL from teardown during PiP Home nav
+    try {
+      if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        const origRevokeObjectURL = URL.revokeObjectURL.bind(URL);
+        URL.revokeObjectURL = function (url) {
+          if (protectedPipVideo && isPipProtectedNow(protectedPipVideo) && url && (url === protectedPipVideo.src || url === protectedPipVideo.currentSrc)) {
+            return;
+          }
+          return origRevokeObjectURL(url);
+        };
+      }
+      [typeof MediaSource !== 'undefined' ? MediaSource : null, typeof ManagedMediaSource !== 'undefined' ? ManagedMediaSource : null].forEach((MS) => {
+        if (!MS || !MS.prototype) return;
+        if (typeof MS.prototype.endOfStream === 'function') {
+          const origEnd = MS.prototype.endOfStream;
+          MS.prototype.endOfStream = function () {
+            if (isHomeOrTransitionPipProtected() && protectedPipVideo && !protectedPipVideo.ended) {
+              const dur = protectedPipVideo.duration;
+              const cur = protectedPipVideo.currentTime || 0;
+              if (!Number.isFinite(dur) || cur < dur - 2) {
+                return;
+              }
+            }
+            return origEnd.apply(this, arguments);
+          };
+        }
+        if (typeof MS.prototype.removeSourceBuffer === 'function') {
+          const origRemoveSB = MS.prototype.removeSourceBuffer;
+          MS.prototype.removeSourceBuffer = function () {
+            if (isHomeOrTransitionPipProtected()) return;
+            return origRemoveSB.apply(this, arguments);
+          };
+        }
+      });
+      if (typeof SourceBuffer !== 'undefined' && SourceBuffer.prototype) {
+        if (typeof SourceBuffer.prototype.abort === 'function') {
+          const origAbort = SourceBuffer.prototype.abort;
+          SourceBuffer.prototype.abort = function () {
+            if (isHomeOrTransitionPipProtected()) return;
+            return origAbort.apply(this, arguments);
+          };
+        }
+        if (typeof SourceBuffer.prototype.remove === 'function') {
+          const origSbRemove = SourceBuffer.prototype.remove;
+          SourceBuffer.prototype.remove = function (start, end) {
+            if (isHomeOrTransitionPipProtected() && protectedPipVideo) {
+              const cur = protectedPipVideo.currentTime || 0;
+              // Allow normal past-segment eviction (end < cur - 1); block player teardown wipes covering current/future time
+              if (!Number.isFinite(end) || end >= cur - 1) {
+                return;
+              }
+            }
+            return origSbRemove.apply(this, arguments);
+          };
+        }
+      }
+    } catch (e) {}
 
     try {
       if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype) {
@@ -444,11 +583,16 @@
       }
     } catch (e) {}
 
-    const BLOCKED_YT_EVENTS = new Set([
+    const BLOCKED_DOC_WIN_EVENTS = new Set([
       'visibilitychange',
       'webkitvisibilitychange',
       'pagehide',
       'freeze'
+    ]);
+    const BLOCKED_PIP_EVENTS = new Set([
+      'webkitpresentationmodechanged',
+      'enterpictureinpicture',
+      'leavepictureinpicture'
     ]);
     const origAddEventListener =
       typeof EventTarget !== 'undefined' && EventTarget.prototype && EventTarget.prototype.addEventListener;
@@ -467,18 +611,49 @@
     if (typeof origAddEventListener === 'function') {
       try {
         EventTarget.prototype.addEventListener = function (type, listener, options) {
-          if (
-            internalListenerDepth === 0 &&
-            cfg.bgPlayEnabled &&
-            (this === document || this === window) &&
-            (BLOCKED_YT_EVENTS.has(type) || (this === window && type === 'blur'))
-          ) {
-            return;
+          if (internalListenerDepth === 0 && cfg.bgPlayEnabled) {
+            if (
+              (this === document || this === window) &&
+              (BLOCKED_DOC_WIN_EVENTS.has(type) || (this === window && type === 'blur'))
+            ) {
+              return;
+            }
+            // Suppress YouTube's PiP presentation-mode listeners while keeping native fullscreen listeners working
+            if (BLOCKED_PIP_EVENTS.has(type)) {
+              if (type !== 'webkitpresentationmodechanged' || typeof listener !== 'function') {
+                return;
+              }
+              const wrapped = function (evt) {
+                const target = (evt && evt.target) || this;
+                if (cfg.bgPlayEnabled && target && (target.webkitPresentationMode === 'picture-in-picture' || isPipProtectedNow(target))) {
+                  return;
+                }
+                return listener.call(this, evt);
+              };
+              return origAddEventListener.call(this, type, wrapped, options);
+            }
           }
           return origAddEventListener.call(this, type, listener, options);
         };
       } catch (e) {}
     }
+
+    // Block inline onvisibilitychange / onpagehide / onblur property assignments by YouTube
+    [
+      [document, 'onvisibilitychange'],
+      [document, 'onwebkitvisibilitychange'],
+      [window, 'onpagehide'],
+      [window, 'onblur'],
+      [window, 'onfreeze']
+    ].forEach(([obj, prop]) => {
+      try {
+        Object.defineProperty(obj, prop, {
+          configurable: true,
+          get: () => null,
+          set: () => {}
+        });
+      } catch (e) {}
+    });
 
     let lastBackgroundTime = 0;
     let lastFullscreenExitTime = 0;
@@ -486,7 +661,6 @@
     let resumeAttempts = 0;
     let intentionalMediaSessionPause = false;
     let lastPresentationMode = 'inline';
-    let disabledVideoTrackForBg = false;
 
     function isLikelyPauseControl(target) {
       if (!target || typeof target.closest !== 'function') return false;
@@ -512,6 +686,14 @@
           ensurePlaybackAudioSession();
           if (isLikelyPauseControl(evt.target)) {
             lastPauseControlTapTime = Date.now();
+          }
+          // If user is browsing Home with PiP active and taps a NEW video card, release old PiP protection cleanly
+          if (t === 'click' && protectedPipVideo && !/^\/watch/.test(window.location.pathname || '')) {
+            const target = evt && evt.target;
+            const watchLink = target && typeof target.closest === 'function' && target.closest('a[href*="/watch"], ytm-compact-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer');
+            if (watchLink) {
+              releasePipProtection(true);
+            }
           }
         },
         true
@@ -583,18 +765,15 @@
       } catch (e) {}
     }
 
-    function toggleVideoTracksForBackground(video, toBackground) {
+    const origSetAttr = typeof Element !== 'undefined' && Element.prototype && Element.prototype.setAttribute;
+    if (typeof origSetAttr === 'function') {
       try {
-        if (!video || !video.videoTracks || video.videoTracks.length === 0) return;
-        if (toBackground && !isInPipMode(video)) {
-          for (let i = 0; i < video.videoTracks.length; i++) {
-            video.videoTracks[i].selected = false;
+        Element.prototype.setAttribute = function (name, val) {
+          if (name === 'src' && (!val || val === '') && this && this.tagName === 'VIDEO' && isPipProtectedNow(this)) {
+            return;
           }
-          disabledVideoTrackForBg = true;
-        } else if (!toBackground && disabledVideoTrackForBg) {
-          video.videoTracks[0].selected = true;
-          disabledVideoTrackForBg = false;
-        }
+          return origSetAttr.call(this, name, val);
+        };
       } catch (e) {}
     }
 
@@ -618,6 +797,7 @@
       if (!cfg.bgPlayEnabled) return;
       const hiddenNow = getRealHidden();
       const v = getActiveVideo();
+      // NEVER disable videoTracks or interfere with active/transitioning iOS PiP when exiting Safari!
       if (v && isInPipMode(v)) {
         if (evt && typeof evt.stopImmediatePropagation === 'function') {
           evt.stopImmediatePropagation();
@@ -628,12 +808,9 @@
         lastBackgroundTime = Date.now();
         resumeAttempts = 0;
         ensurePlaybackAudioSession();
-        if (v && shouldBePlaying && !v.ended) {
-          if (hiddenNow) toggleVideoTracksForBackground(v, true);
-          if (v.paused) tryPlaySync(v);
+        if (v && shouldBePlaying && !v.ended && v.paused) {
+          tryPlaySync(v);
         }
-      } else if (!hiddenNow && v) {
-        toggleVideoTracksForBackground(v, false);
       }
       if (evt && typeof evt.stopImmediatePropagation === 'function') {
         evt.stopImmediatePropagation();
@@ -705,20 +882,21 @@
 
           if (mode === 'picture-in-picture') {
             lastPipTransitionTime = Date.now();
-            toggleVideoTracksForBackground(video, false);
+            protectedPipVideo = video;
+            if (!protectedWatchVideoId) protectedWatchVideoId = getWatchVideoId();
+            if (video.classList) video.classList.add('ytp-safari-pip-video');
+            syncPipHomeOverlayClass();
             if (cfg.bgPlayEnabled && evt && typeof evt.stopImmediatePropagation === 'function') {
               evt.stopImmediatePropagation();
             }
           } else if (mode === 'inline' && prev === 'fullscreen') {
             lastFullscreenExitTime = Date.now();
-            toggleVideoTracksForBackground(video, false);
             if (shouldBePlaying) {
               safeResumeVideo(video, [60, 220, 480]);
             }
           } else if (mode === 'inline') {
-            toggleVideoTracksForBackground(video, false);
             if (video === protectedPipVideo && (Date.now() - lastHomePipNavTime > 1200)) {
-              restoreProtectedPipVideoIfNeeded();
+              releasePipProtection();
             }
           }
         },
@@ -730,7 +908,6 @@
         'webkitendfullscreen',
         () => {
           lastFullscreenExitTime = Date.now();
-          toggleVideoTracksForBackground(video, false);
           if (shouldBePlaying) {
             safeResumeVideo(video, [60, 220, 480]);
           }
@@ -935,9 +1112,13 @@
 
   if (origFetch) {
     window.fetch = async function (input, init) {
+      const reqUrl = typeof input === 'string' ? input : (input instanceof URL ? input.href : (input && input.url) || '');
+      if (/\/youtubei\/v1\/browse/.test(reqUrl)) {
+        lastSpaBrowseFetchTime = Date.now();
+      }
       const response = await origFetch(input, init);
       if (!cfg.adblockEnabled) return response;
-      const url = typeof input === 'string' ? input : (input instanceof URL ? input.href : (input && input.url) || response.url || '');
+      const url = reqUrl || response.url || '';
       if (!API_REGEX.test(url)) return response;
       const origJson = response.json && response.json.bind(response);
       if (origJson) {
@@ -1082,19 +1263,47 @@
       v.removeAttribute('disablepictureinpicture');
       if (typeof v.webkitSetPresentationMode === 'function') {
         const alreadyPip = v.webkitPresentationMode === 'picture-in-picture';
-        if (forceEnter && alreadyPip) return true;
+        if (forceEnter && alreadyPip) {
+          protectedPipVideo = v;
+          if (v.classList) v.classList.add('ytp-safari-pip-video');
+          return true;
+        }
         const nextMode = alreadyPip ? 'inline' : 'picture-in-picture';
         if (nextMode === 'picture-in-picture') {
+          pipProtectionReleasedForNewVideo = 0;
           lastPipTransitionTime = Date.now();
+          protectedPipVideo = v;
+          if (!protectedWatchVideoId) protectedWatchVideoId = getWatchVideoId();
+          if (v.classList) v.classList.add('ytp-safari-pip-video');
+          v.webkitSetPresentationMode(nextMode);
+        } else {
+          allowExitPip = true;
+          try {
+            v.webkitSetPresentationMode(nextMode);
+          } finally {
+            allowExitPip = false;
+          }
+          releasePipProtection();
         }
-        v.webkitSetPresentationMode(nextMode);
         return true;
       }
       if (document.pictureInPictureEnabled && typeof v.requestPictureInPicture === 'function') {
         if (document.pictureInPictureElement) {
-          if (!forceEnter) document.exitPictureInPicture().catch(() => {});
+          if (!forceEnter) {
+            allowExitPip = true;
+            try {
+              document.exitPictureInPicture().catch(() => {});
+            } finally {
+              allowExitPip = false;
+            }
+            releasePipProtection();
+          }
         } else {
+          pipProtectionReleasedForNewVideo = 0;
           lastPipTransitionTime = Date.now();
+          protectedPipVideo = v;
+          if (!protectedWatchVideoId) protectedWatchVideoId = getWatchVideoId();
+          if (v.classList) v.classList.add('ytp-safari-pip-video');
           v.requestPictureInPicture().catch(() => {});
         }
         return true;
@@ -1118,8 +1327,16 @@
     return false;
   }
 
-  function fallbackNavigateHome(beforeHref) {
-    if (window.location.href !== beforeHref || (window.location.pathname || '') === '/') return;
+  function fallbackNavigateHome(beforeHref, tapTime) {
+    // Abort fallback if YouTube's SPA already navigated or started fetching Home browse data
+    if (
+      window.location.href !== beforeHref ||
+      (window.location.pathname || '') === '/' ||
+      lastSpaNavEventTime >= tapTime ||
+      lastSpaBrowseFetchTime >= tapTime
+    ) {
+      return;
+    }
 
     // 1. Try YouTube SPA Home tab first (preserves active PiP without full page reload)
     const spaHomeTab =
@@ -1130,12 +1347,17 @@
       dispatchRealSpaClick(spaHomeTab);
     }
 
-    // 2. Guaranteed fallback: if URL still didn't change, navigate directly to '/'
+    // 2. Last-resort fallback only if ZERO SPA navigation occurred
     setTimeout(() => {
-      if (window.location.href === beforeHref && (window.location.pathname || '') !== '/') {
+      if (
+        window.location.href === beforeHref &&
+        (window.location.pathname || '') !== '/' &&
+        lastSpaNavEventTime < tapTime &&
+        lastSpaBrowseFetchTime < tapTime
+      ) {
         window.location.assign('/');
       }
-    }, 250);
+    }, 400);
   }
 
   function bindLogoHomeWithPip(host) {
@@ -1145,12 +1367,13 @@
     host.style.cursor = 'pointer';
 
     // Capture-phase listener WITHOUT preventDefault/stopImmediatePropagation:
-    // 1) Synchronously enters iOS PiP + arms DOM/media guards inside the user tap gesture
-    // 2) Lets the real trusted tap proceed straight into YouTube's own SPA Home router
-    // 3) Runs a guaranteed fallback if YouTube's native router didn't navigate
+    // 1) Synchronously enters iOS PiP + arms DOM/media/MediaSource guards inside the user tap gesture
+    // 2) Lets the real trusted tap proceed straight into YouTube's own SPA Home router (zero full reload!)
+    // 3) Runs a delayed fallback ONLY if YouTube's SPA router never started navigating
     host.addEventListener(
       'click',
       () => {
+        const tapTime = Date.now();
         const beforeHref = window.location.href;
         const beforePath = window.location.pathname || '';
         const isWatch = /\/(?:watch|shorts)/.test(beforePath);
@@ -1158,15 +1381,17 @@
         const hasActiveVideo = Boolean(v && !v.ended && (!v.paused || shouldBePlaying));
 
         if (isWatch && hasActiveVideo) {
+          pipProtectionReleasedForNewVideo = 0;
           protectedPipVideo = v;
-          protectedOriginalParent = v.parentNode;
-          protectedNextSibling = v.nextSibling;
-          lastHomePipNavTime = Date.now();
+          protectedWatchVideoId = getWatchVideoId(beforeHref);
+          lastHomePipNavTime = tapTime;
+          lastPipTransitionTime = tapTime;
+          if (v.classList) v.classList.add('ytp-safari-pip-video');
           triggerIosPip(true);
         }
 
         if (beforePath !== '/') {
-          setTimeout(() => fallbackNavigateHome(beforeHref), 450);
+          setTimeout(() => fallbackNavigateHome(beforeHref, tapTime), 1500);
         }
       },
       true
@@ -1440,11 +1665,13 @@
   }
 
   const injectStyle = () => {
-    const legacyStyle = document.getElementById('ytp-shield-safari-css');
-    if (legacyStyle) legacyStyle.remove();
-    if (document.getElementById('ytp-shield-safari-css-v18')) return;
+    ['ytp-shield-safari-css', 'ytp-shield-safari-css-v18'].forEach((oldId) => {
+      const old = document.getElementById(oldId);
+      if (old) old.remove();
+    });
+    if (document.getElementById('ytp-shield-safari-css-v19')) return;
     const style = document.createElement('style');
-    style.id = 'ytp-shield-safari-css-v18';
+    style.id = 'ytp-shield-safari-css-v19';
     style.textContent = [
       // Hide ads + all in-page "Open in YouTube App" banners/dialogs/buttons
       'ytd-ad-slot-renderer, ytm-promoted-sparkles-web-renderer, ytm-promoted-video-renderer,',
@@ -1454,8 +1681,12 @@
       '.open-app-button, a[href^="vnd.youtube"], a[href^="intent://"], a[href*="applinks"],',
       '#player-ads, #masthead-ad, .ad-showing .ytp-ad-overlay-container { display: none !important; }',
 
-      // Hidden keeper container so PiP <video> survives SPA navigation to Home
-      '#ytp-safari-pip-keeper { position: fixed !important; width: 1px !important; height: 1px !important; opacity: 0.01 !important; pointer-events: none !important; top: -10px !important; left: -10px !important; overflow: hidden !important; }',
+      // Keep active PiP <video> rendered (NEVER display:none and NEVER detached!) while browsing Home
+      '.ytp-safari-pip-hidden-ancestor { position: fixed !important; top: 0 !important; left: 0 !important; width: 2px !important; height: 2px !important; opacity: 0.01 !important; pointer-events: none !important; overflow: hidden !important; z-index: -1 !important; display: block !important; visibility: visible !important; }',
+      'html.ytp-safari-pip-home-active #player-container-id, html.ytp-safari-pip-home-active .player-container,',
+      'html.ytp-safari-pip-home-active #player, html.ytp-safari-pip-home-active #movie_player,',
+      'html.ytp-safari-pip-home-active .html5-video-container, html.ytp-safari-pip-home-active video.ytp-safari-pip-video { display: block !important; visibility: visible !important; }',
+      'html.ytp-safari-pip-home-active #player-container-id { position: fixed !important; top: 0 !important; left: 0 !important; width: 2px !important; height: 2px !important; opacity: 0.01 !important; pointer-events: none !important; overflow: hidden !important; z-index: -1 !important; }',
 
       // Single crisp Premium logo (clickable area stays intact on button/anchor)
       '.ytp-safari-orig-logo-hidden { display: none !important; }',
@@ -1524,15 +1755,24 @@
     let lastHref = window.location.href;
     setInterval(() => {
       if (window.location.href !== lastHref) {
-        const prevPath = lastHref;
         lastHref = window.location.href;
-        if (/\/watch/.test(window.location.pathname || '') && prevPath !== lastHref) {
-          restoreProtectedPipVideoIfNeeded();
+        const curPath = window.location.pathname || '';
+        if (/^\/watch/.test(curPath)) {
+          const nextVid = getWatchVideoId(lastHref);
+          if (protectedWatchVideoId && nextVid && nextVid !== protectedWatchVideoId) {
+            releasePipProtection(true);
+          } else {
+            syncPipHomeOverlayClass();
+          }
+        } else {
+          syncPipHomeOverlayClass();
         }
         ensureInlineControls();
+      } else {
+        syncPipHomeOverlayClass();
       }
       applyPremiumLogo();
-    }, 800);
+    }, 500);
   };
 
   if (document.readyState === 'loading') {
