@@ -889,8 +889,10 @@ function testSpeedControllerRuntime() {
 
   // Verify settingsObserver does NOT observe attributes (prevents animation lag/freeze) and disconnects during DOM writes
   const settingsObs = speedObservers[0];
+  const visibilityObs = speedObservers[1];
   assert.ok(settingsObs.lastOpts && !settingsObs.lastOpts.attributes, 'settingsObserver must NOT watch style/class attributes');
   assert.ok(settingsObs.disconnectCalls >= 1, 'settingsObserver must disconnect while mutating settings DOM');
+  assert.ok(visibilityObs.lastOpts && visibilityObs.lastOpts.attributes && !visibilityObs.lastOpts.subtree, 'visibilityObs must only watch root menu style (no subtree)');
 
   // Verify ONE single unified 8x speed control replaced the native speed menu while preserving .ytp-panel-header
   assert.ok(speedPanelMenu.classList.contains('ytp-ext-native-speed-hidden'), 'Native speed menu must be hidden to avoid duplicate sliders');
@@ -900,6 +902,21 @@ function testSpeedControllerRuntime() {
   assert.strictEqual(unified.querySelectorAll('.ytp-ext-unified-slider').length, 1, 'Must render exactly ONE slider');
   const chips = unified.querySelectorAll('.ytp-ext-unified-chip');
   assert.strictEqual(chips.length, 8, 'Should render 8 preset chips (0.5x -> 8x)');
+
+  // Regression test: user speeds up to 3x while settings is closed, then YouTube opens settings resetting label to 'Chuẩn'
+  settingsMenu.style.display = 'none';
+  visibilityObs.cb([]);
+  onMessageListeners.forEach((fn) => fn({ type: 'SET_SPEED', speed: 3 }));
+  assert.strictEqual(video.playbackRate, 3);
+  speedRowContent.textContent = 'Chuẩn';
+  settingsMenu.style.display = 'block';
+  visibilityObs.cb([]);
+  assert.strictEqual(speedRowContent.textContent, '3x', 'Opening settings after setting 3x must display 3x instead of Chuẩn');
+  assert.strictEqual(unified.querySelector('.ytp-ext-unified-readout').textContent, '3x');
+
+  // Switching back to 1x restores original 'Chuẩn' label on main settings row
+  onMessageListeners.forEach((fn) => fn({ type: 'SET_SPEED', speed: 1 }));
+  assert.strictEqual(speedRowContent.textContent, 'Chuẩn', 'Resetting to 1x must restore original Chuẩn label');
 
   // Click the '8x' chip inside Settings -> Playback speed
   const chip8x = chips[chips.length - 1];

@@ -60,6 +60,8 @@
   const hookedVideos = new WeakSet();
   let observedSettingsMenu = null;
   let settingsSyncTimer = null;
+  let settingsFollowupTimer = null;
+  let wasSettingsMenuOpen = false;
 
   function isAdCurrentlyPlaying() {
     const player = document.getElementById('movie_player');
@@ -367,11 +369,17 @@
       if (!labelEl || !contentEl) continue;
 
       if (SPEED_LABEL_REGEX.test(labelEl.textContent || '')) {
-        if (currentSpeed !== 1.0) {
-          const text = formatSpeed(currentSpeed);
-          if (contentEl.textContent !== text) {
-            contentEl.textContent = text;
-          }
+        const currentText = (contentEl.textContent || '').trim();
+        if (!contentEl.dataset.ytpExtNormalLabel && /^(normal|chuẩn|normale|standard|標準|일반|正常|обычная)$/i.test(currentText)) {
+          contentEl.dataset.ytpExtNormalLabel = currentText;
+        }
+
+        const expectedText = Math.abs(currentSpeed - 1.0) < 0.01
+          ? (contentEl.dataset.ytpExtNormalLabel || currentText || '1x')
+          : formatSpeed(currentSpeed);
+
+        if (contentEl.textContent !== expectedText) {
+          contentEl.textContent = expectedText;
         }
         break;
       }
@@ -384,7 +392,7 @@
 
   function updateOpenSettingsValues() {
     const settingsMenu = document.querySelector('#movie_player .ytp-settings-menu');
-    if (!settingsMenu || isSettingsMenuHidden(settingsMenu)) return;
+    if (!settingsMenu) return;
 
     const panels = settingsMenu.querySelectorAll('.ytp-panel');
     panels.forEach((panel) => {
@@ -399,15 +407,33 @@
 
   const settingsObserver = new MutationObserver(() => {
     if (isMutatingSettingsMenu) return;
-    scheduleSettingsSync(60);
+    scheduleSettingsSync(50);
+  });
+
+  // Non-subtree attribute observer strictly on .ytp-settings-menu to catch open (display: none -> block) without animation lag
+  const settingsVisibilityObserver = new MutationObserver(() => {
+    if (isMutatingSettingsMenu || !observedSettingsMenu) return;
+    const isOpen = !isSettingsMenuHidden(observedSettingsMenu);
+    if (isOpen && !wasSettingsMenuOpen) {
+      wasSettingsMenuOpen = true;
+      syncSettingsMenuUI();
+      scheduleSettingsSync(150);
+    } else if (!isOpen) {
+      wasSettingsMenuOpen = false;
+    }
   });
 
   function observeSettingsMenu(settingsMenu) {
     if (!settingsMenu) return;
     observedSettingsMenu = settingsMenu;
+    wasSettingsMenuOpen = !isSettingsMenuHidden(settingsMenu);
     settingsObserver.observe(settingsMenu, {
       childList: true,
       subtree: true
+    });
+    settingsVisibilityObserver.observe(settingsMenu, {
+      attributes: true,
+      attributeFilter: ['style']
     });
   }
 
@@ -418,38 +444,51 @@
 
     if (observedSettingsMenu !== settingsMenu) {
       settingsObserver.disconnect();
+      settingsVisibilityObserver.disconnect();
       observeSettingsMenu(settingsMenu);
     }
-
-    if (isSettingsMenuHidden(settingsMenu)) return;
 
     isMutatingSettingsMenu = true;
     settingsObserver.disconnect();
     try {
+      const hidden = isSettingsMenuHidden(settingsMenu);
       const panels = settingsMenu.querySelectorAll('.ytp-panel');
       panels.forEach((panel) => {
         const panelMenu = panel.querySelector('.ytp-panel-menu');
-        if (isSpeedSubPanel(panel, panelMenu)) {
+        if (!hidden && isSpeedSubPanel(panel, panelMenu)) {
           enhanceSpeedSubPanel(panel);
         } else {
-          restoreNonSpeedPanel(panel);
+          if (!hidden) {
+            restoreNonSpeedPanel(panel);
+          }
           if (panelMenu) {
             updateMainSettingsSpeedRow(panelMenu);
           }
         }
       });
     } finally {
-      observeSettingsMenu(settingsMenu);
+      settingsObserver.observe(settingsMenu, {
+        childList: true,
+        subtree: true
+      });
       isMutatingSettingsMenu = false;
     }
   }
 
-  function scheduleSettingsSync(delayMs = 60) {
+  function scheduleSettingsSync(delayMs = 50, withFollowup = false) {
     if (settingsSyncTimer) clearTimeout(settingsSyncTimer);
     settingsSyncTimer = setTimeout(() => {
       settingsSyncTimer = null;
       syncSettingsMenuUI();
     }, delayMs);
+
+    if (withFollowup) {
+      if (settingsFollowupTimer) clearTimeout(settingsFollowupTimer);
+      settingsFollowupTimer = setTimeout(() => {
+        settingsFollowupTimer = null;
+        syncSettingsMenuUI();
+      }, 180);
+    }
   }
 
   function isEditableTarget(target) {
@@ -463,13 +502,14 @@
     );
   }
 
+  // Use capture phase so YouTube's stopPropagation() on .ytp-settings-button cannot block our sync
   document.addEventListener('click', (e) => {
     const target = e.target;
     if (!target || typeof target.closest !== 'function') return;
     if (target.closest('.ytp-settings-button') || target.closest('.ytp-settings-menu')) {
-      scheduleSettingsSync(80);
+      scheduleSettingsSync(30, true);
     }
-  });
+  }, true);
 
   document.addEventListener('mousedown', (e) => {
     if (e.target.closest?.('#movie_player')) {
