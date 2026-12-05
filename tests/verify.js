@@ -273,6 +273,7 @@ function createEventTarget() {
       eventObj.target = eventObj.target || this;
       eventObj.preventDefault = eventObj.preventDefault || (() => {});
       eventObj.stopPropagation = eventObj.stopPropagation || (() => {});
+      eventObj.stopImmediatePropagation = eventObj.stopImmediatePropagation || (() => {});
       const list = listeners.get(eventObj.type) || [];
       for (const fn of [...list]) {
         fn.call(this, eventObj);
@@ -1262,6 +1263,7 @@ async function testSafariBgPlayRuntime() {
     renderer.appendChild(header);
     doc.body.appendChild(renderer);
 
+    const playerContainer = createMockElement('div', 'player-container-id');
     const video = createMockElement('video');
     video.className = 'video-stream';
     video.paused = false;
@@ -1274,7 +1276,16 @@ async function testSafariBgPlayRuntime() {
       modeCalls.push(mode);
       video.webkitPresentationMode = mode;
     };
-    doc.body.appendChild(video);
+    playerContainer.appendChild(video);
+    doc.body.appendChild(playerContainer);
+
+    const pivotBar = createMockElement('ytm-pivot-bar-item-renderer');
+    const spaHomeTab = createMockElement('div');
+    spaHomeTab.className = 'pivot-w2w';
+    let spaHomeClicked = false;
+    spaHomeTab.click = () => { spaHomeClicked = true; };
+    pivotBar.appendChild(spaHomeTab);
+    doc.body.appendChild(pivotBar);
 
     const metaSection = createMockElement('ytm-slim-video-metadata-section-renderer');
     const titleEl = createMockElement('h2');
@@ -1292,6 +1303,8 @@ async function testSafariBgPlayRuntime() {
       Set,
       Promise,
       document: doc,
+      innerWidth: 390,
+      innerHeight: 844,
       location: { href: 'https://m.youtube.com/watch?v=abc123', pathname: '/watch', assign() {} },
       screen: {
         orientation: {
@@ -1309,7 +1322,8 @@ async function testSafariBgPlayRuntime() {
       MutationObserver: class { observe() {} disconnect() {} },
       addEventListener: winEvents.addEventListener.bind(winEvents),
       dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
-      setTimeout: () => 0,
+      setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms || 0, 25)),
+      clearTimeout,
       setInterval: () => 0,
       localStorage: { getItem: () => null, setItem: () => {} },
       fetch: async () => ({ url: '', json: async () => ({}) })
@@ -1331,14 +1345,18 @@ async function testSafariBgPlayRuntime() {
     assert.strictEqual(metaSection.firstChild, watchBar, 'Watch bar must appear above video title');
     assert.ok(watchBar.classList.contains('ytp-safari-bar-inline'));
 
-    // Tapping Xoay ngang locks landscape + enters native fullscreen
+    // Tapping Xoay ngang in portrait applies 90deg CSS landscape fullscreen + exit restores cleanly
     doc.getElementById('ytp-safari-fs-btn').click();
     assert.strictEqual(lockedOrientation, 'landscape');
-    assert.strictEqual(modeCalls[modeCalls.length - 1], 'fullscreen');
+    assert.ok(doc.documentElement.classList.contains('ytp-safari-landscape-fs'), 'Portrait Xoay ngang must activate CSS 90deg landscape fullscreen');
+    doc.getElementById('ytp-safari-ls-exit').click();
+    assert.strictEqual(doc.documentElement.classList.contains('ytp-safari-landscape-fs'), false, 'Exit button must leave CSS landscape fullscreen');
 
-    // Tapping Premium logo while watching enters PiP synchronously
+    // Tapping Premium logo while watching enters PiP synchronously and navigates Home via SPA
     homeLogo.click();
     assert.strictEqual(modeCalls[modeCalls.length - 1], 'picture-in-picture');
+    await new Promise((r) => setTimeout(r, 60));
+    assert.strictEqual(spaHomeClicked, true, 'Tapping Premium logo while watching must navigate Home via SPA after entering PiP');
   }
 
   console.log('[PASS] Runtime integration test: safari-bg-play.js');

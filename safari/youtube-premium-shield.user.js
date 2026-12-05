@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      1.5.0
-// @description  Chặn quảng cáo YouTube kiểu Brave, ẩn gợi ý mở app YouTube, thanh 1x & PiP nổi bật ngay dưới video, tự xoay ngang toàn màn hình, bấm logo Premium về trang chủ vẫn giữ PiP và phát tắt màn hình Safari.
+// @version      1.6.0
+// @description  Chặn quảng cáo YouTube kiểu Brave, ẩn gợi ý mở app, thanh 1x & PiP nổi bật ngay dưới video, toàn màn hình tự xoay ngang 90° (chạy cả khi khóa xoay dọc), bấm logo Premium về trang chủ vẫn giữ PiP và phát tắt màn hình Safari.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
 // @match        https://m.youtube.com/*
@@ -68,7 +68,7 @@
     document.querySelector('video');
 
   // =========================================================
-  // 0. Strip Apple Smart App Banner & Open-in-YouTube Prompts ASAP
+  // 0. Strip Apple Smart App Banner & In-Page Open-in-YouTube Prompts
   // =========================================================
   function removeSmartAppBannerMeta() {
     try {
@@ -78,8 +78,19 @@
       }
     } catch (e) {}
   }
-  removeSmartAppBannerMeta();
 
+  function hideInPageOpenAppPrompts() {
+    try {
+      const candidates = document.querySelectorAll(
+        'ytm-open-app-banner-renderer, ytm-app-banner, ytm-mealbar-promo-renderer, ytm-upsell-dialog-renderer, .open-app-button, .mobile-topbar-header-open-app-button, a[href^="vnd.youtube"], a[href^="intent://"], a[href*="applinks"]'
+      );
+      for (let i = 0; i < candidates.length; i++) {
+        candidates[i].style.setProperty('display', 'none', 'important');
+      }
+    } catch (e) {}
+  }
+
+  removeSmartAppBannerMeta();
   try {
     if (typeof MutationObserver === 'function' && document.documentElement) {
       const headObs = new MutationObserver(() => removeSmartAppBannerMeta());
@@ -88,10 +99,15 @@
     }
   } catch (e) {}
 
-  // Shared state across sections
+  // Shared runtime states
   let shouldBePlaying = false;
   let lastPipTransitionTime = 0;
   let lastHomePipNavTime = 0;
+  let protectedPipVideo = null;
+  let protectedOriginalParent = null;
+  let protectedNextSibling = null;
+  let isLandscapeFsActive = false;
+  let bypassLogoInterceptionOnce = false;
 
   function isInPipMode(video) {
     if (!video) return false;
@@ -101,6 +117,43 @@
     );
   }
 
+  function isPipProtectedNow(video) {
+    if (!video) return false;
+    return (
+      video === protectedPipVideo &&
+      (isInPipMode(video) || (Date.now() - lastHomePipNavTime < 4500))
+    );
+  }
+
+  function ensurePipKeeperContainer() {
+    let keeper = document.getElementById('ytp-safari-pip-keeper');
+    if (!keeper && document.body) {
+      keeper = document.createElement('div');
+      keeper.id = 'ytp-safari-pip-keeper';
+      document.body.appendChild(keeper);
+    }
+    return keeper;
+  }
+
+  function restoreProtectedPipVideoIfNeeded() {
+    if (!protectedPipVideo) return;
+    if (protectedOriginalParent && protectedOriginalParent.isConnected && protectedPipVideo.parentNode !== protectedOriginalParent) {
+      try {
+        if (protectedNextSibling && protectedNextSibling.parentNode === protectedOriginalParent) {
+          protectedOriginalParent.insertBefore(protectedPipVideo, protectedNextSibling);
+        } else {
+          protectedOriginalParent.appendChild(protectedPipVideo);
+        }
+      } catch (e) {}
+    }
+    protectedPipVideo = null;
+    protectedOriginalParent = null;
+    protectedNextSibling = null;
+  }
+
+  // =========================================================
+  // 0b. Reliable 90° Landscape Fullscreen (Works even with iOS Portrait Lock ON!)
+  // =========================================================
   function lockLandscapeOrientation() {
     try {
       if (window.screen && window.screen.orientation && typeof window.screen.orientation.lock === 'function') {
@@ -118,17 +171,93 @@
     } catch (e) {}
   }
 
+  function ensureLandscapeOverlayBar() {
+    let bar = document.getElementById('ytp-safari-ls-controls');
+    if (bar) return bar;
+
+    bar = document.createElement('div');
+    bar.id = 'ytp-safari-ls-controls';
+
+    const exitBtn = document.createElement('button');
+    exitBtn.id = 'ytp-safari-ls-exit';
+    exitBtn.type = 'button';
+    exitBtn.textContent = '✕ Thoát';
+    exitBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      exitLandscapeFullscreen();
+    });
+
+    const speedBtn = document.createElement('button');
+    speedBtn.id = 'ytp-safari-ls-speed';
+    speedBtn.type = 'button';
+    speedBtn.textContent = `⚡ ${formatSpeed(cfg.speed)}`;
+    speedBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openControlSheet();
+    });
+
+    const pipBtn = document.createElement('button');
+    pipBtn.id = 'ytp-safari-ls-pip';
+    pipBtn.type = 'button';
+    pipBtn.textContent = '⧉ PiP';
+    pipBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      exitLandscapeFullscreen();
+      triggerIosPip(true);
+    });
+
+    bar.appendChild(exitBtn);
+    bar.appendChild(speedBtn);
+    bar.appendChild(pipBtn);
+    return bar;
+  }
+
+  function getPlayerContainer() {
+    return (
+      document.getElementById('player-container-id') ||
+      document.querySelector('.player-container') ||
+      document.getElementById('movie_player')
+    );
+  }
+
   function enterLandscapeFullscreen(video) {
     const v = video || getActiveVideo();
+    const container = getPlayerContainer();
     if (!v) return false;
+
     lockLandscapeOrientation();
+
+    // If phone is currently upright (portrait), apply true CSS 90° rotated fullscreen so it ALWAYS rotates
+    // landscape on iPhone even when Portrait Orientation Lock is enabled!
+    const isPortraitViewport = window.innerHeight > window.innerWidth;
+    if (container && isPortraitViewport) {
+      isLandscapeFsActive = true;
+      document.documentElement.classList.add('ytp-safari-landscape-fs');
+      const lsBar = ensureLandscapeOverlayBar();
+      const speedBtn = lsBar.querySelector('#ytp-safari-ls-speed');
+      if (speedBtn) speedBtn.textContent = `⚡ ${formatSpeed(cfg.speed)}`;
+      if (lsBar.parentNode !== container) {
+        container.appendChild(lsBar);
+      }
+      lsBar.style.display = 'flex';
+      // Ensure playback continues smoothly without pausing
+      if (v.paused && !v.ended && shouldBePlaying) {
+        const p = v.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      }
+      return true;
+    }
+
+    // If device is already physically landscape, use native fullscreen cleanly
     try {
-      const isLandscapeVideo = !v.videoHeight || v.videoWidth >= v.videoHeight;
-      if (isLandscapeVideo && typeof v.webkitSetPresentationMode === 'function') {
+      if (typeof v.webkitSetPresentationMode === 'function') {
         v.webkitSetPresentationMode('fullscreen');
         return true;
       }
-      if (isLandscapeVideo && typeof v.webkitEnterFullscreen === 'function') {
+      if (typeof v.webkitEnterFullscreen === 'function') {
         v.webkitEnterFullscreen();
         return true;
       }
@@ -141,8 +270,24 @@
     return false;
   }
 
+  function exitLandscapeFullscreen() {
+    if (!isLandscapeFsActive) return;
+    isLandscapeFsActive = false;
+    document.documentElement.classList.remove('ytp-safari-landscape-fs');
+    const lsBar = document.getElementById('ytp-safari-ls-controls');
+    if (lsBar) lsBar.style.display = 'none';
+    unlockScreenOrientation();
+  }
+
+  // If user physically tilts iPhone into landscape while fake-landscape CSS is active, auto-clear CSS rotation to avoid double-rotation
+  window.addEventListener('resize', () => {
+    if (isLandscapeFsActive && window.innerWidth > window.innerHeight) {
+      exitLandscapeFullscreen();
+    }
+  });
+
   // =========================================================
-  // 1. Safari-Only Background Play, AudioSession, PiP & Fullscreen Exit Fix
+  // 1. Safari-Only Background Play, AudioSession, PiP Protection & Fullscreen Exit Fix
   // =========================================================
   if (isSafari) {
     function ensurePlaybackAudioSession() {
@@ -213,6 +358,39 @@
       }
     } catch (e) {}
 
+    // Protect an active PiP <video> from being detached/destroyed by YouTube SPA when returning to Home
+    const origRemoveChild = typeof Node !== 'undefined' && Node.prototype && Node.prototype.removeChild;
+    if (typeof origRemoveChild === 'function') {
+      try {
+        Node.prototype.removeChild = function (child) {
+          if (protectedPipVideo && isPipProtectedNow(protectedPipVideo) && child && (child === protectedPipVideo || (child.contains && child.contains(protectedPipVideo)))) {
+            const keeper = ensurePipKeeperContainer();
+            if (keeper && protectedPipVideo.parentNode !== keeper) {
+              keeper.appendChild(protectedPipVideo);
+            }
+            if (child === protectedPipVideo) return child;
+          }
+          return origRemoveChild.call(this, child);
+        };
+      } catch (e) {}
+    }
+
+    const origElemRemove = typeof Element !== 'undefined' && Element.prototype && Element.prototype.remove;
+    if (typeof origElemRemove === 'function') {
+      try {
+        Element.prototype.remove = function () {
+          if (protectedPipVideo && isPipProtectedNow(protectedPipVideo) && (this === protectedPipVideo || (this.contains && this.contains(protectedPipVideo)))) {
+            const keeper = ensurePipKeeperContainer();
+            if (keeper && protectedPipVideo.parentNode !== keeper) {
+              keeper.appendChild(protectedPipVideo);
+            }
+            if (this === protectedPipVideo) return;
+          }
+          return origElemRemove.call(this);
+        };
+      } catch (e) {}
+    }
+
     const BLOCKED_YT_EVENTS = new Set([
       'visibilitychange',
       'webkitvisibilitychange',
@@ -276,11 +454,9 @@
     function isFullscreenTriggerButton(target) {
       if (!target || typeof target.closest !== 'function') return false;
       const btn = target.closest(
-        '.fullscreen-icon, .ytp-fullscreen-button, button[aria-label*="Toàn màn hình"], button[aria-label*="Full screen"], button[aria-label*="fullscreen"]'
+        '.fullscreen-icon, .ytp-fullscreen-button, button[aria-label*="Toàn màn hình"], button[aria-label*="Full screen"], button[aria-label*="fullscreen"], button[aria-label*="Enter full screen"]'
       );
       if (!btn) return false;
-      const label = String((btn.getAttribute && btn.getAttribute('aria-label')) || '').toLowerCase();
-      if (/thoát|exit/.test(label)) return false;
       return true;
     }
 
@@ -298,7 +474,7 @@
       );
     });
 
-    // Intercept YouTube's fullscreen button tap on iOS Safari to launch auto-landscape native fullscreen
+    // Intercept YouTube's built-in fullscreen button on iOS Safari -> toggle our true 90° Landscape Fullscreen!
     addInternalListener(
       document,
       'click',
@@ -306,13 +482,12 @@
         if (!isFullscreenTriggerButton(evt.target)) return;
         const v = getActiveVideo();
         if (!v) return;
-        const isLandscapeVideo = !v.videoHeight || v.videoWidth >= v.videoHeight;
-        if (isLandscapeVideo && (typeof v.webkitSetPresentationMode === 'function' || typeof v.webkitEnterFullscreen === 'function')) {
-          evt.preventDefault();
-          evt.stopImmediatePropagation();
-          enterLandscapeFullscreen(v);
+        evt.preventDefault();
+        evt.stopImmediatePropagation();
+        if (isLandscapeFsActive) {
+          exitLandscapeFullscreen();
         } else {
-          lockLandscapeOrientation();
+          enterLandscapeFullscreen(v);
         }
       },
       true
@@ -328,8 +503,8 @@
 
       const recentlyBg = now - lastBackgroundTime < 1500;
       const recentlyExitedFs = now - lastFullscreenExitTime < 1200;
-      const recentlyEnteredPip = now - lastPipTransitionTime < 1000;
-      const recentlyNavHomeWithPip = (now - lastHomePipNavTime < 3000) && isInPipMode(video);
+      const recentlyEnteredPip = now - lastPipTransitionTime < 1200;
+      const recentlyNavHomeWithPip = isPipProtectedNow(video);
 
       return recentlyBg || recentlyExitedFs || recentlyEnteredPip || recentlyNavHomeWithPip;
     }
@@ -359,16 +534,27 @@
       } catch (e) {}
     }
 
-    // Prevent YouTube SPA Home navigation from resetting/clearing a video that is actively in PiP
     const origMediaLoad =
       typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && HTMLMediaElement.prototype.load;
     if (typeof origMediaLoad === 'function') {
       try {
         HTMLMediaElement.prototype.load = function () {
-          if (this && this.tagName === 'VIDEO' && isInPipMode(this) && (Date.now() - lastHomePipNavTime < 3000)) {
+          if (this && this.tagName === 'VIDEO' && isPipProtectedNow(this)) {
             return;
           }
           return origMediaLoad.apply(this, arguments);
+        };
+      } catch (e) {}
+    }
+
+    const origRemoveAttr = typeof Element !== 'undefined' && Element.prototype && Element.prototype.removeAttribute;
+    if (typeof origRemoveAttr === 'function') {
+      try {
+        Element.prototype.removeAttribute = function (name) {
+          if (name === 'src' && this && this.tagName === 'VIDEO' && isPipProtectedNow(this)) {
+            return;
+          }
+          return origRemoveAttr.call(this, name);
         };
       } catch (e) {}
     }
@@ -487,27 +673,16 @@
 
       addInternalListener(
         video,
-        'webkitbeginfullscreen',
-        () => {
-          lockLandscapeOrientation();
-        },
-        true
-      );
-
-      addInternalListener(
-        video,
         'webkitpresentationmodechanged',
         (evt) => {
           const mode = video.webkitPresentationMode || 'inline';
           const prev = lastPresentationMode;
           lastPresentationMode = mode;
 
-          if (mode === 'fullscreen') {
-            lockLandscapeOrientation();
-          } else if (mode === 'picture-in-picture') {
+          if (mode === 'picture-in-picture') {
             lastPipTransitionTime = Date.now();
             toggleVideoTracksForBackground(video, false);
-            unlockScreenOrientation();
+            exitLandscapeFullscreen();
             if (cfg.bgPlayEnabled && evt && typeof evt.stopImmediatePropagation === 'function') {
               evt.stopImmediatePropagation();
             }
@@ -521,6 +696,9 @@
           } else if (mode === 'inline') {
             toggleVideoTracksForBackground(video, false);
             unlockScreenOrientation();
+            if (video === protectedPipVideo && (Date.now() - lastHomePipNavTime > 1200)) {
+              restoreProtectedPipVideoIfNeeded();
+            }
           }
         },
         true
@@ -627,6 +805,7 @@
           timer = setTimeout(() => {
             timer = null;
             removeSmartAppBannerMeta();
+            hideInPageOpenAppPrompts();
             hookVideo(getActiveVideo());
             applyPremiumLogo();
             ensureInlineControls();
@@ -756,7 +935,7 @@
   };
 
   // =========================================================
-  // 3. Mobile Safari UI: Single Premium Logo (Tap -> Home + Keep PiP) & Inline Below-Video Controls
+  // 3. Mobile Safari UI: Single Premium Logo (Tap -> PiP -> SPA Home) & Below-Video Controls
   // =========================================================
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const PLAY_BG_PATH =
@@ -905,6 +1084,30 @@
     return false;
   }
 
+  function navigateToHomeSpa(originalHost) {
+    // Prefer YouTube's SPA Home pivot tab or SPA logo click (NEVER reload page when PiP is active!)
+    const spaTargets = [
+      document.querySelector('ytm-pivot-bar-item-renderer .pivot-w2w'),
+      document.querySelector('ytm-pivot-bar-item-renderer[tab-identifier="FEwhat_to_watch"]'),
+      document.querySelector('ytm-pivot-bar-item-renderer a[href="/"]'),
+      document.querySelector('ytd-topbar-logo-renderer a#logo')
+    ];
+    for (let i = 0; i < spaTargets.length; i++) {
+      const el = spaTargets[i];
+      if (el && el !== originalHost && typeof el.click === 'function') {
+        el.click();
+        return true;
+      }
+    }
+    // Re-trigger the original host's own YouTube SPA handler once (bypassing our interceptor)
+    if (originalHost && typeof originalHost.click === 'function') {
+      bypassLogoInterceptionOnce = true;
+      originalHost.click();
+      return true;
+    }
+    return false;
+  }
+
   function bindLogoHomeWithPip(host) {
     if (!host || host.dataset.ytpHomePipBound === '1') return;
     host.dataset.ytpHomePipBound = '1';
@@ -912,41 +1115,53 @@
 
     host.addEventListener(
       'click',
-      () => {
+      (evt) => {
+        if (bypassLogoInterceptionOnce) {
+          bypassLogoInterceptionOnce = false;
+          return;
+        }
         const isWatch = /\/(?:watch|shorts)/.test(window.location.pathname || '');
         const v = getActiveVideo();
         const hasActiveVideo = Boolean(v && !v.ended && (!v.paused || shouldBePlaying));
 
         if (isWatch && hasActiveVideo) {
-          // 1. Activate PiP synchronously inside the user tap gesture so iOS Safari allows it
+          // 1. Stop immediate YouTube navigation so iOS PiP can lock in cleanly BEFORE page switches!
+          evt.preventDefault();
+          evt.stopImmediatePropagation();
+
+          exitLandscapeFullscreen();
+          protectedPipVideo = v;
+          protectedOriginalParent = v.parentNode;
+          protectedNextSibling = v.nextSibling;
           lastHomePipNavTime = Date.now();
+
+          // 2. Enter PiP synchronously inside the tap gesture
           triggerIosPip(true);
 
-          // 2. Navigate cleanly to Home via YouTube SPA (keeps <video> alive in PiP without full reload!)
-          const beforePath = window.location.pathname;
-          setTimeout(() => {
-            if (window.location.pathname === beforePath) {
-              const spaHomeTab =
-                document.querySelector('ytm-pivot-bar-item-renderer .pivot-w2w') ||
-                document.querySelector('ytm-pivot-bar-item-renderer a[href="/"]') ||
-                document.querySelector('a.mobile-topbar-header-endpoint[href="/"]') ||
-                document.querySelector('ytd-topbar-logo-renderer a#logo');
-              if (spaHomeTab && spaHomeTab !== host && typeof spaHomeTab.click === 'function') {
-                spaHomeTab.click();
+          // 3. After PiP transition locks in (~280ms), navigate to Home via SPA while keeping PiP video protected
+          let navigated = false;
+          const doNav = () => {
+            if (navigated) return;
+            navigated = true;
+            navigateToHomeSpa(host);
+          };
+          v.addEventListener(
+            'webkitpresentationmodechanged',
+            function onPipReady() {
+              if (v.webkitPresentationMode === 'picture-in-picture') {
+                v.removeEventListener('webkitpresentationmodechanged', onPipReady, true);
+                setTimeout(doNav, 80);
               }
-            }
-          }, 90);
+            },
+            true
+          );
+          setTimeout(doNav, 280);
         } else if (window.location.pathname !== '/') {
-          // If host is not natively a link to '/', fallback to navigating Home
+          // Not playing video -> navigate Home cleanly
           const beforePath = window.location.pathname;
           setTimeout(() => {
             if (window.location.pathname === beforePath) {
-              const spaHome =
-                document.querySelector('ytm-pivot-bar-item-renderer .pivot-w2w') ||
-                document.querySelector('ytm-pivot-bar-item-renderer a[href="/"]');
-              if (spaHome && typeof spaHome.click === 'function') {
-                spaHome.click();
-              } else {
+              if (!navigateToHomeSpa(null)) {
                 window.location.assign('/');
               }
             }
@@ -1013,8 +1228,11 @@
         v.playbackRate = cfg.speed;
       } catch (e) {}
     }
+    const label = `⚡ ${formatSpeed(cfg.speed)}`;
     const pill = document.getElementById('ytp-safari-speed-btn');
-    if (pill) pill.textContent = `⚡ ${formatSpeed(cfg.speed)}`;
+    if (pill) pill.textContent = label;
+    const lsPill = document.getElementById('ytp-safari-ls-speed');
+    if (lsPill) lsPill.textContent = label;
   }
 
   function openControlSheet() {
@@ -1090,6 +1308,7 @@
     pipBtn.textContent = '⧉ Cửa sổ nổi (PiP)';
     pipBtn.addEventListener('click', () => {
       backdrop.remove();
+      exitLandscapeFullscreen();
       triggerIosPip(false);
     });
     actions.appendChild(pipBtn);
@@ -1154,7 +1373,11 @@
     fsBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      enterLandscapeFullscreen(getActiveVideo());
+      if (isLandscapeFsActive) {
+        exitLandscapeFullscreen();
+      } else {
+        enterLandscapeFullscreen(getActiveVideo());
+      }
     });
 
     bar.appendChild(speedBtn);
@@ -1171,6 +1394,7 @@
 
     if (!isWatchPage && !isShortsPage) {
       if (bar) bar.remove();
+      exitLandscapeFullscreen();
       return;
     }
 
@@ -1182,7 +1406,6 @@
     if (speedBtn) speedBtn.textContent = `⚡ ${formatSpeed(cfg.speed)}`;
 
     if (isWatchPage) {
-      // Mount inline RIGHT BELOW the video player & ABOVE the video title (zero mis-taps on related videos!)
       const mountTarget =
         document.querySelector('ytm-slim-video-metadata-section-renderer') ||
         document.querySelector('.watch-below-the-player') ||
@@ -1199,7 +1422,6 @@
       }
     }
 
-    // Fallback for Shorts or while Watch metadata is still hydrating: top-right under header (never over bottom thumbnails)
     bar.classList.remove('ytp-safari-bar-inline');
     bar.classList.add('ytp-safari-bar-floating');
     const body = document.body || document.documentElement;
@@ -1218,14 +1440,34 @@
       'ytm-companion-ad-renderer, ytm-mealbar-promo-renderer, ytd-mealbar-promo-renderer,',
       'ytd-banner-promo-renderer, ytm-open-app-banner-renderer, ytm-app-banner,',
       'ytm-upsell-dialog-renderer, yt-mealbar-promo-renderer, .mobile-topbar-header-open-app-button,',
-      '.open-app-button, a[href^="vnd.youtube"], a[href^="intent://"],',
+      '.open-app-button, a[href^="vnd.youtube"], a[href^="intent://"], a[href*="applinks"],',
       '#player-ads, #masthead-ad, .ad-showing .ytp-ad-overlay-container { display: none !important; }',
+
+      // Hidden keeper container so PiP <video> survives SPA navigation to Home
+      '#ytp-safari-pip-keeper { position: fixed !important; width: 1px !important; height: 1px !important; opacity: 0.01 !important; pointer-events: none !important; top: -10px !important; left: -10px !important; overflow: hidden !important; }',
 
       // Single crisp Premium logo
       '.ytp-safari-orig-logo-hidden { display: none !important; }',
       '.ytp-safari-logo-host { display: inline-flex !important; align-items: center !important; width: auto !important; max-width: none !important; overflow: visible !important; }',
 
-      // Inline bar directly below the video player (vivid high-contrast buttons, zero accidental clicks)
+      // True 90° CSS Landscape Fullscreen on iPhone (works even with Portrait Orientation Lock ON!)
+      'html.ytp-safari-landscape-fs, html.ytp-safari-landscape-fs body { overflow: hidden !important; background: #000000 !important; overscroll-behavior: none !important; }',
+      'html.ytp-safari-landscape-fs #player-container-id, html.ytp-safari-landscape-fs .player-container {',
+      '  position: fixed !important; top: 0 !important; left: 100vw !important;',
+      '  width: 100dvh !important; height: 100vw !important; max-width: none !important; max-height: none !important;',
+      '  transform: rotate(90deg) !important; transform-origin: top left !important;',
+      '  z-index: 2147483644 !important; background: #000000 !important; margin: 0 !important; padding: 0 !important;',
+      '}',
+      'html.ytp-safari-landscape-fs #movie_player, html.ytp-safari-landscape-fs .html5-video-player,',
+      'html.ytp-safari-landscape-fs .html5-video-container, html.ytp-safari-landscape-fs video.video-stream {',
+      '  width: 100% !important; height: 100% !important; top: 0 !important; left: 0 !important; object-fit: contain !important;',
+      '}',
+      '#ytp-safari-ls-controls { position: absolute; top: 12px; right: 16px; z-index: 2147483645; display: none; gap: 8px; align-items: center; }',
+      '#ytp-safari-ls-exit { background: rgba(20,20,20,0.85) !important; color: #FFFFFF !important; border: 1px solid rgba(255,255,255,0.35) !important; border-radius: 18px; padding: 6px 12px; font: 700 12px -apple-system, sans-serif; }',
+      '#ytp-safari-ls-speed { background: #FF0000 !important; color: #FFFFFF !important; border: none !important; border-radius: 18px; padding: 6px 12px; font: 800 12px -apple-system, sans-serif; }',
+      '#ytp-safari-ls-pip { background: #0A84FF !important; color: #FFFFFF !important; border: none !important; border-radius: 18px; padding: 6px 12px; font: 800 12px -apple-system, sans-serif; }',
+
+      // Inline bar directly below the video player
       '#ytp-safari-watch-bar.ytp-safari-bar-inline { display: flex !important; align-items: center; gap: 10px; padding: 10px 14px 6px; width: 100%; box-sizing: border-box; position: relative; z-index: 20; }',
       '#ytp-safari-watch-bar.ytp-safari-bar-floating { position: fixed; top: 56px; right: 10px; z-index: 2147483640; display: flex !important; gap: 8px; }',
       '#ytp-safari-speed-btn { background: #FF0000 !important; color: #FFFFFF !important; border: none !important; border-radius: 20px; padding: 8px 15px; font: 800 13px -apple-system, sans-serif; box-shadow: 0 2px 10px rgba(255,0,0,0.4); letter-spacing: 0.2px; }',
@@ -1252,12 +1494,14 @@
 
   const bootUi = () => {
     removeSmartAppBannerMeta();
+    hideInPageOpenAppPrompts();
     injectStyle();
     applyPremiumLogo();
     ensureInlineControls();
     [300, 1000, 2500].forEach((ms) => {
       setTimeout(() => {
         removeSmartAppBannerMeta();
+        hideInPageOpenAppPrompts();
         applyPremiumLogo();
         ensureInlineControls();
       }, ms);
@@ -1273,11 +1517,16 @@
     let lastHref = window.location.href;
     setInterval(() => {
       if (window.location.href !== lastHref) {
+        const prevPath = lastHref;
         lastHref = window.location.href;
+        // If user navigated to a brand-new /watch page, release old PiP keeper so new video plays cleanly
+        if (/\/watch/.test(window.location.pathname || '') && prevPath !== lastHref) {
+          restoreProtectedPipVideoIfNeeded();
+        }
         ensureInlineControls();
       }
       applyPremiumLogo();
-    }, 1000);
+    }, 800);
   };
 
   if (document.readyState === 'loading') {
