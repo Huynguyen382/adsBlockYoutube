@@ -12,17 +12,33 @@
     disabledHosts: []
   };
 
+  // Legitimate social / reference / platform domains that must NEVER be mistaken for rotating ad banners
+  const SAFE_EXTERNAL_HOST_RE =
+    /(?:^|\.)(?:google\.com|googleapis\.com|gstatic\.com|youtube\.com|youtu\.be|facebook\.com|fb\.com|messenger\.com|instagram\.com|twitter\.com|x\.com|tiktok\.com|discord\.com|discord\.gg|t\.me|telegram\.me|telegram\.org|reddit\.com|github\.com|gitlab\.com|wikipedia\.org|myanimelist\.net|anilist\.co|imdb\.com|themoviedb\.org|mangadex\.org|patreon\.com|ko-fi\.com|paypal\.com|momo\.vn|zalopay\.vn|play\.google\.com|apps\.apple\.com|cloudflare\.com|vimeo\.com|dailymotion\.com|twitch\.tv|bilibili\.com)(?:$)/i;
+
   const AD_HOST_RE =
-    /(?:^|\.)(?:doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com|mgid\.com|popads\.net|popcash\.net|propellerads\.com|monetag\.com|adsterra\.com|highperformanceformat\.com|profitablegatecpm\.com|effectivegatecpm\.com|exoclick\.com|realsrv\.com|magsrv\.com|juicyads\.com|trafficjunky\.net|trafficstars\.com|hilltopads\.net|adcash\.com|acscdn\.com|galaksion\.com|clickadu\.com|admaven\.com|adspyglass\.com|tsyndicate\.com|admicro\.vn|eclick\.vn|ants\.vn|adtima\.vn|yomedia\.vn|vlitag\.com|blueseed\.tv|a-ads\.com|bet88|kubet|jun88|fb88|w88|188bet|hi88|shbet|new88|okvip|f8bet|789bet|mb66|qq88|go88|sunwin|rikvip|hitclub|ae888|sv388|vn88|m88|fun88|bk8|k8vn|qh88|sodo66|mu88|win79|b52club|iwin|789club)(?:\.|$|\/)/i;
+    /(?:^|\.)(?:doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com|mgid\.com|popads\.net|popcash\.net|propellerads\.com|monetag\.com|adsterra\.com|highperformanceformat\.com|profitablegatecpm\.com|effectivegatecpm\.com|exoclick\.com|realsrv\.com|magsrv\.com|juicyads\.com|trafficjunky\.net|trafficstars\.com|hilltopads\.net|adcash\.com|acscdn\.com|galaksion\.com|clickadu\.com|admaven\.com|adspyglass\.com|tsyndicate\.com|admicro\.vn|eclick\.vn|ants\.vn|adtima\.vn|yomedia\.vn|vlitag\.com|blueseed\.tv|a-ads\.com|bet88|8xbet|vsbet|kubet|jun88|fb88|w88|188bet|hi88|shbet|new88|okvip|f8bet|789bet|mb66|qq88|go88|sunwin|rikvip|hitclub|ae888|sv388|vn88|m88|fun88|bk8|k8vn|qh88|sodo66|mu88|win79|b52club|iwin|789club|f168|ok9|rr88|78win|kwin|vn138|nohu|sin88|may88|sv88|five88|red88|lucky88|debet|nbet|ta88|uk88|zbet|lode88|mu9|sky88|xo88|one88|fc88|v9bet|dafabet|cmd368|bong88|tx88|manclub|gemwin|nhatvip|yo88|vip79|sumvip|bayvip|u888|j88|abc8|ww88|77win|8kbet|33win|69vn|99ok|hb88|kuwin|vipwin|king88|good88|mm99|cwin|pg88|tg88|123b|onbet|s666|tk88|typhu88|ee88|vwin|aw8|me88|eu9|388bet|bong99|mibet|fabet|oxbet|11bet|dabet|lu88|co88|vb88|net88|dom88|son88|tip88|soc88|rio66|vin777|sa88|ga88|keo88|top88|max88|big88|vn68|vin88|suncity|taixiu|xocdia|nhacai|keonhacai|gamebai|68gamebai|bancah5|casino)(?:\.|$|\/|[a-z0-9-]*\.)/i;
+
+  // Catches rotating Vietnamese/Asian online gambling domains (e.g., *88.*, *bet.*, *win.*, *vip.*, *club.*, *168.*)
+  const GAMBLING_DOMAIN_PATTERN_RE =
+    /^(?:www\.|m\.|play\.|link\.|go\.)?[a-z0-9-]{2,14}(?:88|66|68|79|86|99|168|365|789|bet|win|vip|club|slot|casino)(?:\d{0,3})?\.[a-z]{2,10}$/i;
+
+  const SAME_ORIGIN_AD_PATH_RE =
+    /^\/(?:go|out|redirect|click|qc|ads?|adv|banner|partner|sponsor|promo)\b/i;
+
+  const GAMBLING_MEDIA_RE =
+    /(?:nha-?cai|ca-?cuoc|tai-?xiu|no-?hu|ban-?ca|xoc-?dia|da-?ga|lo-?de|game-?bai|casino|khuyen-?mai|nap-?dau|hoan-?tra|tang-?code|code-?tan-?thu|banner-?qc|quang-?cao|catfish|balloon|float-?ad|ads?-?\d+x\d+|\b\d{3,4}x(?:50|60|80|90|100|120|150|250|300|600)\b|bet88|8xbet|vsbet|kubet|jun88|hi88|shbet|new88|f8bet|789bet|okvip|go88|sunwin|hitclub|rikvip|mb66|f168|qq88|rr88|78win|u888|j88|abc8|ww88|8kbet|33win|69vn|99ok|hb88|kuwin|king88|good88|pg88|cwin|s666|tk88|ee88|vin88|suncity)/i;
 
   const AD_ATTR_TOKEN_RE =
-    /(?:^|[-_\s])(?:catfish|quang-?cao|qc-?banner|banner-?qc|ads?-?banner|banner-?ads?|float(?:ing)?-?ads?|ads?-?float(?:ing)?|sticky-?ads?|ads?-?sticky|popup-?ads?|ads?-?popup|balloon-?ad|preload-?ad|adv-?box|ads?-?box|ads?-?wrapper|ads?-?container)(?:$|[-_\s])/i;
+    /(?:^|[-_\s])(?:catfish|pc-?catfish|mb-?catfish|quang-?cao|qc-?banner|banner-?qc|ads?-?banner|banner-?ads?|float(?:ing)?-?ads?|ads?-?float(?:ing)?|ads?-?left|ads?-?right|ads?-?top|ads?-?bottom|sticky-?ads?|ads?-?sticky|popup-?ads?|ads?-?popup|balloon-?ad|preload-?ad|preload-?banner|adv-?box|ads?-?box|box-?ads?|ads?-?wrapper|ads?-?container|under-?player-?ads?|above-?player-?ads?)(?:$|[-_\s])/i;
 
   const ANTI_ADBLOCK_TEXT_RE =
     /(?:tắt\s+(?:trình\s+)?chặn\s+quảng\s+cáo|tắt\s+adblock|phát\s+hiện\s+(?:bạn\s+đang\s+dùng\s+)?(?:trình\s+)?chặn\s+quảng\s+cáo|disable\s+(?:your\s+)?ad\s*block(?:er)?|turn\s+off\s+(?:your\s+)?ad\s*block(?:er)?|please\s+whitelist\s+this\s+site|ad\s*blocker\s+detected)/i;
 
   const SKIP_AD_TEXT_RE =
     /^(?:skip\s*ad(?:s)?|bỏ\s*qua\s*quảng\s*cáo|bỏ\s*qua|đóng\s*quảng\s*cáo|close\s*ad)$/i;
+
+  const CLOSE_BTN_TEXT_RE = /^(?:x|×|✕|✖|đóng|close|tắt|bỏ qua|tắt quảng cáo|đóng quảng cáo)$/i;
 
   function normalizeHost(raw) {
     if (!raw || typeof raw !== 'string') return '';
@@ -38,21 +54,62 @@
     });
   }
 
+  function isCrossOriginExternal(href, currentOrigin) {
+    if (!href || typeof href !== 'string') return false;
+    try {
+      const parsed = new URL(href, currentOrigin || 'https://example.com');
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      if (SAFE_EXTERNAL_HOST_RE.test(host)) return false;
+      if (!currentOrigin) return true;
+      const curHost = normalizeHost(new URL(currentOrigin).hostname);
+      const destHost = normalizeHost(host);
+      if (!destHost || destHost === curHost || destHost.endsWith(`.${curHost}`) || curHost.endsWith(`.${destHost}`)) {
+        return false;
+      }
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
   function isLikelyAdBannerLink(href, currentOrigin) {
     if (!href || typeof href !== 'string') return false;
     try {
       const parsed = new URL(href, currentOrigin || 'https://example.com');
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
       const host = parsed.hostname.toLowerCase();
+      if (SAFE_EXTERNAL_HOST_RE.test(host)) return false;
       if (AD_HOST_RE.test(host)) return true;
-      const curHost = currentOrigin ? new URL(currentOrigin).hostname.toLowerCase() : '';
-      if (curHost && host !== curHost && /(?:\/(?:aff|click|go|out|redirect|promo|banner)\/|[?&](?:ref|aff|utm_campaign|banner|zoneid|clickid)=)/i.test(parsed.pathname + parsed.search)) {
+
+      const curHost = currentOrigin ? normalizeHost(new URL(currentOrigin).hostname) : '';
+      const destHost = normalizeHost(host);
+      const isExternal = Boolean(curHost && destHost && destHost !== curHost && !destHost.endsWith(`.${curHost}`));
+
+      if (isExternal && GAMBLING_DOMAIN_PATTERN_RE.test(host)) {
+        return true;
+      }
+      if (!isExternal && SAME_ORIGIN_AD_PATH_RE.test(parsed.pathname)) {
+        return true;
+      }
+      if (
+        isExternal &&
+        /(?:\/(?:aff|click|go|out|redirect|promo|banner|register|dang-ky)\/|[?&](?:ref|aff|aff_id|utm_campaign|banner|zoneid|clickid|a|u)=)/i.test(
+          parsed.pathname + parsed.search
+        )
+      ) {
         return true;
       }
       return false;
     } catch (err) {
       return AD_HOST_RE.test(href);
     }
+  }
+
+  function isGamblingMediaSignal(src, alt) {
+    const s = String(src || '');
+    const a = String(alt || '');
+    return GAMBLING_MEDIA_RE.test(s) || GAMBLING_MEDIA_RE.test(a);
   }
 
   function isAntiAdblockText(text) {
@@ -64,7 +121,9 @@
     module.exports = {
       normalizeHost,
       isHostDisabled,
+      isCrossOriginExternal,
       isLikelyAdBannerLink,
+      isGamblingMediaSignal,
       isAntiAdblockText
     };
   }
@@ -177,19 +236,31 @@
   }
 
   // =========================================================
-  // Heuristic Cleaner: Catfish, Clickjack Overlays, Manga GIF Ads, Anti-Adblock Modals & Video Skip
+  // Precision Anti-Gambling & Banner Cleaner (Domain-Agnostic + Structural + Heuristic)
   // =========================================================
   const hiddenSet = new WeakSet();
 
   function isProtectedStructuralElement(el) {
     if (!el || (el.nodeType !== undefined && el.nodeType !== 1)) return true;
     const tag = el.tagName;
-    if (tag === 'HTML' || tag === 'BODY' || tag === 'HEAD' || tag === 'MAIN' || tag === 'ARTICLE' || tag === 'NAV' || tag === 'HEADER' || tag === 'FOOTER' || tag === 'FORM' || tag === 'VIDEO' || tag === 'AUDIO') {
+    if (
+      tag === 'HTML' ||
+      tag === 'BODY' ||
+      tag === 'HEAD' ||
+      tag === 'MAIN' ||
+      tag === 'ARTICLE' ||
+      tag === 'NAV' ||
+      tag === 'HEADER' ||
+      tag === 'FOOTER' ||
+      tag === 'FORM' ||
+      tag === 'VIDEO' ||
+      tag === 'AUDIO'
+    ) {
       return true;
     }
     const role = (el.getAttribute('role') || '').toLowerCase();
     if (role === 'navigation' || role === 'main' || role === 'search') return true;
-    if (typeof el.querySelector === 'function' && el.querySelector('video, main, article, nav, form')) {
+    if (typeof el.querySelector === 'function' && el.querySelector('video, main, article, nav, form, input[type="search"]')) {
       return true;
     }
     return false;
@@ -200,6 +271,66 @@
     hiddenSet.add(el);
     el.classList.add('uws-hidden-ad');
     return true;
+  }
+
+  // If hiding an ad leaves its immediate wrapper holding only hidden ads + a tiny "X / Đóng" close button, collapse wrapper too
+  function collapseEmptyAdWrapper(el) {
+    let cur = el && (el.parentElement || el.parentNode);
+    for (let depth = 0; depth < 2 && cur; depth++) {
+      if (hiddenSet.has(cur) || isProtectedStructuralElement(cur)) break;
+      const children = cur.children || [];
+      let hasRealContent = false;
+      for (let i = 0; i < children.length; i++) {
+        const ch = children[i];
+        if (hiddenSet.has(ch) || ch.classList.contains('uws-hidden-ad')) continue;
+        const txt = (ch.textContent || '').trim();
+        const isSmallClose =
+          (ch.tagName === 'BUTTON' || ch.tagName === 'SPAN' || ch.tagName === 'A' || ch.tagName === 'DIV') &&
+          (CLOSE_BTN_TEXT_RE.test(txt) || (txt.length <= 2 && /close|dismiss|hide|off/i.test(`${ch.id || ''} ${ch.className || ''}`)));
+        if (!isSmallClose) {
+          hasRealContent = true;
+          break;
+        }
+      }
+      if (!hasRealContent && (cur.textContent || '').trim().length <= 24) {
+        markHidden(cur);
+        cur = cur.parentElement || cur.parentNode;
+      } else {
+        break;
+      }
+    }
+  }
+
+  function getElementDimensions(el) {
+    const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+    const w = (rect && rect.width) || el.naturalWidth || el.width || 0;
+    const h = (rect && rect.height) || el.naturalHeight || el.height || 0;
+    return { w, h, rect };
+  }
+
+  function isBannerAspect(w, h) {
+    if (w < 120 || h < 30) return false;
+    const ratio = w / h;
+    // Wide leaderboard / catfish strip (e.g. 728x90, 970x90, 1200x120, 320x100)
+    if (w >= 220 && ratio >= 2.2) return true;
+    // Tall skyscraper wing banner (e.g. 160x600, 120x600)
+    if (h >= 220 && h / w >= 1.8) return true;
+    // Standard IAB square/rectangle ad (e.g. 300x250, 336x280)
+    if (w >= 250 && w <= 380 && h >= 200 && h <= 340) return true;
+    return false;
+  }
+
+  function isGifSrc(src) {
+    return /\.gif(?:$|[?#])/i.test(String(src || ''));
+  }
+
+  function isAnimatedOrBannerMedia(img) {
+    if (!img) return false;
+    const src = img.getAttribute('src') || img.getAttribute('data-src') || img.getAttribute('data-original') || img.src || '';
+    const alt = img.getAttribute('alt') || img.getAttribute('title') || '';
+    if (isGifSrc(src) || isGamblingMediaSignal(src, alt)) return true;
+    const { w, h } = getElementDimensions(img);
+    return isBannerAspect(w, h);
   }
 
   function runHeuristicScan() {
@@ -214,32 +345,87 @@
       if (hiddenSet.has(frame)) continue;
       const src = frame.getAttribute('src') || '';
       if (isLikelyAdBannerLink(src, origin)) {
-        if (markHidden(frame)) newlyBlocked++;
+        if (markHidden(frame)) {
+          collapseEmptyAdWrapper(frame);
+          newlyBlocked++;
+        }
       }
     }
 
-    // 2. Manga / Novel inter-chapter ad & gambling GIF banner links
+    // 2. Domain-agnostic Gambling / Banner Link Killer (catches rotating random gambling domains!)
     if (currentCfg.cleanReadingMode) {
       const links = document.querySelectorAll('a[href]');
       for (let i = 0; i < links.length; i++) {
         const a = links[i];
         if (hiddenSet.has(a)) continue;
         const href = a.href || a.getAttribute('href') || '';
-        if (!href || !isLikelyAdBannerLink(href, origin)) continue;
+        if (!href || href.startsWith('#') || href.startsWith('javascript:')) continue;
 
-        const hasBannerMedia = Boolean(a.querySelector('img, picture, canvas, iframe'));
-        const isKnownAdHost = AD_HOST_RE.test(href);
-        if (hasBannerMedia || isKnownAdHost) {
-          // If parent is a small ad wrapper (e.g. .catfish / .banner-qc), hide wrapper; else hide anchor
-          const parent = a.parentElement;
-          const parentSig = parent ? `${parent.id || ''} ${parent.className || ''}` : '';
+        const knownAdLink = isLikelyAdBannerLink(href, origin);
+        const crossOrigin = isCrossOriginExternal(href, origin);
+        if (!knownAdLink && !crossOrigin) continue;
+
+        const img = a.querySelector('img');
+        const hasMedia = Boolean(img || a.querySelector('picture, canvas, iframe'));
+        const textLen = (a.textContent || '').trim().length;
+        const targetBlank = (a.getAttribute('target') || '').toLowerCase() === '_blank';
+        const relStr = (a.getAttribute('rel') || '').toLowerCase();
+        const isAdRel = /nofollow|sponsored|ugc/.test(relStr);
+
+        let shouldHide = false;
+        if (knownAdLink && (hasMedia || textLen <= 40 || targetBlank)) {
+          shouldHide = true;
+        } else if (crossOrigin && img && textLen <= 28) {
+          // Cross-origin image-only link (not on safe social list):
+          // On anime/movie/manga sites, real content links are same-origin; cross-origin banner/GIF links are gambling ads!
+          if (isAnimatedOrBannerMedia(img) || targetBlank || isAdRel) {
+            shouldHide = true;
+          }
+        } else if (crossOrigin && !hasMedia && textLen === 0 && targetBlank) {
+          // Background-image banner anchor with zero text
+          try {
+            const bgImg = window.getComputedStyle(a).backgroundImage;
+            if (bgImg && bgImg !== 'none') shouldHide = true;
+          } catch (e) {}
+        }
+
+        if (shouldHide) {
+          const parent = a.parentElement || a.parentNode;
+          const parentSig = parent ? `${parent.id || ''} ${typeof parent.className === 'string' ? parent.className : ''}` : '';
           const targetToHide = parent && AD_ATTR_TOKEN_RE.test(parentSig) && !isProtectedStructuralElement(parent) ? parent : a;
-          if (markHidden(targetToHide)) newlyBlocked++;
+          if (markHidden(targetToHide)) {
+            collapseEmptyAdWrapper(targetToHide);
+            newlyBlocked++;
+          }
+        }
+      }
+
+      // 2b. Standalone gambling GIF / onclick-only banner images (no <a href> wrapper at all!)
+      const imgs = document.querySelectorAll('img');
+      for (let i = 0; i < imgs.length; i++) {
+        const img = imgs[i];
+        if (hiddenSet.has(img)) continue;
+        const src = img.getAttribute('src') || img.getAttribute('data-src') || img.src || '';
+        const alt = img.getAttribute('alt') || img.getAttribute('title') || '';
+        const hasOnClick = Boolean(img.getAttribute('onclick') || ((img.parentElement || img.parentNode) && (img.parentElement || img.parentNode).getAttribute && (img.parentElement || img.parentNode).getAttribute('onclick')));
+        const gamblingSignal = isGamblingMediaSignal(src, alt);
+        const gifBanner = isGifSrc(src);
+        const { w, h } = getElementDimensions(img);
+
+        if (
+          gamblingSignal ||
+          (gifBanner && (hasOnClick || isBannerAspect(w, h))) ||
+          (hasOnClick && isBannerAspect(w, h))
+        ) {
+          if (markHidden(img)) {
+            collapseEmptyAdWrapper(img);
+            newlyBlocked++;
+          }
         }
       }
     }
 
-    // 3. Fixed/sticky catfish banners, transparent clickjack overlays & anti-adblock modals
+    // 3. Fixed/sticky catfish, left/right wing skyscrapers, preload popups, transparent clickjack overlays & anti-adblock modals
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 720;
     const candidates = document.querySelectorAll('div, section, aside, a');
@@ -250,7 +436,10 @@
 
       const sig = `${el.id || ''} ${typeof el.className === 'string' ? el.className : ''}`;
       if (currentCfg.cleanReadingMode && AD_ATTR_TOKEN_RE.test(sig)) {
-        if (markHidden(el)) newlyBlocked++;
+        if (markHidden(el)) {
+          collapseEmptyAdWrapper(el);
+          newlyBlocked++;
+        }
         continue;
       }
 
@@ -269,7 +458,7 @@
       const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
       if (!rect || rect.width < 40 || rect.height < 24) continue;
 
-      // 3a. Transparent click-hijack overlay covering a huge area or sitting at ultra-high z-index with no text
+      // 3a. Transparent click-hijack overlay covering a huge area at high z-index with no text
       if (currentCfg.blockPopups && zIndex >= 900 && rect.width >= vw * 0.45 && rect.height >= vh * 0.35) {
         const textLen = (el.textContent || '').trim().length;
         const opacity = Number(cs.opacity);
@@ -281,12 +470,42 @@
         }
       }
 
-      // 3b. Fixed/sticky catfish ad banner with external ad/gif link
-      if (currentCfg.cleanReadingMode && (pos === 'fixed' || pos === 'sticky') && zIndex >= 10) {
+      // 3b. Fixed/sticky Catfish, Wing Skyscraper (2 bên cánh gà), or Center Preload Gambling Popup
+      if (currentCfg.cleanReadingMode && (pos === 'fixed' || pos === 'sticky') && zIndex >= 5) {
+        const img = el.querySelector('img');
         const adAnchor = el.querySelector('a[href]');
-        if (adAnchor && isLikelyAdBannerLink(adAnchor.href || adAnchor.getAttribute('href') || '', origin)) {
-          const allAnchors = el.querySelectorAll('a[href]');
-          if (allAnchors.length <= 4 && markHidden(el)) {
+        const anchorHref = adAnchor ? adAnchor.href || adAnchor.getAttribute('href') || '' : '';
+        const hasExternalOrAdLink = Boolean(
+          anchorHref && (isLikelyAdBannerLink(anchorHref, origin) || isCrossOriginExternal(anchorHref, origin))
+        );
+        const hasGifOrGamblingImg = Boolean(
+          img && (isGifSrc(img.getAttribute('src') || img.src || '') || isGamblingMediaSignal(img.getAttribute('src') || img.src || '', img.getAttribute('alt') || ''))
+        );
+        const hasOnClick = Boolean(el.getAttribute('onclick') || (img && img.getAttribute('onclick')));
+        const isWingSkyscraper =
+          pos === 'fixed' &&
+          rect.width <= 260 &&
+          rect.height >= 220 &&
+          rect.height / rect.width >= 1.6 &&
+          (rect.left <= 50 || vw - rect.right <= 50) &&
+          Boolean(img || el.querySelector('iframe'));
+        const isBottomOrTopCatfish =
+          rect.width >= 240 &&
+          rect.height <= 220 &&
+          (vh - rect.bottom <= 40 || rect.top <= 40) &&
+          (hasExternalOrAdLink || hasGifOrGamblingImg || hasOnClick);
+        const isPreloadModal =
+          pos === 'fixed' &&
+          zIndex >= 50 &&
+          (hasExternalOrAdLink || hasGifOrGamblingImg) &&
+          (el.textContent || '').trim().length <= 60;
+
+        const anchorCount = el.querySelectorAll('a[href]').length;
+        if (anchorCount <= 6 && (isWingSkyscraper || isBottomOrTopCatfish || isPreloadModal)) {
+          if (markHidden(el)) {
+            if (isPreloadModal && document.documentElement) {
+              document.documentElement.classList.add('uws-scroll-unlocked');
+            }
             newlyBlocked++;
             continue;
           }
@@ -338,12 +557,13 @@
     scanTimer = setTimeout(() => {
       scanTimer = null;
       runHeuristicScan();
-    }, 280);
+    }, 220);
   }
 
   function startObserver() {
     runHeuristicScan();
-    [500, 1500, 3500].forEach((ms) => setTimeout(runHeuristicScan, ms));
+    [400, 1200, 2800, 5000].forEach((ms) => setTimeout(runHeuristicScan, ms));
+    window.addEventListener('load', () => setTimeout(runHeuristicScan, 150), { once: true });
 
     const target = document.body || document.documentElement;
     if (target && typeof MutationObserver === 'function') {

@@ -1,12 +1,16 @@
-/* Universal Ad Shield — Cosmetic Rules for Video, Manga & Novel Sites */
+/* Universal Ad Shield — Cosmetic Rules for Video, Anime, Manga & Novel Sites */
 
 html[data-uws-adblock="on"] .uws-hidden-ad {
   display: none !important;
   visibility: hidden !important;
   pointer-events: none !important;
+  width: 0 !important;
   height: 0 !important;
+  min-width: 0 !important;
   min-height: 0 !important;
   max-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
   overflow: hidden !important;
 }
 
@@ -16,6 +20,8 @@ html[data-uws-adblock="on"] [id^="google_ads_iframe"],
 html[data-uws-adblock="on"] [id^="div-gpt-ad"],
 html[data-uws-adblock="on"] [data-ad-slot],
 html[data-uws-adblock="on"] [data-ad-client],
+html[data-uws-adblock="on"] [data-ad-zone],
+html[data-uws-adblock="on"] [data-banner-id],
 html[data-uws-adblock="on"] .adsbygoogle,
 html[data-uws-adblock="on"] .taboola-container,
 html[data-uws-adblock="on"] [id^="taboola-"],
@@ -32,30 +38,98 @@ html[data-uws-adblock="on"] .banner-ads,
 html[data-uws-adblock="on"] .banner-qc,
 html[data-uws-adblock="on"] .qc-banner,
 html[data-uws-adblock="on"] .quang-cao,
-html[data-uws-adblock="on"] .quangcao {
+html[data-uws-adblock="on"] .quangcao,
+html[data-uws-adblock="on"] [class*="quangcao"],
+html[data-uws-adblock="on"] [id*="quangcao"],
+html[data-uws-adblock="on"] [class*="quang-cao"],
+html[data-uws-adblock="on"] [id*="quang-cao"] {
   display: none !important;
 }
 
-/* Catfish, floating, sticky & popup banners common on manga/novel & streaming sites */
+/* Catfish, floating, skyscraper, preload & popup banners on Vietnamese anime/movie/manga sites */
 html[data-uws-adblock="on"][data-uws-reading="on"] .catfish,
 html[data-uws-adblock="on"][data-uws-reading="on"] .catfish-ad,
 html[data-uws-adblock="on"][data-uws-reading="on"] .catfish-banner,
+html[data-uws-adblock="on"][data-uws-reading="on"] .catfish-bottom,
+html[data-uws-adblock="on"][data-uws-reading="on"] .catfish-top,
+html[data-uws-adblock="on"][data-uws-reading="on"] .pc-catfish,
+html[data-uws-adblock="on"][data-uws-reading="on"] .mb-catfish,
 html[data-uws-adblock="on"][data-uws-reading="on"] #catfish,
 html[data-uws-adblock="on"][data-uws-reading="on"] #catfish-ad,
-html[data-uws-adblock="on"][data-uws-reading="on"] [class*="catfish-ad"],
-html[data-uws-adblock="on"][data-uws-reading="on"] [id*="catfish-ad"],
+html[data-uws-adblock="on"][data-uws-reading="on"] [class*="catfish"],
+html[data-uws-adblock="on"][data-uws-reading="on"] [id*="catfish"],
 html[data-uws-adblock="on"][data-uws-reading="on"] .balloon-ad,
+html[data-uws-adblock="on"][data-uws-reading="on"] #balloon-ad,
 html[data-uws-adblock="on"][data-uws-reading="on"] .float-ads,
 html[data-uws-adblock="on"][data-uws-reading="on"] .floating-ads,
 html[data-uws-adblock="on"][data-uws-reading="on"] .ads-floating,
+html[data-uws-adblock="on"][data-uws-reading="on"] .ads-left,
+html[data-uws-adblock="on"][data-uws-reading="on"] .ads-right,
+html[data-uws-adblock="on"][data-uws-reading="on"] .float-left-ad,
+html[data-uws-adblock="on"][data-uws-reading="on"] .float-right-ad,
 html[data-uws-adblock="on"][data-uws-reading="on"] .sticky-ads,
 html[data-uws-adblock="on"][data-uws-reading="on"] .ads-sticky,
 html[data-uws-adblock="on"][data-uws-reading="on"] .popup-ads,
 html[data-uws-adblock="on"][data-uws-reading="on"] .ads-popup,
 html[data-uws-adblock="on"][data-uws-reading="on"] #popup-ads,
 html[data-uws-adblock="on"][data-uws-reading="on"] .preload-ad,
+html[data-uws-adblock="on"][data-uws-reading="on"] .preload-banner,
 html[data-uws-adblock="on"][data-uws-reading="on"] .ad-sticky-bottom,
-html[data-uws-adblock="on"][data-uws-reading="on"] .ad-sticky-top {
+html[data-uws-adblock="on"][data-uws-reading="on"] .ad-sticky-top,
+html[data-uws-adblock="on"][data-uws-reading="on"] .ads-top,
+html[data-uws-adblock="on"][data-uws-reading="on"] .ads-bottom,
+html[data-uws-adblock="on"][data-uws-reading="on"] .under-player-ads,
+html[data-uws-adblock="on"][data-uws-reading="on"] .above-player-ads,
+html[data-uws-adblock="on"][data-uws-reading="on"] .box-ads,
+html[data-uws-adblock="on"][data-uws-reading="on"] .ads-wrapper {
+  display: none !important;
+}
+
+/* Instant first-paint hiding for direct online gambling/betting links */
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="bet88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="8xbet"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="vsbet"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="kubet"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="jun88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="hi88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="shbet"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="new88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="f8bet"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="789bet"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="okvip"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="go88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="sunwin"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="hitclub"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="rikvip"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="fb88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="w88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="mb66"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="f168"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="qq88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="rr88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="ok9"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="78win"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="u888"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="j88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="abc8"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="ww88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="8kbet"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="33win"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="69vn"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="99ok"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="hb88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="kuwin"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="king88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="good88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="pg88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="cwin"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="s666"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="tk88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="ee88"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="nohu"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="nhacai"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="taixiu"],
+html[data-uws-adblock="on"][data-uws-reading="on"] a[href*="casino"] {
   display: none !important;
 }
 
@@ -71,7 +145,7 @@ html[data-uws-adblock="on"][data-uws-video="on"] .fp-ad-overlay {
   pointer-events: none !important;
 }
 
-/* Unlock scroll when an anti-adblock modal froze the page */
+/* Unlock scroll when an anti-adblock or preload ad modal froze the page */
 html[data-uws-adblock="on"][data-uws-anti-adblock="on"].uws-scroll-unlocked,
 html[data-uws-adblock="on"][data-uws-anti-adblock="on"].uws-scroll-unlocked body {
   overflow: auto !important;

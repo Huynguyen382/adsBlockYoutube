@@ -1321,14 +1321,29 @@ async function testUniversalAdblockRuntime() {
       'sync'
     );
 
-    // Legitimate navigation + manga chapter image (MUST NOT be hidden!)
+    // Legitimate navigation + manga chapter image + same-origin anime poster + safe Discord social button (MUST NOT be hidden!)
     const nav = createMockElement('nav');
     const chapterImg = createMockElement('img');
     chapterImg.setAttribute('src', 'https://cdn.manga.test/ch1/page01.jpg');
+    const animePosterLink = createMockElement('a');
+    animePosterLink.href = 'https://truyen.example.com/phim/one-piece';
+    animePosterLink.setAttribute('href', 'https://truyen.example.com/phim/one-piece');
+    const animePosterImg = createMockElement('img');
+    animePosterImg.setAttribute('src', 'https://truyen.example.com/posters/op.jpg');
+    animePosterLink.appendChild(animePosterImg);
+    const discordLink = createMockElement('a');
+    discordLink.href = 'https://discord.gg/animevn';
+    discordLink.setAttribute('href', 'https://discord.gg/animevn');
+    discordLink.setAttribute('target', '_blank');
+    const discordImg = createMockElement('img');
+    discordImg.setAttribute('src', 'https://truyen.example.com/icons/discord.png');
+    discordLink.appendChild(discordImg);
     doc.body.appendChild(nav);
     doc.body.appendChild(chapterImg);
+    doc.body.appendChild(animePosterLink);
+    doc.body.appendChild(discordLink);
 
-    // Catfish ad container + gambling GIF link + ad iframe + anti-adblock modal + transparent overlay + skip-ad button
+    // Catfish ad + rotating-domain gambling GIF + same-origin /go/ redirect banner + onclick-only GIF + wing skyscraper + ad iframe + anti-adblock modal + transparent overlay + skip-ad
     const catfish = createMockElement('div');
     catfish.className = 'catfish-ad';
     const gifLink = createMockElement('a');
@@ -1339,17 +1354,55 @@ async function testUniversalAdblockRuntime() {
     doc.body.appendChild(catfish);
     doc.body.appendChild(gifLink);
 
+    // Rotating UNKNOWN gambling domain (e.g. random-brand-xyz.org) wrapped in target="_blank" with .gif banner
+    const rotatingWrap = createMockElement('div');
+    const rotatingLink = createMockElement('a');
+    rotatingLink.href = 'https://random-promo-xyz.org/dang-ky';
+    rotatingLink.setAttribute('href', 'https://random-promo-xyz.org/dang-ky');
+    rotatingLink.setAttribute('target', '_blank');
+    const rotatingImg = createMockElement('img');
+    rotatingImg.setAttribute('src', 'https://cdn.static-img.test/728x90.gif');
+    rotatingLink.appendChild(rotatingImg);
+    const closeX = createMockElement('button');
+    closeX.textContent = '×';
+    rotatingWrap.appendChild(rotatingLink);
+    rotatingWrap.appendChild(closeX);
+    doc.body.appendChild(rotatingWrap);
+
+    // Same-origin /go/ proxy banner (classic animevietsub trick)
+    const proxyLink = createMockElement('a');
+    proxyLink.href = 'https://truyen.example.com/go/partner88';
+    proxyLink.setAttribute('href', 'https://truyen.example.com/go/partner88');
+    const proxyImg = createMockElement('img');
+    proxyImg.setAttribute('src', 'https://truyen.example.com/img/b1.webp');
+    proxyLink.appendChild(proxyImg);
+    doc.body.appendChild(proxyLink);
+
+    // Standalone onclick-only GIF banner (no <a href> at all!)
+    const onclickGif = createMockElement('img');
+    onclickGif.setAttribute('src', 'https://cdn.static-img.test/khuyen-mai.gif');
+    onclickGif.setAttribute('onclick', "window.open('https://abc.xyz')");
+    doc.body.appendChild(onclickGif);
+
+    // Left fixed skyscraper wing banner ("quảng cáo 2 bên cánh gà")
+    const leftWing = createMockElement('div');
+    const wingImg = createMockElement('img');
+    wingImg.setAttribute('src', 'https://cdn.static-img.test/wing.webp');
+    leftWing.appendChild(wingImg);
+    leftWing.getBoundingClientRect = () => ({ left: 0, right: 160, top: 80, bottom: 680, width: 160, height: 600 });
+    doc.body.appendChild(leftWing);
+
     const adIframe = createMockElement('iframe');
     adIframe.setAttribute('src', 'https://googleads.g.doubleclick.net/pagead/ads');
     doc.body.appendChild(adIframe);
 
     const antiModal = createMockElement('div');
     antiModal.textContent = 'Vui lòng tắt trình chặn quảng cáo để tiếp tục đọc truyện!';
-    antiModal.getBoundingClientRect = () => ({ width: 500, height: 300 });
+    antiModal.getBoundingClientRect = () => ({ left: 200, right: 700, top: 150, bottom: 450, width: 500, height: 300 });
     doc.body.appendChild(antiModal);
 
     const clickOverlay = createMockElement('div');
-    clickOverlay.getBoundingClientRect = () => ({ width: 1200, height: 700 });
+    clickOverlay.getBoundingClientRect = () => ({ left: 0, right: 1200, top: 0, bottom: 700, width: 1200, height: 700 });
     doc.body.appendChild(clickOverlay);
 
     const skipBtn = createMockElement('button');
@@ -1360,6 +1413,7 @@ async function testUniversalAdblockRuntime() {
     doc.body.appendChild(skipBtn);
 
     const styleMap = new Map([
+      [leftWing, { display: 'block', visibility: 'visible', position: 'fixed', zIndex: '99', opacity: '1', backgroundColor: 'transparent' }],
       [antiModal, { display: 'block', visibility: 'visible', position: 'fixed', zIndex: '9999', opacity: '1', backgroundColor: 'rgb(0,0,0)' }],
       [clickOverlay, { display: 'block', visibility: 'visible', position: 'fixed', zIndex: '99999', opacity: '0', backgroundColor: 'rgba(0, 0, 0, 0)' }]
     ]);
@@ -1402,8 +1456,15 @@ async function testUniversalAdblockRuntime() {
     assert.strictEqual(doc.documentElement.dataset.uwsAdblock, 'on');
     assert.strictEqual(nav.classList.contains('uws-hidden-ad'), false, 'Navigation bar must NEVER be hidden');
     assert.strictEqual(chapterImg.classList.contains('uws-hidden-ad'), false, 'Manga chapter image must NEVER be hidden');
+    assert.strictEqual(animePosterLink.classList.contains('uws-hidden-ad'), false, 'Same-origin anime poster card must NEVER be hidden');
+    assert.strictEqual(discordLink.classList.contains('uws-hidden-ad'), false, 'Safe Discord social icon link must NEVER be hidden');
     assert.strictEqual(catfish.classList.contains('uws-hidden-ad'), true, 'Catfish ad must be hidden');
     assert.strictEqual(gifLink.classList.contains('uws-hidden-ad'), true, 'Gambling GIF link must be hidden');
+    assert.strictEqual(rotatingLink.classList.contains('uws-hidden-ad'), true, 'Rotating unknown gambling domain GIF banner must be hidden');
+    assert.strictEqual(rotatingWrap.classList.contains('uws-hidden-ad'), true, 'Empty wrapper with tiny X close button must collapse');
+    assert.strictEqual(proxyLink.classList.contains('uws-hidden-ad'), true, 'Same-origin /go/ redirect banner must be hidden');
+    assert.strictEqual(onclickGif.classList.contains('uws-hidden-ad'), true, 'Standalone onclick-only gambling GIF must be hidden');
+    assert.strictEqual(leftWing.classList.contains('uws-hidden-ad'), true, 'Fixed left wing skyscraper banner must be hidden');
     assert.strictEqual(adIframe.classList.contains('uws-hidden-ad'), true, 'Third-party ad iframe must be hidden');
     assert.strictEqual(antiModal.classList.contains('uws-hidden-ad'), true, 'Anti-adblock modal must be hidden');
     assert.strictEqual(doc.documentElement.classList.contains('uws-scroll-unlocked'), true, 'Scroll lock must be unlocked');

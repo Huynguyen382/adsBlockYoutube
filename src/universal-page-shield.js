@@ -3,11 +3,17 @@
 
   const CFG_KEY = '__uws_ext_cfg';
 
+  const SAFE_EXTERNAL_HOST_RE =
+    /(?:^|\.)(?:google\.com|googleapis\.com|gstatic\.com|youtube\.com|youtu\.be|facebook\.com|fb\.com|messenger\.com|instagram\.com|twitter\.com|x\.com|tiktok\.com|discord\.com|discord\.gg|t\.me|telegram\.me|telegram\.org|reddit\.com|github\.com|gitlab\.com|wikipedia\.org|myanimelist\.net|anilist\.co|imdb\.com|themoviedb\.org|mangadex\.org|patreon\.com|ko-fi\.com|paypal\.com|momo\.vn|zalopay\.vn|play\.google\.com|apps\.apple\.com|cloudflare\.com|vimeo\.com|dailymotion\.com|twitch\.tv|bilibili\.com)(?:$)/i;
+
   const AD_REDIRECT_HOST_RE =
-    /(?:^|\.)(?:popads\.net|popcash\.net|propellerads\.com|monetag\.com|adsterra\.com|highperformanceformat\.com|profitablegatecpm\.com|effectivegatecpm\.com|exoclick\.com|realsrv\.com|magsrv\.com|juicyads\.com|trafficjunky\.net|trafficstars\.com|hilltopads\.net|adcash\.com|acscdn\.com|galaksion\.com|clickadu\.com|admaven\.com|adspyglass\.com|tsyndicate\.com|onclickalgo\.com|alwingulla\.com|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com|mgid\.com|admicro\.vn|eclick\.vn|ants\.vn|adtima\.vn|yomedia\.vn|vlitag\.com|blueseed\.tv|bet88|kubet|jun88|fb88|w88|188bet|hi88|shbet|new88|okvip|f8bet|789bet|mb66|qq88|go88|sunwin|rikvip|hitclub|ae888|sv388|vn88|m88|fun88|bk8|k8vn|qh88|sodo66|mu88|win79|b52club|iwin|789club)(?:\.|$|\/)/i;
+    /(?:^|\.)(?:popads\.net|popcash\.net|propellerads\.com|monetag\.com|adsterra\.com|highperformanceformat\.com|profitablegatecpm\.com|effectivegatecpm\.com|exoclick\.com|realsrv\.com|magsrv\.com|juicyads\.com|trafficjunky\.net|trafficstars\.com|hilltopads\.net|adcash\.com|acscdn\.com|galaksion\.com|clickadu\.com|admaven\.com|adspyglass\.com|tsyndicate\.com|onclickalgo\.com|alwingulla\.com|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com|mgid\.com|admicro\.vn|eclick\.vn|ants\.vn|adtima\.vn|yomedia\.vn|vlitag\.com|blueseed\.tv|bet88|8xbet|vsbet|kubet|jun88|fb88|w88|188bet|hi88|shbet|new88|okvip|f8bet|789bet|mb66|qq88|go88|sunwin|rikvip|hitclub|ae888|sv388|vn88|m88|fun88|bk8|k8vn|qh88|sodo66|mu88|win79|b52club|iwin|789club|f168|ok9|rr88|78win|kwin|vn138|nohu|sin88|may88|sv88|five88|red88|lucky88|debet|nbet|ta88|uk88|zbet|lode88|mu9|sky88|xo88|one88|fc88|v9bet|dafabet|cmd368|bong88|tx88|manclub|gemwin|nhatvip|yo88|vip79|sumvip|bayvip|u888|j88|abc8|ww88|77win|8kbet|33win|69vn|99ok|hb88|kuwin|vipwin|king88|good88|mm99|cwin|pg88|tg88|123b|onbet|s666|tk88|typhu88|ee88|vwin|aw8|me88|eu9|388bet|bong99|mibet|fabet|oxbet|11bet|dabet|lu88|co88|vb88|net88|dom88|son88|tip88|soc88|rio66|vin777|sa88|ga88|keo88|top88|max88|big88|vn68|vin88|suncity|taixiu|xocdia|nhacai|keonhacai|gamebai|68gamebai|bancah5|casino)(?:\.|$|\/|[a-z0-9-]*\.)/i;
+
+  const GAMBLING_DOMAIN_PATTERN_RE =
+    /^(?:www\.|m\.|play\.|link\.|go\.)?[a-z0-9-]{2,14}(?:88|66|68|79|86|99|168|365|789|bet|win|vip|club|slot|casino)(?:\d{0,3})?\.[a-z]{2,10}$/i;
 
   const AD_REDIRECT_PATH_RE =
-    /(?:\/(?:popunder|pop\.js|click\.php|afu\.php|adclick|redirect-ad|go-ad|out\.php\?.*(?:ad|banner|bet))|[?&](?:zoneid|popunder|clickid|ad_domain|banner_id)=)/i;
+    /(?:\/(?:popunder|pop\.js|click\.php|afu\.php|adclick|redirect-ad|go-ad|out\.php|go\/|out\/|qc\/|banner-?click|adv\/)|[?&](?:zoneid|popunder|clickid|ad_domain|banner_id|aff_id)=)/i;
 
   const VAST_AD_URL_RE =
     /(?:imasdk\.googleapis\.com|pubads\.g\.doubleclick\.net|securepubads\.g\.doubleclick\.net|springserve\.com|spotxchange\.com|vidoomy\.com|aniview\.com|primis\.tech|vidazoo\.com|connatix\.com|\/(?:vast|vmap|adtag|preroll|midroll)(?:[/?._-]|$)|[?&](?:vast|vmap|ad_tag|adtag|preroll|midroll)=)/i;
@@ -26,15 +32,17 @@
       const parsed = new URL(trimmed, currentOrigin || 'https://example.com');
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
       const host = parsed.hostname.toLowerCase();
+      if (SAFE_EXTERNAL_HOST_RE.test(host)) return false;
       if (AD_REDIRECT_HOST_RE.test(host)) return true;
+
+      let curHost = '';
       if (currentOrigin) {
-        const curHost = new URL(currentOrigin).hostname.toLowerCase();
-        if (host !== curHost && AD_REDIRECT_PATH_RE.test(parsed.pathname + parsed.search)) {
-          return true;
-        }
-      } else if (AD_REDIRECT_PATH_RE.test(parsed.pathname + parsed.search)) {
-        return true;
+        try {
+          curHost = new URL(currentOrigin).hostname.toLowerCase();
+        } catch (e) {}
       }
+      if (host !== curHost && GAMBLING_DOMAIN_PATTERN_RE.test(host)) return true;
+      if (AD_REDIRECT_PATH_RE.test(parsed.pathname + parsed.search)) return true;
       return false;
     } catch (err) {
       return AD_REDIRECT_HOST_RE.test(trimmed);
