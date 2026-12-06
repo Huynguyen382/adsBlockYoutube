@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.1.1
+// @version      2.1.2
 // @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x, PiP & Hẹn giờ ngủ (15/30/60 phút hoặc tự nhập) ngay dưới video, vuốt video xuống hoặc bấm logo Premium để thu nhỏ PiP và về Trang chủ, phát tắt màn hình Safari và báo cập nhật tức thì từ GitHub.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '2.1.1';
+  const SCRIPT_VERSION = '2.1.2';
   const SLEEP_STORAGE_KEY = '__ytp_safari_sleep_end_v1';
   const UPDATE_COMMITS_API_URL =
     'https://api.github.com/repos/Huynguyen382/adsBlockYoutube/commits/feat/safari-background-play';
@@ -172,6 +172,7 @@
 
   // Shared runtime states
   let shouldBePlaying = false;
+  let lastVideoPauseAt = 0;
   let lastPipTransitionTime = 0;
   let lastPipExitRestoreTime = 0;
   let lastHomePipNavTime = 0;
@@ -638,22 +639,32 @@
     // Only spoof visibility / suppress background events while media is ACTUALLY playing or in PiP!
     // When video is PAUSED and user locks screen, let YouTube receive real hidden/visible transitions so
     // WebKit & YouTube suspend and wake cleanly with ZERO freeze/lag after unlocking the iPhone!
+    // shouldBePlaying only bridges the short iOS auto-pause window around lock / PiP transitions.
+    // A video that has stayed paused longer than this grace period is treated as truly paused, so a
+    // stale shouldBePlaying flag can never keep YouTube stuck in a fake "visible" state after unlock.
+    const BG_RESUME_GRACE_MS = 4000;
     function isBgPlayActiveNow() {
       if (!cfg.bgPlayEnabled) return false;
-      if (shouldBePlaying) return true;
       const v = getActiveVideo();
-      if (!v) return false;
-      if (isInPipMode(v)) return true;
-      if (!v.paused && !v.ended) return true;
+      if (v && isInPipMode(v)) return true;
+      if (v && !v.paused && !v.ended) return true;
+      if (shouldBePlaying && v && !v.ended && Date.now() - lastVideoPauseAt < BG_RESUME_GRACE_MS) return true;
       return false;
     }
 
+    // Fast path: when the page is REALLY visible the spoofed value equals the real value, so return it
+    // immediately (YouTube reads document.hidden thousands of times in its scheduler right after unlock;
+    // running querySelectorAll('video') on every read used to choke the main thread).
     const defineDocGetter = (prop, spoofedVal, realGetter) => {
       try {
         Object.defineProperty(document, prop, {
           configurable: true,
           enumerable: true,
-          get: () => (isBgPlayActiveNow() ? spoofedVal : realGetter())
+          get: () => {
+            const real = realGetter();
+            if (real === spoofedVal) return real;
+            return isBgPlayActiveNow() ? spoofedVal : real;
+          }
         });
       } catch (e) {}
     };
@@ -666,7 +677,7 @@
     const origHasFocus = typeof document.hasFocus === 'function' ? document.hasFocus.bind(document) : null;
     if (origHasFocus) {
       try {
-        document.hasFocus = () => (isBgPlayActiveNow() ? true : origHasFocus());
+        document.hasFocus = () => (origHasFocus() || isBgPlayActiveNow());
       } catch (e) {}
     }
 
@@ -853,7 +864,38 @@
     ]);
     const origAddEventListener =
       typeof EventTarget !== 'undefined' && EventTarget.prototype && EventTarget.prototype.addEventListener;
+    const origRemoveEventListener =
+      typeof EventTarget !== 'undefined' && EventTarget.prototype && EventTarget.prototype.removeEventListener;
     let internalListenerDepth = 0;
+
+    // One stable wrapper per (listener, type, capture): keeps native de-duplication working and lets
+    // removeEventListener() actually detach it. Without this, every add created a NEW wrapper that could
+    // never be removed, so detached YouTube components piled up hundreds of stale visibilitychange
+    // handlers that ALL fired at once on unlock and froze the page.
+    const wrappedListenerStore = new WeakMap();
+    const listenerKey = (type, options) =>
+      `${type}|${(typeof options === 'boolean' ? options : Boolean(options && options.capture)) ? 1 : 0}`;
+    function getStableWrapper(listener, type, options, factory) {
+      let perListener = wrappedListenerStore.get(listener);
+      if (!perListener) {
+        perListener = new Map();
+        wrappedListenerStore.set(listener, perListener);
+      }
+      const key = listenerKey(type, options);
+      let wrapper = perListener.get(key);
+      if (!wrapper) {
+        wrapper = factory();
+        perListener.set(key, wrapper);
+      }
+      return wrapper;
+    }
+
+    // Only HIDE-direction lifecycle events are ever suppressed. Wake-up events (visible / pageshow / focus)
+    // always reach YouTube so it can never be left believing the page is still hidden after unlock.
+    function isHideDirectionEvent(type) {
+      if (type === 'visibilitychange' || type === 'webkitvisibilitychange') return getRealHidden();
+      return type === 'pagehide' || type === 'freeze' || type === 'blur';
+    }
 
     function addInternalListener(target, type, fn, opts) {
       if (!target || typeof target.addEventListener !== 'function') return;
@@ -875,12 +917,12 @@
             ) {
               // Wrap instead of permanently dropping: suppress ONLY while video is actively playing/PiP,
               // so when video is PAUSED and screen locks/unlocks, YouTube suspends & recovers cleanly!
-              const wrappedBg = function (evt) {
-                if (isBgPlayActiveNow()) {
+              const wrappedBg = getStableWrapper(listener, type, options, () => function (evt) {
+                if (isHideDirectionEvent(type) && isBgPlayActiveNow()) {
                   return;
                 }
                 return listener.call(this, evt);
-              };
+              });
               return origAddEventListener.call(this, type, wrappedBg, options);
             }
             // Suppress YouTube's PiP presentation-mode listeners while keeping native fullscreen listeners working
@@ -888,17 +930,32 @@
               if (type !== 'webkitpresentationmodechanged') {
                 return;
               }
-              const wrapped = function (evt) {
+              const wrapped = getStableWrapper(listener, type, options, () => function (evt) {
                 const target = (evt && evt.target) || this;
                 if (cfg.bgPlayEnabled && target && (target.webkitPresentationMode === 'picture-in-picture' || isPipProtectedNow(target))) {
                   return;
                 }
                 return listener.call(this, evt);
-              };
+              });
               return origAddEventListener.call(this, type, wrapped, options);
             }
           }
           return origAddEventListener.call(this, type, listener, options);
+        };
+      } catch (e) {}
+    }
+
+    if (typeof origRemoveEventListener === 'function') {
+      try {
+        EventTarget.prototype.removeEventListener = function (type, listener, options) {
+          if (typeof listener === 'function') {
+            const perListener = wrappedListenerStore.get(listener);
+            const wrapper = perListener && perListener.get(listenerKey(type, options));
+            if (wrapper) {
+              origRemoveEventListener.call(this, type, wrapper, options);
+            }
+          }
+          return origRemoveEventListener.call(this, type, listener, options);
         };
       } catch (e) {}
     }
@@ -924,7 +981,8 @@
               obj,
               storedFn
                 ? function (evt) {
-                    if (isBgPlayActiveNow()) return;
+                    const evtType = (evt && evt.type) || prop.slice(2);
+                    if (isHideDirectionEvent(evtType) && isBgPlayActiveNow()) return;
                     return storedFn.call(this, evt);
                   }
                 : null
@@ -1098,17 +1156,40 @@
       delays.forEach((ms) => setTimeout(() => tryPlaySync(video), ms));
     }
 
+    // Screen unlocked / tab restored: drop every stale background-play state so the page wakes cleanly
+    function recoverAfterWake(v) {
+      if (protectedPipVideo && !isInPipMode(protectedPipVideo) && (Date.now() - lastHomePipNavTime > 5000)) {
+        releasePipProtection(false);
+      }
+      if (v && v.paused && !isInPipMode(v) && Date.now() - lastVideoPauseAt > BG_RESUME_GRACE_MS) {
+        shouldBePlaying = false;
+        resumeAttempts = 0;
+        intentionalMediaSessionPause = false;
+      }
+      const hint = document.getElementById('ytp-safari-swipe-hint');
+      if (hint) {
+        hint.style.display = 'none';
+        hint.style.opacity = '0';
+      }
+      checkSleepTimerTick(v);
+    }
+
+    const WAKE_EVENT_TYPES = new Set(['visibilitychange', 'webkitvisibilitychange', 'pageshow', 'focus', 'resume']);
+
     const onBgEvent = (evt) => {
       if (!cfg.bgPlayEnabled) return;
+      // focus/blur are captured for EVERY element; only window/document level ones mean app switching
+      if ((evt.type === 'blur' || evt.type === 'focus') && evt.target && evt.target !== window && evt.target !== document) {
+        return;
+      }
       const hiddenNow = getRealHidden();
       const v = getActiveVideo();
 
-      // If waking back up (screen unlocked) with no active PiP, clean up any stale Home PiP state & tick sleep timer
-      if (!hiddenNow && (evt.type === 'visibilitychange' || evt.type === 'webkitvisibilitychange' || evt.type === 'pageshow')) {
-        if (protectedPipVideo && !isInPipMode(protectedPipVideo) && (Date.now() - lastHomePipNavTime > 5000)) {
-          releasePipProtection(false);
-        }
-        checkSleepTimerTick(v);
+      // Waking up (screen unlocked): recover state and ALWAYS let the event reach YouTube untouched.
+      // Swallowing the "visible" event used to leave YouTube frozen in background mode (paused frame, no taps).
+      if (!hiddenNow && WAKE_EVENT_TYPES.has(evt.type)) {
+        recoverAfterWake(v);
+        return;
       }
 
       // If video is PAUSED (and not in PiP), do NOT block or interfere with lock/unlock events at all!
@@ -1136,7 +1217,7 @@
         evt.stopImmediatePropagation();
       }
     };
-    ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'pageshow', 'freeze', 'blur'].forEach((t) => {
+    ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'pageshow', 'freeze', 'resume', 'blur', 'focus'].forEach((t) => {
       addInternalListener(window, t, onBgEvent, true);
       addInternalListener(document, t, onBgEvent, true);
     });
@@ -1282,6 +1363,7 @@
         video,
         'pause',
         (evt) => {
+          lastVideoPauseAt = Date.now();
           if (!cfg.bgPlayEnabled || video.ended) {
             shouldBePlaying = false;
             return;

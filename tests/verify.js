@@ -1626,6 +1626,148 @@ async function testSafariBgPlayRuntime() {
     assert.ok(updPopup.querySelector('.ytp-upd-title').textContent.includes('v9.9.9'));
   }
 
+  // 4. Post-unlock freeze regression (v2.1.2): paused video + long screen lock -> unlock must wake YouTube cleanly
+  {
+    const userScriptCode = fs.readFileSync(path.join(ROOT, 'safari/youtube-premium-shield.user.js'), 'utf8');
+
+    class MockEventTarget {}
+    MockEventTarget.prototype.addEventListener = function (type, fn, opts) {
+      if (!this._ls) this._ls = new Map();
+      if (!this._ls.has(type)) this._ls.set(type, []);
+      const list = this._ls.get(type);
+      const capture = typeof opts === 'boolean' ? opts : Boolean(opts && opts.capture);
+      if (!list.some((e) => e.fn === fn && e.capture === capture)) list.push({ fn, capture });
+    };
+    MockEventTarget.prototype.removeEventListener = function (type, fn, opts) {
+      const list = this._ls && this._ls.get(type);
+      if (!list) return;
+      const capture = typeof opts === 'boolean' ? opts : Boolean(opts && opts.capture);
+      const idx = list.findIndex((e) => e.fn === fn && e.capture === capture);
+      if (idx >= 0) list.splice(idx, 1);
+    };
+    MockEventTarget.prototype.dispatchEvent = function (evt) {
+      evt.target = evt.target || this;
+      evt.stopImmediatePropagation = evt.stopImmediatePropagation || (() => { evt._stopped = true; });
+      const list = (this._ls && this._ls.get(evt.type)) || [];
+      for (const e of [...list].sort((a, b) => Number(b.capture) - Number(a.capture))) {
+        if (evt._stopped) break;
+        e.fn.call(this, evt);
+      }
+      return true;
+    };
+    MockEventTarget.prototype.listenerCount = function (type) {
+      return ((this._ls && this._ls.get(type)) || []).length;
+    };
+
+    const doc = createMockDocument();
+    doc.head = createMockElement('head');
+    doc.documentElement.appendChild(doc.head);
+    delete doc.addEventListener;
+    delete doc.removeEventListener;
+    delete doc.dispatchEvent;
+    Object.setPrototypeOf(doc, MockEventTarget.prototype);
+    let realHidden = false;
+    const docProto = {};
+    Object.defineProperty(docProto, 'hidden', { configurable: true, get: () => realHidden });
+    Object.defineProperty(docProto, 'visibilityState', { configurable: true, get: () => (realHidden ? 'hidden' : 'visible') });
+    Object.setPrototypeOf(docProto, MockEventTarget.prototype);
+    Object.setPrototypeOf(doc, docProto);
+    function MockDocument() {}
+    MockDocument.prototype = docProto;
+
+    const video = createMockElement('video');
+    video.className = 'video-stream';
+    video.paused = false;
+    video.ended = false;
+    video.isConnected = true;
+    video.webkitPresentationMode = 'inline';
+    video.play = () => { video.paused = false; return Promise.resolve(); };
+    doc.body.appendChild(video);
+
+    const winEvents = createEventTarget();
+    const ctx = {
+      console,
+      Date,
+      URL,
+      CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
+      EventTarget: MockEventTarget,
+      Document: MockDocument,
+      WeakSet,
+      WeakMap,
+      Map,
+      Set,
+      Promise,
+      document: doc,
+      innerWidth: 390,
+      innerHeight: 844,
+      scrollY: 0,
+      history: { length: 1, pushState() {}, replaceState() {}, back() {} },
+      location: { href: 'https://m.youtube.com/watch?v=abc123', pathname: '/watch', assign() {} },
+      navigator: {
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+        vendor: 'Apple Computer, Inc.'
+      },
+      getComputedStyle: () => ({ color: 'rgb(241, 241, 241)', backgroundColor: 'rgb(15, 15, 15)' }),
+      matchMedia: () => ({ matches: true, addEventListener() {} }),
+      MutationObserver: class { observe() {} disconnect() {} },
+      addEventListener: winEvents.addEventListener.bind(winEvents),
+      dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      setInterval: () => 0,
+      clearInterval: () => {},
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      localStorage: { getItem: () => null, setItem() {} },
+      fetch: async () => ({ ok: false })
+    };
+    ctx.window = ctx;
+    vm.runInNewContext(userScriptCode, ctx);
+
+    // a) YouTube re-adding the same visibilitychange handler must NOT pile up duplicate wrappers,
+    //    and removeEventListener must really detach it (stale handlers used to flood the page on unlock)
+    const baseCount = doc.listenerCount('visibilitychange');
+    let ytCalls = 0;
+    const ytHandler = () => { ytCalls++; };
+    for (let i = 0; i < 5; i++) doc.addEventListener('visibilitychange', ytHandler);
+    assert.strictEqual(doc.listenerCount('visibilitychange'), baseCount + 1, 'Same YouTube listener must be registered only once');
+    doc.removeEventListener('visibilitychange', ytHandler);
+    assert.strictEqual(doc.listenerCount('visibilitychange'), baseCount, 'removeEventListener must detach the wrapped YouTube listener');
+
+    // b) While playing: lock (hidden) event is suppressed, but unlock (visible) ALWAYS reaches YouTube
+    doc.addEventListener('visibilitychange', ytHandler);
+    realHidden = true;
+    doc.dispatchEvent({ type: 'visibilitychange' });
+    assert.strictEqual(ytCalls, 0, 'Hide event must be suppressed while background playback is active');
+    realHidden = false;
+    doc.dispatchEvent({ type: 'visibilitychange' });
+    assert.strictEqual(ytCalls, 1, 'Unlock (visible) event must ALWAYS reach YouTube, even while playing');
+
+    // c) User pauses, locks for a long time -> stale shouldBePlaying must not keep faking "visible"
+    lastPauseTest: {
+      const origNow = Date.now;
+      try {
+        Date.now = () => origNow() + 5000;
+        video.paused = true;
+        video.dispatchEvent({ type: 'pause' });
+        assert.strictEqual(video.paused, true, 'User pause outside the lock transition window must stay paused');
+        Date.now = () => origNow() + 10 * 60 * 1000;
+        realHidden = true;
+        assert.strictEqual(doc.hidden, true, 'Long-paused video must report real hidden state while locked');
+        doc.dispatchEvent({ type: 'visibilitychange' });
+        assert.strictEqual(ytCalls, 2, 'Lock event must reach YouTube when video is paused');
+        realHidden = false;
+        const unlockEvt = { type: 'visibilitychange' };
+        doc.dispatchEvent(unlockEvt);
+        assert.strictEqual(unlockEvt._stopped, undefined, 'Unlock event must never be stopped');
+        assert.strictEqual(ytCalls, 3, 'Unlock event must reach YouTube after long paused lock');
+        assert.strictEqual(doc.hidden, false);
+      } finally {
+        Date.now = origNow;
+      }
+      break lastPauseTest;
+    }
+  }
+
   console.log('[PASS] Runtime integration test: safari-bg-play.js');
 }
 

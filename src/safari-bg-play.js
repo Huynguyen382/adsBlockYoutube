@@ -99,13 +99,16 @@
     return 'visible';
   }
 
+  const BG_RESUME_GRACE_MS = 4000;
+  let lastVideoPauseAt = 0;
+
   function isBgPlayActiveNow() {
     if (!enabled) return false;
-    if (shouldBePlaying) return true;
     const v = getActiveVideo();
-    if (!v) return false;
-    if (isInPipMode(v)) return true;
-    return !v.paused && !v.ended;
+    if (v && isInPipMode(v)) return true;
+    if (v && !v.paused && !v.ended) return true;
+    // shouldBePlaying only bridges the brief iOS auto-pause window around lock / PiP transitions
+    return Boolean(shouldBePlaying && v && !v.ended && Date.now() - lastVideoPauseAt < BG_RESUME_GRACE_MS);
   }
 
   function defineDocGetter(prop, spoofedValue, realGetter) {
@@ -114,7 +117,10 @@
         configurable: true,
         enumerable: true,
         get() {
-          return isBgPlayActiveNow() ? spoofedValue : realGetter();
+          const real = realGetter();
+          // Fast path when really visible: avoid DOM queries on every read (YouTube reads this constantly)
+          if (real === spoofedValue) return real;
+          return isBgPlayActiveNow() ? spoofedValue : real;
         }
       });
     } catch (err) {
@@ -131,7 +137,7 @@
   if (origHasFocus) {
     try {
       document.hasFocus = function () {
-        return isBgPlayActiveNow() ? true : origHasFocus();
+        return origHasFocus() || isBgPlayActiveNow();
       };
     } catch (err) {
       // Ignore
@@ -259,13 +265,26 @@
   }
 
   function handleBackgroundEvent(event) {
+    if (!enabled) return;
+    if (event.type === 'blur' && event.target && event.target !== window && event.target !== document) return;
+    const hiddenNow = getRealHidden();
+    // Waking up (screen unlocked): drop stale state and ALWAYS let YouTube receive the event
+    if (!hiddenNow && (event.type === 'visibilitychange' || event.type === 'webkitvisibilitychange')) {
+      const cur = getActiveVideo();
+      if (cur && cur.paused && !isInPipMode(cur) && Date.now() - lastVideoPauseAt > BG_RESUME_GRACE_MS) {
+        shouldBePlaying = false;
+        resumeAttemptsForCycle = 0;
+        intentionalMediaSessionPause = false;
+      }
+      return;
+    }
     if (!isBgPlayActiveNow()) return;
     const v = getActiveVideo();
     if (v && isInPipMode(v)) {
       event.stopImmediatePropagation();
       return;
     }
-    if (event.type === 'pagehide' || event.type === 'freeze' || event.type === 'blur' || getRealHidden()) {
+    if (event.type === 'pagehide' || event.type === 'freeze' || event.type === 'blur' || hiddenNow) {
       lastBackgroundTime = Date.now();
       resumeAttemptsForCycle = 0;
       if (v && shouldBePlaying && v.paused && !v.ended) {
@@ -367,6 +386,7 @@
     video.addEventListener(
       'pause',
       (evt) => {
+        lastVideoPauseAt = Date.now();
         if (!enabled || video.ended) {
           shouldBePlaying = false;
           return;
