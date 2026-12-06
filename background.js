@@ -8,6 +8,7 @@ const DEFAULT_SETTINGS = {
   disabledHosts: [],
   speed: 1.0,
   rememberSpeed: true,
+  universalVideoControls: true,
   logoEnabled: true,
   logoText: 'Premium',
   logoColor: '#FF0000',

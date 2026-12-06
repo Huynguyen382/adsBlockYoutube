@@ -15,6 +15,7 @@ function runSyntaxChecks() {
     'src/speed-controller.js',
     'src/universal-page-shield.js',
     'src/universal-cosmetic.js',
+    'src/universal-video-controller.js',
     'popup/popup.js',
     'scripts/generate-icons.js',
     'scripts/build-package.js'
@@ -111,8 +112,13 @@ function runDesignSystemAudit() {
   const popupHtml = fs.readFileSync(path.join(ROOT, 'popup/popup.html'), 'utf8');
   const popupCss = fs.readFileSync(path.join(ROOT, 'popup/popup.css'), 'utf8');
   const playerCss = fs.readFileSync(path.join(ROOT, 'src/styles.css'), 'utf8');
+  const universalCss = fs.readFileSync(path.join(ROOT, 'src/universal-styles.css'), 'utf8');
 
-  for (const [name, css] of [['popup/popup.css', popupCss], ['src/styles.css', playerCss]]) {
+  for (const [name, css] of [
+    ['popup/popup.css', popupCss],
+    ['src/styles.css', playerCss],
+    ['src/universal-styles.css', universalCss]
+  ]) {
     assert.ok(!/(?:linear|radial|conic)-gradient\s*\(/i.test(css), `Gradient must not be used in ${name}`);
     assert.ok(!/font-weight:\s*(?:[6-9]\d{2}|bold|bolder)\b/i.test(css), `Bold font-weight must not be used in ${name}`);
   }
@@ -1502,6 +1508,150 @@ async function testUniversalAdblockRuntime() {
   console.log('[PASS] Runtime integration test: universal-page-shield.js & universal-cosmetic.js');
 }
 
+function testUniversalVideoControllerRuntime() {
+  const {
+    clampSpeed,
+    formatSpeed,
+    computeSeekTarget,
+    isEditableTarget,
+    SEEK_STEP,
+    INTRO_SKIP_SEC
+  } = require(path.join(ROOT, 'src/universal-video-controller.js'));
+
+  assert.strictEqual(clampSpeed(0.1), 0.25);
+  assert.strictEqual(clampSpeed(15), 8);
+  assert.strictEqual(formatSpeed(1.5), '1.5x');
+  assert.strictEqual(computeSeekTarget(10, 120, -25), 0);
+  assert.strictEqual(computeSeekTarget(100, 120, 50), 120);
+  assert.strictEqual(computeSeekTarget(20, 1500, INTRO_SKIP_SEC), 20 + INTRO_SKIP_SEC);
+  assert.strictEqual(isEditableTarget({ tagName: 'INPUT' }), true);
+  assert.strictEqual(isEditableTarget({ tagName: 'DIV', isContentEditable: true }), true);
+  assert.strictEqual(isEditableTarget({ tagName: 'VIDEO' }), false);
+
+  const doc = createMockDocument();
+  const winEvents = createEventTarget();
+  const onChangedListeners = [];
+  const onMessageListeners = [];
+  const syncStorage = createMockStorageArea(
+    { speed: 1.0, rememberSpeed: true, universalVideoControls: true },
+    onChangedListeners,
+    'sync'
+  );
+
+  const video = createMockElement('video');
+  video.isConnected = true;
+  video.currentTime = 30;
+  video.duration = 1440;
+  video.readyState = 4;
+  video.getBoundingClientRect = () => ({ left: 40, top: 60, right: 840, bottom: 510, width: 800, height: 450 });
+  doc.body.appendChild(video);
+
+  const ctx = {
+    console,
+    WeakSet,
+    document: doc,
+    innerWidth: 1280,
+    innerHeight: 720,
+    location: { hostname: 'player.animevietsub.zone', href: 'https://player.animevietsub.zone/embed/ep1' },
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    addEventListener: winEvents.addEventListener.bind(winEvents),
+    removeEventListener: winEvents.removeEventListener.bind(winEvents),
+    dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    chrome: {
+      runtime: {
+        lastError: null,
+        onMessage: { addListener: (fn) => onMessageListeners.push(fn) }
+      },
+      storage: {
+        sync: syncStorage,
+        onChanged: { addListener: (fn) => onChangedListeners.push(fn) }
+      }
+    }
+  };
+  ctx.window = ctx;
+
+  const code = fs.readFileSync(path.join(ROOT, 'src/universal-video-controller.js'), 'utf8');
+  vm.runInNewContext(code, ctx);
+
+  // 1. HUD must mount on movie/anime video iframe
+  const hud = doc.getElementById('uws-video-hud');
+  assert.ok(hud, 'Universal video HUD must be created');
+  assert.strictEqual(hud.style.display, 'flex');
+
+  // 2. Clicking HUD seek buttons updates video.currentTime & shows OSD
+  const ffBtn = doc.getElementById('uws-hud-ff-btn');
+  const rwBtn = doc.getElementById('uws-hud-rw-btn');
+  const introBtn = doc.getElementById('uws-hud-intro-btn');
+  ffBtn.click();
+  assert.strictEqual(video.currentTime, 30 + SEEK_STEP);
+  rwBtn.click();
+  assert.strictEqual(video.currentTime, 30);
+  introBtn.click();
+  assert.strictEqual(video.currentTime, 30 + INTRO_SKIP_SEC);
+  const osd = doc.getElementById('uws-video-osd');
+  assert.ok(osd && osd.textContent.includes('+85s'), 'OSD must show +85s Intro feedback');
+
+  // 3. Open speed popover and click 4x preset chip
+  const speedBtn = doc.getElementById('uws-hud-speed-btn');
+  const popover = doc.getElementById('uws-video-popover');
+  assert.strictEqual(popover.hidden, true);
+  speedBtn.click();
+  assert.strictEqual(popover.hidden, false);
+  const chip4x = doc.querySelectorAll('#uws-video-popover .uws-pop-chip').find((c) => c.dataset.speed === '4');
+  assert.ok(chip4x, '4x speed chip must exist');
+  chip4x.click();
+  assert.strictEqual(video.playbackRate, 4);
+  assert.strictEqual(video.preservesPitch, true);
+  assert.strictEqual(speedBtn.textContent, '⚡ 4x');
+
+  // 4. Keyboard shortcuts (speed + seek + intro skip + ignore editable)
+  doc.dispatchEvent({ type: 'keydown', key: '[' });
+  assert.strictEqual(video.playbackRate, 3.75);
+  doc.dispatchEvent({ type: 'keydown', key: ']' });
+  assert.strictEqual(video.playbackRate, 4);
+  doc.dispatchEvent({ type: 'keydown', key: '\\' });
+  assert.strictEqual(video.playbackRate, 1);
+  doc.dispatchEvent({ type: 'keydown', key: '\\' });
+  assert.strictEqual(video.playbackRate, 4);
+  doc.dispatchEvent({ type: 'keydown', key: 'l' });
+  assert.strictEqual(video.currentTime, 30 + INTRO_SKIP_SEC + SEEK_STEP);
+  doc.dispatchEvent({ type: 'keydown', key: 'j' });
+  assert.strictEqual(video.currentTime, 30 + INTRO_SKIP_SEC);
+  doc.dispatchEvent({ type: 'keydown', key: '>', shiftKey: true });
+  assert.strictEqual(video.currentTime, 30 + INTRO_SKIP_SEC * 2);
+
+  const inputEl = createMockElement('input');
+  doc.dispatchEvent({ type: 'keydown', key: '[', target: inputEl });
+  assert.strictEqual(video.playbackRate, 4, 'Shortcuts inside <input> must be ignored');
+
+  // 5. Runtime messages SET_SPEED / SEEK_VIDEO / GET_SPEED from Popup
+  let speedResp = null;
+  onMessageListeners.forEach((fn) => fn({ type: 'SET_SPEED', speed: 2.5 }, {}, (r) => { speedResp = r; }));
+  assert.strictEqual(video.playbackRate, 2.5);
+  assert.strictEqual(speedResp?.speed, 2.5);
+
+  let seekResp = null;
+  onMessageListeners.forEach((fn) => fn({ type: 'SEEK_VIDEO', delta: -30 }, {}, (r) => { seekResp = r; }));
+  assert.strictEqual(seekResp?.ok, true);
+  assert.strictEqual(video.currentTime, INTRO_SKIP_SEC * 2);
+
+  let getResp = null;
+  onMessageListeners.forEach((fn) => fn({ type: 'GET_SPEED' }, {}, (r) => { getResp = r; }));
+  assert.strictEqual(getResp?.speed, 2.5);
+  assert.strictEqual(getResp?.hasVideo, true);
+
+  // 6. Disabling universalVideoControls hides HUD immediately
+  syncStorage.set({ universalVideoControls: false });
+  assert.strictEqual(hud.style.display, 'none', 'HUD must hide when universalVideoControls is disabled');
+
+  console.log('[PASS] Runtime integration test: universal-video-controller.js');
+}
+
 async function main() {
   runSyntaxChecks();
   runManifestAndDnrChecks();
@@ -1510,6 +1660,7 @@ async function main() {
   runUnitTests();
   await testPageAdblockRuntime();
   await testUniversalAdblockRuntime();
+  testUniversalVideoControllerRuntime();
   testLogoReplacerRuntime();
   testSpeedControllerRuntime();
   await testBackgroundRuntime();

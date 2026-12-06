@@ -619,6 +619,37 @@
         setSpeed(msg.speed, { showToast: true, persist: true });
         return false;
       }
+      if (msg.type === 'SEEK_VIDEO') {
+        const videos = getActiveVideos();
+        const v = videos[0];
+        if (v && !isAdCurrentlyPlaying()) {
+          const delta = Number(msg.delta) || 0;
+          const cur = Number.isFinite(v.currentTime) ? v.currentTime : 0;
+          const raw = Math.max(0, cur + delta);
+          const next = Number.isFinite(v.duration) && v.duration > 0 ? Math.min(v.duration, raw) : raw;
+          try {
+            v.currentTime = next;
+          } catch (err) {}
+          const container =
+            document.getElementById('movie_player') ||
+            document.querySelector('ytd-reel-video-renderer[is-active] #player-container') ||
+            document.body;
+          if (container) {
+            let osd = container.querySelector('.ytp-ext-speed-osd');
+            if (!osd) {
+              osd = document.createElement('div');
+              osd.className = 'ytp-ext-speed-osd';
+              container.appendChild(osd);
+            }
+            osd.textContent = msg.label || (delta >= 0 ? `⏩ +${delta}s` : `⏪ ${delta}s`);
+            osd.classList.add('is-visible');
+            if (osdTimer) clearTimeout(osdTimer);
+            osdTimer = setTimeout(() => osd.classList.remove('is-visible'), 700);
+          }
+          if (typeof sendResponse === 'function') sendResponse({ ok: true });
+        }
+        return false;
+      }
       if (msg.type === 'GET_SPEED') {
         if (typeof sendResponse === 'function') {
           sendResponse({ speed: currentSpeed });

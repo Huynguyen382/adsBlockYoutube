@@ -1,6 +1,6 @@
-# Universal Ad Shield — Video, Manga & YouTube (`v2.0.0`)
+# Universal Ad Shield — Video, Manga & YouTube (`v2.2.0`)
 
-Tiện ích mở rộng Chrome / Edge / Cốc Cốc / Brave (Manifest V3) phát triển từ nhánh `main` trên nhánh **`feat/universal-adblock`**, cung cấp khả năng **chặn quảng cáo toàn diện trên YouTube, mọi trang xem phim / anime / video và mọi trang đọc truyện tranh / truyện chữ**, đồng thời giữ nguyên toàn bộ tính năng YouTube Premium Shield (tốc độ 8x, logo Premium, giao diện Popup & Sidebar).
+Tiện ích mở rộng Chrome / Edge / Cốc Cốc / Brave (Manifest V3) phát triển từ nhánh `main` trên nhánh **`feat/universal-adblock`**, cung cấp khả năng **chặn quảng cáo toàn diện trên YouTube, mọi trang xem phim / anime / video và mọi trang đọc truyện tranh / truyện chữ**, đồng thời bổ sung **thanh tua video toàn diện cho web xem phim (`0.25x–8x`, tua nhanh `±10s`/`±30s`, bỏ qua Intro `+85s`)** và giữ nguyên toàn bộ tính năng YouTube Premium Shield.
 
 ---
 
@@ -23,7 +23,20 @@ Tiện ích mở rộng Chrome / Edge / Cốc Cốc / Brave (Manifest V3) phát 
   - **Tự bấm "Bỏ qua quảng cáo / Skip Ad"** trên các trình phát video bên thứ 3.
   - **Ngoại lệ (Whitelist) theo từng trang web 1 chạm:** Tắt/bật riêng cho từng tên miền ngay trong Popup hoặc Sidebar (đồng bộ cả quy tắc mạng DNR động lẫn bộ lọc trang).
 
-### 2. Chặn quảng cáo YouTube kiểu Brave, Tốc độ 8x & Logo Premium (Từ `main`)
+### 2. Thanh tua video & tăng tốc 0.25x–8x cho mọi Web xem phim / Anime (Mới — `v2.2.0`)
+- **Hoạt động trong cả `<iframe>` trình phát nhúng chéo tên miền** (`animevietsub.zone`, JWPlayer, Video.js, Artplayer, DPlayer, Plyr, HLS.js...) và **chế độ Toàn màn hình (Fullscreen)**.
+- **Thanh điều khiển nổi gọn nhẹ (`#uws-video-hud`)** tự mờ khi không rê chuột (không che phụ đề, không làm tạm dừng phim khi bấm nhanh):
+  - `«10s` / `10s»`: Tua lùi / tua tới 10 giây tức thì.
+  - `⚡ 1x`: Mở bảng chọn tốc độ phát từ **`0.25x` đến `8.0x`** (thanh kéo, nút `−`/`+`, 8 mức chọn nhanh + hàng tua `-30s`/`-10s`/`+10s`/`+30s`), giữ nguyên cao độ âm thanh (`preservesPitch = true`).
+  - `+85s`: Bỏ qua nhanh đoạn nhạc mở đầu (**Skip Intro / Opening** 85 giây) chỉ với 1 chạm.
+- **Phím tắt toàn cục trên Web xem phim & YouTube:**
+  - `[` / `]`: Giảm / tăng tốc độ `0.25x`.
+  - `\`: Đổi nhanh giữa `1x` và tốc độ tùy chỉnh gần nhất.
+  - `J` / `L` (hoặc `Shift + ←` / `Shift + →`): Tua lùi / tua tới `10s`.
+  - `Shift + >`: Bỏ qua Intro `+85s`.
+- **Đồng bộ trực tiếp với Popup & Sidebar:** Có thể tua nhanh (`-30s`, `-10s`, `+10s`, `+85s Intro`), chỉnh tốc độ và bật/tắt thanh tua nổi ngay trong tab **Tốc độ & Tua**.
+
+### 3. Chặn quảng cáo YouTube kiểu Brave, Tốc độ 8x & Logo Premium (Từ `main`)
 - **Chặn quảng cáo YouTube không khựng:** 20 quy tắc DNR riêng (`rules/youtube_ads.json`) + lọc trực tiếp `adPlacements` / `playerAds` / `adSlots` khỏi `ytInitialPlayerResponse`, `JSON.parse`, `fetch` và `XHR`.
 - **Tốc độ phát `0.25x – 8.0x`:** Thanh kéo đơn trong menu ⚙ của YouTube + đồng bộ Popup/Sidebar + phím tắt `[`, `]`, `\`.
 - **Tùy chỉnh Logo YouTube `Premium`:** Đổi chữ, màu biểu tượng Play, ẩn mã quốc gia (`VN`/`US`).

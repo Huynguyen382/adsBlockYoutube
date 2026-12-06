@@ -39,7 +39,7 @@
 
     <nav class="tab-bar" role="tablist" aria-label="Mục cài đặt">
       <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="adblock">Chặn quảng cáo</button>
-      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="speed">Tốc độ phát</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="speed">Tốc độ &amp; Tua</button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="logo">Logo &amp; Giao diện</button>
     </nav>
 
@@ -220,10 +220,39 @@
         </div>
 
         <div class="surface-card">
+          <div class="section-head">
+            <div class="setting-copy">
+              <span class="section-title">Tua nhanh video trên trang đang xem</span>
+              <span class="setting-desc">Hỗ trợ mọi web xem phim/anime (kể cả khung player nhúng) và YouTube.</span>
+            </div>
+          </div>
+
+          <div class="seek-grid" id="quickSeekBtns">
+            <button type="button" class="seek-btn" data-delta="-30">-30s</button>
+            <button type="button" class="seek-btn" data-delta="-10">-10s</button>
+            <button type="button" class="seek-btn" data-delta="10">+10s</button>
+            <button type="button" class="seek-btn is-accent" data-delta="85" data-label="⏭ +85s Intro">+85s Intro</button>
+          </div>
+        </div>
+
+        <div class="surface-card">
+          <div class="setting-row">
+            <div class="setting-copy">
+              <span class="setting-name">Hiện thanh tua nổi trên trình phát phim</span>
+              <span class="setting-desc">Gắn thanh «10s, tốc độ 0.25x–8x, 10s» và +85s Intro lên góc video trên web phim (tự mờ khi không dùng).</span>
+            </div>
+            <label class="toggle" aria-label="Hiện thanh tua nổi trên trình phát phim">
+              <input type="checkbox" id="universalVideoControls" class="toggle-input" />
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+
+          <div class="divider"></div>
+
           <div class="setting-row">
             <div class="setting-copy">
               <span class="setting-name">Ghi nhớ tốc độ giữa các video</span>
-              <span class="setting-desc">Giữ nguyên tốc độ đã chọn khi chuyển video hoặc mở tab YouTube mới.</span>
+              <span class="setting-desc">Giữ nguyên tốc độ đã chọn khi chuyển tập phim hoặc mở video mới.</span>
             </div>
             <label class="toggle" aria-label="Ghi nhớ tốc độ giữa các video">
               <input type="checkbox" id="rememberSpeed" class="toggle-input" />
@@ -234,11 +263,13 @@
           <div class="divider"></div>
 
           <div class="shortcut-box">
-            <span class="setting-name">Phím tắt trên YouTube</span>
+            <span class="setting-name">Phím tắt trên Web phim &amp; YouTube</span>
             <div class="shortcut-list">
               <span><kbd>[</kbd> Giảm 0.25x</span>
               <span><kbd>]</kbd> Tăng 0.25x</span>
               <span><kbd>\</kbd> Đổi nhanh 1x</span>
+              <span><kbd>J</kbd>/<kbd>L</kbd> Tua ±10s</span>
+              <span><kbd>Shift+&gt;</kbd> +85s Intro</span>
             </div>
           </div>
         </div>
@@ -317,7 +348,7 @@
 
     <footer class="app-footer">
       <button type="button" id="resetDefaultsBtn" class="secondary-btn">Khôi phục mặc định</button>
-      <span class="version">Phiên bản 2.1.1</span>
+      <span class="version">Phiên bản 2.2.0</span>
     </footer>
   </div>
 

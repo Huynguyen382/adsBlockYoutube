@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Universal Ad Shield — Video, Manga & YouTube",
-  "version": "2.1.1",
-  "description": "Chặn quảng cáo toàn diện trên YouTube, trang xem phim/video (VAST/Pre-roll/Popunder) và trang đọc truyện (Catfish/GIF/Anti-Adblock), kèm tăng tốc video 8x.",
+  "version": "2.2.0",
+  "description": "Chặn quảng cáo toàn diện trên YouTube, web xem phim/anime và web đọc truyện, kèm thanh tua video 0.25x–8x, tua ±10s/±30s và bỏ qua Intro +85s.",
   "permissions": [
     "storage",
     "declarativeNetRequest",
@@ -87,6 +87,13 @@
       "js": ["src/universal-cosmetic.js"],
       "css": ["src/universal-styles.css"],
       "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "exclude_matches": ["*://*.youtube.com/*"],
+      "js": ["src/universal-video-controller.js"],
+      "run_at": "document_idle",
       "all_frames": true
     }
   ]

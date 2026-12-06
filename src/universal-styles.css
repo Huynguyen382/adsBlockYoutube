@@ -168,3 +168,209 @@ html[data-uws-adblock="on"][data-uws-anti-adblock="on"].uws-scroll-unlocked body
   overflow: auto !important;
   position: static !important;
 }
+
+/* Universal Movie/Video Floating Speed & Seek HUD (flat design, auto-dims when idle) */
+.uws-video-hud {
+  position: fixed !important;
+  top: 12px;
+  right: 12px;
+  z-index: 2147483640 !important;
+  display: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif !important;
+  opacity: 0.96;
+  transition: opacity 0.2s ease;
+  pointer-events: auto !important;
+}
+
+.uws-video-hud.is-dimmed {
+  opacity: 0.24;
+}
+
+.uws-video-hud:hover {
+  opacity: 1 !important;
+}
+
+.uws-hud-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.uws-hud-btn {
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: #F8FAFC;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 6px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.uws-hud-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.uws-hud-speed.is-boosted {
+  background: #C81E1E;
+  color: #FFFFFF;
+}
+
+.uws-hud-intro {
+  background: rgba(14, 165, 233, 0.25);
+  color: #E0F2FE;
+}
+
+.uws-hud-intro:hover {
+  background: #0284C7;
+  color: #FFFFFF;
+}
+
+.uws-video-popover {
+  width: 244px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #F8FAFC;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.uws-video-popover[hidden] {
+  display: none !important;
+}
+
+.uws-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.uws-pop-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: #CBD5E1;
+}
+
+.uws-pop-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.uws-pop-step-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #FFFFFF;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.uws-pop-step-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.uws-pop-readout {
+  min-width: 42px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 500;
+  color: #FFFFFF;
+}
+
+.uws-pop-slider {
+  width: 100%;
+  accent-color: #DC2626;
+  cursor: pointer;
+}
+
+.uws-pop-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.uws-pop-chip {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #E2E8F0;
+  border-radius: 8px;
+  padding: 6px 0;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.uws-pop-chip:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.uws-pop-chip.is-active {
+  background: #C81E1E;
+  border-color: #C81E1E;
+  color: #FFFFFF;
+}
+
+.uws-pop-seek-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.uws-pop-seek-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: #E2E8F0;
+  border-radius: 8px;
+  padding: 6px 0;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.uws-pop-seek-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.uws-video-osd {
+  position: fixed !important;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2147483641 !important;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #FFFFFF;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif !important;
+  font-size: 16px;
+  font-weight: 500;
+  pointer-events: none !important;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.uws-video-osd.is-visible {
+  opacity: 1;
+}

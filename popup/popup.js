@@ -11,6 +11,7 @@
     disabledHosts: [],
     speed: 1.0,
     rememberSpeed: true,
+    universalVideoControls: true,
     logoEnabled: true,
     logoText: 'Premium',
     logoColor: '#FF0000',
@@ -76,6 +77,8 @@
     speedProgressThumb: document.getElementById('speedProgressThumb'),
     speedSlider: document.getElementById('speedSlider'),
     speedPresets: document.getElementById('speedPresets'),
+    quickSeekBtns: document.getElementById('quickSeekBtns'),
+    universalVideoControls: document.getElementById('universalVideoControls'),
     rememberSpeed: document.getElementById('rememberSpeed'),
     logoEnabled: document.getElementById('logoEnabled'),
     logoPreview: document.getElementById('logoPreview'),
@@ -199,6 +202,16 @@
     });
   }
 
+  function sendSeekToActiveTab(delta, label) {
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      const tab = tabs && tabs[0];
+      if (!tab || typeof tab.id !== 'number') return;
+      chrome.tabs.sendMessage(tab.id, { type: 'SEEK_VIDEO', delta, label }, () => {
+        void chrome.runtime.lastError;
+      });
+    });
+  }
+
   function syncLiveTabSpeed() {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       const tab = tabs && tabs[0];
@@ -308,6 +321,9 @@
     els.blockVideoAds.checked = Boolean(cfg.blockVideoAds);
     els.cleanReadingMode.checked = Boolean(cfg.cleanReadingMode);
     els.hideAntiAdblock.checked = Boolean(cfg.hideAntiAdblock);
+    if (els.universalVideoControls) {
+      els.universalVideoControls.checked = cfg.universalVideoControls !== false;
+    }
     els.rememberSpeed.checked = rememberSpeed;
     els.logoEnabled.checked = Boolean(cfg.logoEnabled);
     els.hideCountryCode.checked = Boolean(cfg.hideCountryCode);
@@ -440,6 +456,22 @@
         }
       });
     });
+
+    if (els.universalVideoControls) {
+      els.universalVideoControls.addEventListener('change', () => {
+        chrome.storage.sync.set({ universalVideoControls: els.universalVideoControls.checked });
+      });
+    }
+
+    if (els.quickSeekBtns) {
+      els.quickSeekBtns.addEventListener('click', (e) => {
+        const btn = e.target.closest('.seek-btn');
+        if (!btn) return;
+        const delta = Number(btn.dataset.delta);
+        if (!Number.isFinite(delta)) return;
+        sendSeekToActiveTab(delta, btn.dataset.label || undefined);
+      });
+    }
 
     els.rememberSpeed.addEventListener('change', () => {
       const rememberSpeed = els.rememberSpeed.checked;
