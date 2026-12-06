@@ -1226,8 +1226,24 @@ async function testSafariBgPlayRuntime() {
     assert.strictEqual(video.paused, true, 'Manual pause inside floating PiP after exiting Safari must stay paused');
     assert.strictEqual(playCalls, playCallsBeforeManualPipPause, 'Manual pause inside PiP must NOT auto-resume');
 
+    // Paused video + screen lock (NOT in PiP): visibility APIs MUST return real hidden/visible state
+    // and MUST NOT block visibilitychange so YouTube suspends & recovers cleanly on unlock (no freeze/lag)!
+    video.webkitPresentationMode = 'inline';
+    video.paused = true;
+    video.dispatchEvent({ type: 'pause' });
+    let stoppedWhilePaused = false;
+    doc.dispatchEvent({
+      type: 'visibilitychange',
+      stopImmediatePropagation() { stoppedWhilePaused = true; }
+    });
+    assert.strictEqual(stoppedWhilePaused, false, 'visibilitychange must NOT be blocked when video is paused and not in PiP');
+    assert.strictEqual(doc.hidden, true, 'document.hidden must report true when video is paused and screen is locked');
+    assert.strictEqual(doc.visibilityState, 'hidden', 'visibilityState must report hidden when video is paused and screen is locked');
+
     // _lact keep-alive refreshes timestamp while playing
     video.paused = false;
+    video.dispatchEvent({ type: 'play' });
+    assert.strictEqual(doc.hidden, false, 'document.hidden must resume spoofing once video plays again');
     assert.strictEqual(typeof intervalFn, 'function');
     intervalFn();
     assert.ok(typeof ctx._lact === 'number' && ctx._lact > 0, '_lact keep-alive must be updated');
@@ -1594,6 +1610,14 @@ async function testSafariBgPlayRuntime() {
     doc.getElementById('ytp-safari-sleep-cancel').click();
     assert.strictEqual(sleepBtn.classList.contains('active'), false, 'Cancel button must turn off Sleep Timer');
     assert.strictEqual(sleepBtn.textContent, '🌙 Hẹn giờ');
+
+    // Paused video + lock/unlock screen MUST NOT block YouTube visibilitychange (prevents post-unlock Safari freeze/lag!)
+    video.webkitPresentationMode = 'inline';
+    video.paused = true;
+    let ytVisibilityEventsWhilePaused = 0;
+    doc.addEventListener('visibilitychange', () => { ytVisibilityEventsWhilePaused++; });
+    doc.dispatchEvent({ type: 'visibilitychange' });
+    assert.strictEqual(ytVisibilityEventsWhilePaused, 1, 'Paused video must let visibilitychange reach YouTube cleanly on lock/unlock');
 
     // Auto-update checker uses commit SHA URL (zero Fastly 5-min lag!) and shows popup for v9.9.9
     assert.ok(fetchedUrls.some((u) => u.includes('/abcdef1234567890/safari/youtube-premium-shield.user.js')), 'Update checker must fetch SHA-pinned raw URL to bypass CDN cache');

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.1.0
+// @version      2.1.1
 // @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x, PiP & Hẹn giờ ngủ (15/30/60 phút hoặc tự nhập) ngay dưới video, vuốt video xuống hoặc bấm logo Premium để thu nhỏ PiP và về Trang chủ, phát tắt màn hình Safari và báo cập nhật tức thì từ GitHub.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '2.1.0';
+  const SCRIPT_VERSION = '2.1.1';
   const SLEEP_STORAGE_KEY = '__ytp_safari_sleep_end_v1';
   const UPDATE_COMMITS_API_URL =
     'https://api.github.com/repos/Huynguyen382/adsBlockYoutube/commits/feat/safari-background-play';
@@ -228,24 +228,28 @@
 
     const pill = document.getElementById('ytp-safari-sleep-btn');
     if (pill) {
-      pill.textContent = isActive ? `🌙 ${formatSleepCountdown(remaining)}` : '🌙 Hẹn giờ';
+      const nextPillText = isActive ? `🌙 ${formatSleepCountdown(remaining)}` : '🌙 Hẹn giờ';
+      if (pill.textContent !== nextPillText) pill.textContent = nextPillText;
       pill.classList.toggle('active', isActive);
     }
 
     const sheetVal = document.getElementById('ytp-safari-sleep-readout');
     if (sheetVal) {
-      sheetVal.textContent = isActive ? formatSleepCountdown(remaining) : 'Đang tắt';
+      const nextSheetText = isActive ? formatSleepCountdown(remaining) : 'Đang tắt';
+      if (sheetVal.textContent !== nextSheetText) sheetVal.textContent = nextSheetText;
       sheetVal.classList.toggle('active', isActive);
     }
 
     const cancelBtn = document.getElementById('ytp-safari-sleep-cancel');
     if (cancelBtn) {
-      cancelBtn.style.display = isActive ? 'block' : 'none';
+      const nextDisp = isActive ? 'block' : 'none';
+      if (cancelBtn.style.display !== nextDisp) cancelBtn.style.display = nextDisp;
     }
 
     const ctrlSleepBtn = document.getElementById('ytp-safari-ctrl-sleep-btn');
     if (ctrlSleepBtn) {
-      ctrlSleepBtn.textContent = isActive ? `🌙 Hẹn giờ ngủ: ${formatSleepCountdown(remaining)}` : '🌙 Hẹn giờ dừng video';
+      const nextCtrlText = isActive ? `🌙 Hẹn giờ ngủ: ${formatSleepCountdown(remaining)}` : '🌙 Hẹn giờ dừng video';
+      if (ctrlSleepBtn.textContent !== nextCtrlText) ctrlSleepBtn.textContent = nextCtrlText;
       ctrlSleepBtn.classList.toggle('active', isActive);
     }
   }
@@ -452,13 +456,18 @@
     body.appendChild(btn);
   }
 
+  let lastPipHomeOverlayState = null;
+
   function syncPipHomeOverlayClass() {
     const html = document.documentElement;
     if (!html) return;
     const isNonWatch = !/^\/watch/.test(window.location.pathname || '');
     const active = Boolean(protectedPipVideo && isPipProtectedNow(protectedPipVideo) && isNonWatch);
-    html.classList.toggle('ytp-safari-pip-home-active', active);
-    updateReturnToWatchPill(active);
+    if (active !== lastPipHomeOverlayState) {
+      lastPipHomeOverlayState = active;
+      html.classList.toggle('ytp-safari-pip-home-active', active);
+      updateReturnToWatchPill(active);
+    }
   }
 
   function releasePipProtection(forNewVideo) {
@@ -588,6 +597,8 @@
     }
   }
 
+  let getRealHiddenRef = () => false;
+
   // =========================================================
   // 1. Safari-Only Background Play, AudioSession, PiP Protection & Fullscreen Exit Fix
   // =========================================================
@@ -614,6 +625,7 @@
       } catch (e) {}
       return false;
     }
+    getRealHiddenRef = getRealHidden;
 
     function getRealVis() {
       try {
@@ -623,12 +635,25 @@
       return 'visible';
     }
 
+    // Only spoof visibility / suppress background events while media is ACTUALLY playing or in PiP!
+    // When video is PAUSED and user locks screen, let YouTube receive real hidden/visible transitions so
+    // WebKit & YouTube suspend and wake cleanly with ZERO freeze/lag after unlocking the iPhone!
+    function isBgPlayActiveNow() {
+      if (!cfg.bgPlayEnabled) return false;
+      if (shouldBePlaying) return true;
+      const v = getActiveVideo();
+      if (!v) return false;
+      if (isInPipMode(v)) return true;
+      if (!v.paused && !v.ended) return true;
+      return false;
+    }
+
     const defineDocGetter = (prop, spoofedVal, realGetter) => {
       try {
         Object.defineProperty(document, prop, {
           configurable: true,
           enumerable: true,
-          get: () => (cfg.bgPlayEnabled ? spoofedVal : realGetter())
+          get: () => (isBgPlayActiveNow() ? spoofedVal : realGetter())
         });
       } catch (e) {}
     };
@@ -641,7 +666,7 @@
     const origHasFocus = typeof document.hasFocus === 'function' ? document.hasFocus.bind(document) : null;
     if (origHasFocus) {
       try {
-        document.hasFocus = () => (cfg.bgPlayEnabled ? true : origHasFocus());
+        document.hasFocus = () => (isBgPlayActiveNow() ? true : origHasFocus());
       } catch (e) {}
     }
 
@@ -843,16 +868,24 @@
     if (typeof origAddEventListener === 'function') {
       try {
         EventTarget.prototype.addEventListener = function (type, listener, options) {
-          if (internalListenerDepth === 0 && cfg.bgPlayEnabled) {
+          if (internalListenerDepth === 0 && cfg.bgPlayEnabled && typeof listener === 'function') {
             if (
               (this === document || this === window) &&
               (BLOCKED_DOC_WIN_EVENTS.has(type) || (this === window && type === 'blur'))
             ) {
-              return;
+              // Wrap instead of permanently dropping: suppress ONLY while video is actively playing/PiP,
+              // so when video is PAUSED and screen locks/unlocks, YouTube suspends & recovers cleanly!
+              const wrappedBg = function (evt) {
+                if (isBgPlayActiveNow()) {
+                  return;
+                }
+                return listener.call(this, evt);
+              };
+              return origAddEventListener.call(this, type, wrappedBg, options);
             }
             // Suppress YouTube's PiP presentation-mode listeners while keeping native fullscreen listeners working
             if (BLOCKED_PIP_EVENTS.has(type)) {
-              if (type !== 'webkitpresentationmodechanged' || typeof listener !== 'function') {
+              if (type !== 'webkitpresentationmodechanged') {
                 return;
               }
               const wrapped = function (evt) {
@@ -870,7 +903,7 @@
       } catch (e) {}
     }
 
-    // Block inline onvisibilitychange / onpagehide / onblur property assignments by YouTube
+    // Wrap inline onvisibilitychange / onpagehide / onblur property assignments so they only fire when paused
     [
       [document, 'onvisibilitychange'],
       [document, 'onwebkitvisibilitychange'],
@@ -879,10 +912,24 @@
       [window, 'onfreeze']
     ].forEach(([obj, prop]) => {
       try {
+        const desc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(obj), prop) || Object.getOwnPropertyDescriptor(obj, prop);
+        if (!desc || !desc.set) return;
+        let storedFn = null;
         Object.defineProperty(obj, prop, {
           configurable: true,
-          get: () => null,
-          set: () => {}
+          get: () => storedFn,
+          set: (fn) => {
+            storedFn = typeof fn === 'function' ? fn : null;
+            desc.set.call(
+              obj,
+              storedFn
+                ? function (evt) {
+                    if (isBgPlayActiveNow()) return;
+                    return storedFn.call(this, evt);
+                  }
+                : null
+            );
+          }
         });
       } catch (e) {}
     });
@@ -1055,6 +1102,21 @@
       if (!cfg.bgPlayEnabled) return;
       const hiddenNow = getRealHidden();
       const v = getActiveVideo();
+
+      // If waking back up (screen unlocked) with no active PiP, clean up any stale Home PiP state & tick sleep timer
+      if (!hiddenNow && (evt.type === 'visibilitychange' || evt.type === 'webkitvisibilitychange' || evt.type === 'pageshow')) {
+        if (protectedPipVideo && !isInPipMode(protectedPipVideo) && (Date.now() - lastHomePipNavTime > 5000)) {
+          releasePipProtection(false);
+        }
+        checkSleepTimerTick(v);
+      }
+
+      // If video is PAUSED (and not in PiP), do NOT block or interfere with lock/unlock events at all!
+      // Letting YouTube & WebKit sleep/wake naturally eliminates post-unlock UI freeze/lag!
+      if (!isBgPlayActiveNow()) {
+        return;
+      }
+
       // NEVER disable videoTracks or interfere with active/transitioning iOS PiP when exiting Safari!
       if (v && isInPipMode(v)) {
         if (evt && typeof evt.stopImmediatePropagation === 'function') {
@@ -1074,7 +1136,7 @@
         evt.stopImmediatePropagation();
       }
     };
-    ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'freeze', 'blur'].forEach((t) => {
+    ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'pageshow', 'freeze', 'blur'].forEach((t) => {
       addInternalListener(window, t, onBgEvent, true);
       addInternalListener(document, t, onBgEvent, true);
     });
@@ -1298,16 +1360,17 @@
       if (target && typeof MutationObserver === 'function') {
         let timer = null;
         new MutationObserver(() => {
-          if (timer) return;
+          if (timer || getRealHidden()) return;
           timer = setTimeout(() => {
             timer = null;
+            if (getRealHidden()) return;
             removeSmartAppBannerMeta();
             hideInPageOpenAppPrompts();
             hookVideo(getActiveVideo());
             guardMoviePlayerForPip();
-            applyPremiumLogo();
+            applyPremiumLogo(false);
             ensureInlineControls();
-          }, 300);
+          }, 500);
         }).observe(target, { childList: true, subtree: true });
       }
       setInterval(() => {
@@ -1507,6 +1570,8 @@
   }
 
   function styleSvgWordmark(svg, textFill) {
+    if (svg.dataset && svg.dataset.ytpFill === textFill) return;
+    if (svg.dataset) svg.dataset.ytpFill = textFill;
     const g = svg.querySelector('.ytp-safari-wordmark');
     if (g) {
       g.setAttribute('fill', textFill);
@@ -1965,7 +2030,7 @@
     );
   }
 
-  function applyPremiumLogo() {
+  function applyPremiumLogo(forceThemeRefresh) {
     if (!cfg.logoEnabled) return;
 
     const headers = document.querySelectorAll('ytm-mobile-topbar-renderer, header.mobile-topbar-header, ytd-masthead');
@@ -1989,8 +2054,13 @@
         header.querySelector('#home-icon');
       if (!host) return;
 
-      const textFill = isDarkPage(host) ? '#FFFFFF' : '#212121';
       const existingSvgs = Array.from(header.querySelectorAll('.ytp-safari-premium-svg'));
+      // Fast path: already mounted inside host, bound, and no forced theme refresh -> skip getComputedStyle reflow!
+      if (!forceThemeRefresh && existingSvgs.length === 1 && existingSvgs[0].parentNode === host && host.dataset.ytpHomePipBound === '1') {
+        return;
+      }
+
+      const textFill = isDarkPage(host) ? '#FFFFFF' : '#212121';
 
       for (let i = 1; i < existingSvgs.length; i++) {
         existingSvgs[i].remove();
@@ -1998,7 +2068,9 @@
 
       const origChildren = host.querySelectorAll('c3-icon, yt-icon, ytd-logo, svg:not(.ytp-safari-premium-svg), .yt-icon-shape, yt-icon-shape');
       origChildren.forEach((el) => {
-        el.classList.add('ytp-safari-orig-logo-hidden');
+        if (!el.classList.contains('ytp-safari-orig-logo-hidden')) {
+          el.classList.add('ytp-safari-orig-logo-hidden');
+        }
       });
 
       if (existingSvgs.length > 0) {
@@ -2469,12 +2541,13 @@
     try {
       const mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
       if (mq && mq.addEventListener) {
-        mq.addEventListener('change', applyPremiumLogo);
+        mq.addEventListener('change', () => applyPremiumLogo(true));
       }
     } catch (e) {}
 
     let lastHref = window.location.href;
     setInterval(() => {
+      if (getRealHiddenRef()) return;
       if (window.location.href !== lastHref) {
         lastHref = window.location.href;
         const curPath = window.location.pathname || '';
@@ -2489,11 +2562,12 @@
           syncPipHomeOverlayClass();
         }
         ensureInlineControls();
+        applyPremiumLogo(true);
       } else {
         syncPipHomeOverlayClass();
+        applyPremiumLogo(false);
       }
-      applyPremiumLogo();
-    }, 500);
+    }, 1500);
   };
 
   if (document.readyState === 'loading') {

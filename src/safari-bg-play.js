@@ -99,13 +99,22 @@
     return 'visible';
   }
 
+  function isBgPlayActiveNow() {
+    if (!enabled) return false;
+    if (shouldBePlaying) return true;
+    const v = getActiveVideo();
+    if (!v) return false;
+    if (isInPipMode(v)) return true;
+    return !v.paused && !v.ended;
+  }
+
   function defineDocGetter(prop, spoofedValue, realGetter) {
     try {
       Object.defineProperty(document, prop, {
         configurable: true,
         enumerable: true,
         get() {
-          return enabled ? spoofedValue : realGetter();
+          return isBgPlayActiveNow() ? spoofedValue : realGetter();
         }
       });
     } catch (err) {
@@ -122,7 +131,7 @@
   if (origHasFocus) {
     try {
       document.hasFocus = function () {
-        return enabled ? true : origHasFocus();
+        return isBgPlayActiveNow() ? true : origHasFocus();
       };
     } catch (err) {
       // Ignore
@@ -250,7 +259,7 @@
   }
 
   function handleBackgroundEvent(event) {
-    if (!enabled) return;
+    if (!isBgPlayActiveNow()) return;
     const v = getActiveVideo();
     if (v && isInPipMode(v)) {
       event.stopImmediatePropagation();
