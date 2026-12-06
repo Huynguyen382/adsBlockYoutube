@@ -1891,6 +1891,149 @@ async function testSafariBgPlayRuntime() {
     assert.strictEqual(newWatchVideo.paused, false, 'Newly opened video must keep playing');
   }
 
+  // 6. Audio Boost (v2.2.0): default 100% untouched, slider/presets boost up to 360% via Web Audio gain,
+  //    clamped to 360%, reset to 100%, and cross-origin media is never routed (would be silent)
+  {
+    const userScriptCode = fs.readFileSync(path.join(ROOT, 'safari/youtube-premium-shield.user.js'), 'utf8');
+    const doc = createMockDocument();
+    doc.head = createMockElement('head');
+    doc.documentElement.appendChild(doc.head);
+    const metaSection = createMockElement('ytm-slim-video-metadata-section-renderer');
+    doc.body.appendChild(metaSection);
+
+    const video = createMockElement('video');
+    video.className = 'video-stream';
+    video.paused = false;
+    video.ended = false;
+    video.isConnected = true;
+    video.webkitPresentationMode = 'inline';
+    video.src = 'blob:https://m.youtube.com/stream-1';
+    video.currentSrc = video.src;
+    doc.body.appendChild(video);
+
+    const audioLog = { contexts: 0, sources: [], resumes: 0 };
+    class MockAudioParam {
+      constructor(v) { this.value = v; }
+      setTargetAtTime(v) { this.value = v; }
+      cancelScheduledValues() {}
+    }
+    class MockAudioContext {
+      constructor() {
+        audioLog.contexts++;
+        this.state = 'suspended';
+        this.currentTime = 0;
+        this.destination = { id: 'dest' };
+      }
+      resume() { audioLog.resumes++; this.state = 'running'; return Promise.resolve(); }
+      createMediaElementSource(el) {
+        const node = { el, connected: [], connect(n) { this.connected.push(n); } };
+        audioLog.sources.push(node);
+        return node;
+      }
+      createGain() {
+        return { gain: new MockAudioParam(1), connected: [], connect(n) { this.connected.push(n); } };
+      }
+      createDynamicsCompressor() {
+        return {
+          threshold: new MockAudioParam(0), knee: new MockAudioParam(0), ratio: new MockAudioParam(1),
+          attack: new MockAudioParam(0), release: new MockAudioParam(0),
+          connected: [], connect(n) { this.connected.push(n); }
+        };
+      }
+    }
+
+    const winEvents = createEventTarget();
+    const sessionMap = {};
+    const ctx = {
+      console,
+      Date,
+      URL,
+      CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
+      AudioContext: MockAudioContext,
+      WeakSet,
+      WeakMap,
+      Map,
+      Set,
+      Promise,
+      document: doc,
+      innerWidth: 390,
+      innerHeight: 844,
+      scrollY: 0,
+      history: { length: 1, pushState() {}, replaceState() {}, back() {} },
+      location: { href: 'https://m.youtube.com/watch?v=abc123', pathname: '/watch', origin: 'https://m.youtube.com', assign() {} },
+      navigator: {
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+        vendor: 'Apple Computer, Inc.'
+      },
+      getComputedStyle: () => ({ color: 'rgb(241, 241, 241)', backgroundColor: 'rgb(15, 15, 15)' }),
+      matchMedia: () => ({ matches: true, addEventListener() {} }),
+      MutationObserver: class { observe() {} disconnect() {} },
+      addEventListener: winEvents.addEventListener.bind(winEvents),
+      dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      setInterval: () => 0,
+      clearInterval: () => {},
+      sessionStorage: { getItem: (k) => sessionMap[k] || null, setItem(k, v) { sessionMap[k] = String(v); }, removeItem(k) { delete sessionMap[k]; } },
+      localStorage: { getItem: () => null, setItem() {} },
+      fetch: async () => ({ ok: false })
+    };
+    ctx.window = ctx;
+    vm.runInNewContext(userScriptCode, ctx);
+
+    // Default 100%: pill shows 100%, native audio path untouched (no AudioContext created)
+    const boostBtn = doc.getElementById('ytp-safari-boost-btn');
+    assert.ok(boostBtn, 'Audio boost button must appear in the inline watch bar');
+    assert.strictEqual(boostBtn.textContent, '🔊 100%');
+    boostBtn.click();
+    const slider = doc.getElementById('ytp-safari-boost-slider');
+    assert.ok(slider, 'Audio boost sheet with slider must open on tap');
+    assert.strictEqual(slider.min, '100');
+    assert.strictEqual(slider.max, '360');
+    assert.strictEqual(audioLog.contexts, 0, 'At 100% no Web Audio graph may be created (keeps native/background audio path)');
+
+    // Drag slider to 250% -> gain 2.5 through ONE MediaElementSource + limiter, context resumed in gesture
+    slider.value = '250';
+    slider.dispatchEvent({ type: 'input', target: slider });
+    assert.strictEqual(audioLog.contexts, 1);
+    assert.strictEqual(audioLog.sources.length, 1);
+    const gainNode = audioLog.sources[0].connected[0];
+    assert.strictEqual(gainNode.gain.value, 2.5, 'Slider 250% must set gain to 2.5');
+    assert.ok(audioLog.resumes >= 1, 'AudioContext must be resumed from the user gesture');
+    assert.strictEqual(boostBtn.textContent, '🔊 250%');
+    assert.ok(boostBtn.classList.contains('active'));
+    assert.strictEqual(doc.getElementById('ytp-safari-boost-readout').textContent, '250%');
+
+    // 360% preset = maximum; values above max are clamped to 360%
+    const chip360 = doc.querySelectorAll('.ytp-boost-chip').find((c) => c.dataset.boost === '360');
+    chip360.click();
+    assert.strictEqual(gainNode.gain.value, 3.6, 'Max boost must be 360% (gain 3.6)');
+    slider.value = '500';
+    slider.dispatchEvent({ type: 'input', target: slider });
+    assert.strictEqual(gainNode.gain.value, 3.6, 'Boost must be clamped to 360%');
+    assert.strictEqual(audioLog.sources.length, 1, 'MediaElementSource must be created only once per video');
+
+    // Reset -> back to 100% (gain 1.0)
+    doc.getElementById('ytp-safari-boost-reset').click();
+    assert.strictEqual(gainNode.gain.value, 1, 'Reset must return to 100% (gain 1.0)');
+    assert.strictEqual(boostBtn.textContent, '🔊 100%');
+    assert.ok(!boostBtn.classList.contains('active'));
+
+    // Cross-origin progressive media must never be routed through Web Audio (would play silence)
+    const foreignVideo = createMockElement('video');
+    foreignVideo.className = 'video-stream';
+    foreignVideo.paused = false;
+    foreignVideo.isConnected = true;
+    foreignVideo.src = 'https://rr1.googlevideo.com/videoplayback?id=1';
+    foreignVideo.currentSrc = foreignVideo.src;
+    video.remove();
+    doc.body.appendChild(foreignVideo);
+    slider.value = '200';
+    slider.dispatchEvent({ type: 'input', target: slider });
+    assert.strictEqual(audioLog.sources.length, 1, 'Cross-origin video must NOT get a MediaElementSource');
+    assert.ok(/không hỗ trợ/.test(doc.getElementById('ytp-safari-boost-note').textContent), 'Unsupported note must be shown');
+  }
+
   console.log('[PASS] Runtime integration test: safari-bg-play.js');
 }
 

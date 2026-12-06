@@ -6,7 +6,7 @@ Phiên bản chuyên biệt dành cho **Safari trên iPhone, iPad và macOS** (n
 
 ---
 
-## Tính năng nổi bật (`v2.1.3`)
+## Tính năng nổi bật (`v2.2.0`)
 
 1. **Chặn quảng cáo kiểu Brave & Ẩn gợi ý mở app YouTube trong trang**
    - Lọc trực tiếp `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams` khỏi `ytInitialPlayerResponse`, `ytInitialData`, `JSON.parse` và `fetch.json()` trước khi trình phát đọc.
@@ -22,6 +22,7 @@ Phiên bản chuyên biệt dành cho **Safari trên iPhone, iPad và macOS** (n
    - Đặt cố định ngay dưới video (phía trên tiêu đề) với màu tương phản cao (**Đỏ** cho tốc độ `0.25x – 8x`, **Xanh dương** cho `PiP`, **Tím** cho `Hẹn giờ ngủ`) — dễ nhìn và không bao giờ bấm nhầm sang video đề xuất bên dưới.
    - **Hẹn giờ dừng video khi ngủ quên (`🌙 Hẹn giờ`):** Chọn nhanh **15 / 30 / 60 phút** hoặc **tự nhập số phút** tùy ý (`1–720 phút`). Hoạt động chính xác cả khi **tắt màn hình hoặc đang phát PiP** (kiểm tra theo đồng hồ thực qua sự kiện `timeupdate`), tự dừng phát hoàn toàn và không tự phát lại.
    - Thanh trượt đơn mượt mà `0.25x – 8x` kèm 8 mức chọn nhanh (`0.5x`, `1x`, `1.5x`, `2x`, `2.5x`, `3x`, `4x`, `8x`), giữ nguyên cao độ giọng nói (`preservesPitch`) và tự ghi nhớ tốc độ giữa các video.
+   - **Tăng cường âm thanh `🔊 100% – 360%` (`v2.2.0`):** Mặc định `100%` (âm thanh gốc, không can thiệp). Bấm nút `🔊 100%` rồi kéo thanh trượt (bước `10%`) hoặc chọn nhanh `150 / 200 / 250 / 300 / 360%` để nghe to hơn mức tối đa của máy. Có bộ giới hạn mềm chống rè/vỡ tiếng, nút **Về mặc định 100%**, và chỉ áp dụng cho tab hiện tại.
 4. **Logo YouTube `Premium` chính chủ (Tự thích ứng Sáng / Tối)**
    - Thay thế duy nhất 1 logo chuẩn vector YouTube `Premium` trên thanh tiêu đề của `m.youtube.com` và `www.youtube.com`, tự động chuyển chữ trắng trên nền tối và chữ đen trên nền sáng.
 5. **Tự động kiểm tra & thông báo cập nhật từ GitHub**
@@ -123,7 +124,7 @@ Xem thêm hướng dẫn chi tiết tại [safari/INSTALL-IPHONE.md](safari/INST
 ## Xử lý nhanh lỗi thường gặp
 
 - **Không thấy script hoạt động:** Kiểm tra lại **Cài đặt → Safari → Phần mở rộng → Userscripts** đã bật **Cho phép** cho `youtube.com` / `Tất cả trang web` chưa; đảm bảo tên file có đuôi `.user.js` (không bị dính `.txt`).
-- **Bị hiển thị 2 logo YouTube Premium hoặc vẫn thấy nút `1x`/`PiP` màu đen cũ ở góc dưới phải:** Mở menu **Userscripts** trên Safari (hoặc trong app **Tệp / Files → Userscripts**) và **xóa sạch mọi bản script cũ**, chỉ giữ lại **duy nhất 1 bản mới nhất (`v2.1.3`)** rồi tải lại trang (bấm nút `⚡ 1x` để xác nhận tiêu đề ghi `Safari v2.1.3`).
+- **Bị hiển thị 2 logo YouTube Premium hoặc vẫn thấy nút `1x`/`PiP` màu đen cũ ở góc dưới phải:** Mở menu **Userscripts** trên Safari (hoặc trong app **Tệp / Files → Userscripts**) và **xóa sạch mọi bản script cũ**, chỉ giữ lại **duy nhất 1 bản mới nhất (`v2.2.0`)** rồi tải lại trang (bấm nút `⚡ 1x` để xác nhận tiêu đề ghi `Safari v2.2.0`).
 - **Thanh có nút `MỞ` xanh dương ("Mở trong ứng dụng YouTube") trên cùng Safari:** Đây là thanh Universal Links do chính hệ điều hành iOS hiển thị bên ngoài trang web khi iPhone có cài sẵn ứng dụng YouTube gốc — không extension nào ẩn được; bạn chỉ có thể gỡ ứng dụng YouTube gốc hoặc bật *Yêu cầu trang web cho máy tính*.
 - **Thoát Safari khi đang xem video nhỏ (chưa bật PiP) bị iOS tạm dừng:** Đây là cơ chế tiết kiệm pin của iOS WebKit đối với luồng MSE inline. Hãy bấm nút **`PiP`** trước khi vuốt thoát Safari, hoặc kéo **Trung tâm điều khiển (Control Center)** bấm **Play (`▶`)** 1 lần.
 

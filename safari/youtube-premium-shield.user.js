@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.1.3
+// @version      2.2.0
 // @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x, PiP & Hẹn giờ ngủ (15/30/60 phút hoặc tự nhập) ngay dưới video, vuốt video xuống hoặc bấm logo Premium để thu nhỏ PiP và về Trang chủ, phát tắt màn hình Safari và báo cập nhật tức thì từ GitHub.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '2.1.3';
+  const SCRIPT_VERSION = '2.2.0';
   const SLEEP_STORAGE_KEY = '__ytp_safari_sleep_end_v1';
   const UPDATE_COMMITS_API_URL =
     'https://api.github.com/repos/Huynguyen382/adsBlockYoutube/commits/feat/safari-background-play';
@@ -1275,6 +1275,7 @@
         hint.style.opacity = '0';
       }
       checkSleepTimerTick(v);
+      if (v && !v.paused) resumeBoostContext();
     }
 
     const WAKE_EVENT_TYPES = new Set(['visibilitychange', 'webkitvisibilitychange', 'pageshow', 'focus', 'resume']);
@@ -2273,6 +2274,259 @@
     });
   }
 
+  // =========================================================
+  // Audio Boost 100% – 360% (Web Audio GainNode + soft limiter)
+  // =========================================================
+  const BOOST_MIN = 100;
+  const BOOST_MAX = 360;
+  const BOOST_STEP = 10;
+  const BOOST_STORAGE_KEY = '__ytp_safari_boost_v1';
+
+  function clampBoost(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return BOOST_MIN;
+    const stepped = Math.round(n / BOOST_STEP) * BOOST_STEP;
+    return Math.min(BOOST_MAX, Math.max(BOOST_MIN, stepped));
+  }
+
+  function loadBoost() {
+    try {
+      return clampBoost(window.sessionStorage && window.sessionStorage.getItem(BOOST_STORAGE_KEY));
+    } catch (e) {
+      return BOOST_MIN;
+    }
+  }
+
+  function saveBoost(v) {
+    try {
+      if (window.sessionStorage) window.sessionStorage.setItem(BOOST_STORAGE_KEY, String(v));
+    } catch (e) {}
+  }
+
+  let boostPercent = loadBoost();
+  let boostCtx = null;
+  const boostGraphs = new WeakMap();
+
+  function getAudioContextCtor() {
+    return window.AudioContext || window.webkitAudioContext || null;
+  }
+
+  // Web Audio only receives samples from same-origin media (YouTube MSE streams are same-origin blob: URLs).
+  // Routing a cross-origin <video> would output SILENCE, so such videos are never touched.
+  function isBoostableVideo(video) {
+    const src = String((video && (video.currentSrc || video.src)) || '');
+    if (!src || src.startsWith('blob:')) return true;
+    try {
+      return new URL(src, window.location.href).origin === window.location.origin;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function resumeBoostContext() {
+    if (boostCtx && boostCtx.state !== 'running' && typeof boostCtx.resume === 'function') {
+      try {
+        const p = boostCtx.resume();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (e) {}
+    }
+  }
+
+  function setParam(param, value) {
+    if (!param) return;
+    try {
+      param.value = value;
+    } catch (e) {}
+  }
+
+  // Builds the graph lazily: ONLY from a user gesture (iOS requires it) and ONLY once the user boosts > 100%,
+  // so normal playback / background play keep using the native audio path until boosting is actually used.
+  function ensureBoostGraph(video, fromGesture) {
+    if (!video) return null;
+    const existing = boostGraphs.get(video);
+    if (existing) return existing;
+    if (boostPercent <= BOOST_MIN) return null;
+    if (!isBoostableVideo(video)) return null;
+    const Ctor = getAudioContextCtor();
+    if (!Ctor) return null;
+    if (!boostCtx && !fromGesture) return null;
+    try {
+      if (!boostCtx) {
+        boostCtx = new Ctor();
+        try {
+          boostCtx.onstatechange = () => {
+            const v = getActiveVideo();
+            if (boostCtx.state !== 'running' && v && !v.paused) resumeBoostContext();
+          };
+        } catch (e) {}
+      }
+      const source = boostCtx.createMediaElementSource(video);
+      const gain = boostCtx.createGain();
+      source.connect(gain);
+      let limiter = null;
+      if (typeof boostCtx.createDynamicsCompressor === 'function') {
+        // Soft limiter only bites near 0 dBFS -> loud boost without harsh clipping/distortion
+        limiter = boostCtx.createDynamicsCompressor();
+        setParam(limiter.threshold, -2);
+        setParam(limiter.knee, 6);
+        setParam(limiter.ratio, 20);
+        setParam(limiter.attack, 0.003);
+        setParam(limiter.release, 0.25);
+        gain.connect(limiter);
+        limiter.connect(boostCtx.destination);
+      } else {
+        gain.connect(boostCtx.destination);
+      }
+      const graph = { source, gain, limiter };
+      boostGraphs.set(video, graph);
+      return graph;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Returns 'ok' | 'native' (100%, untouched) | 'pending' (needs a tap) | 'unsupported'
+  function applyBoostToVideo(video, fromGesture) {
+    if (!video) return 'pending';
+    const graph = ensureBoostGraph(video, fromGesture);
+    if (!graph) {
+      if (boostPercent <= BOOST_MIN) return 'native';
+      if (!getAudioContextCtor() || !isBoostableVideo(video)) return 'unsupported';
+      return 'pending';
+    }
+    const target = boostPercent / 100;
+    const g = graph.gain.gain;
+    try {
+      if (boostCtx && typeof g.setTargetAtTime === 'function') {
+        if (typeof g.cancelScheduledValues === 'function') g.cancelScheduledValues(boostCtx.currentTime || 0);
+        g.setTargetAtTime(target, boostCtx.currentTime || 0, 0.03);
+      }
+    } catch (e) {}
+    setParam(g, target);
+    if (fromGesture || (video && !video.paused)) resumeBoostContext();
+    return 'ok';
+  }
+
+  function refreshBoostUi(status) {
+    const label = `🔊 ${boostPercent}%`;
+    const pill = document.getElementById('ytp-safari-boost-btn');
+    if (pill) {
+      pill.textContent = label;
+      pill.classList.toggle('active', boostPercent > BOOST_MIN);
+    }
+    const readout = document.getElementById('ytp-safari-boost-readout');
+    if (readout) readout.textContent = `${boostPercent}%`;
+    const slider = document.getElementById('ytp-safari-boost-slider');
+    if (slider && Number(slider.value) !== boostPercent) slider.value = String(boostPercent);
+    document.querySelectorAll('.ytp-boost-chip').forEach((chip) => {
+      chip.classList.toggle('active', Number(chip.dataset.boost) === boostPercent);
+    });
+    const note = document.getElementById('ytp-safari-boost-note');
+    if (note && status) {
+      if (status === 'unsupported') {
+        note.textContent = 'Video này không hỗ trợ tăng cường âm thanh trên trình duyệt hiện tại.';
+      } else if (status === 'pending') {
+        note.textContent = 'Chạm phát video để áp dụng mức tăng cường.';
+      } else {
+        note.textContent = boostPercent > 200
+          ? 'Mức cao có thể gây rè — nên giảm âm lượng tai nghe trước khi tăng.'
+          : 'Kéo thanh để tăng âm lượng vượt mức tối đa của máy (tối đa 360%).';
+      }
+    }
+  }
+
+  function setBoostPercent(next, fromGesture) {
+    boostPercent = clampBoost(next);
+    saveBoost(boostPercent);
+    const status = applyBoostToVideo(getActiveVideo(), fromGesture);
+    refreshBoostUi(status);
+    return status;
+  }
+
+  function openBoostSheet() {
+    ['ytp-safari-sheet-backdrop', 'ytp-safari-sleep-backdrop', 'ytp-safari-boost-backdrop'].forEach((id) => {
+      const old = document.getElementById(id);
+      if (old) old.remove();
+    });
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'ytp-safari-boost-backdrop';
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) backdrop.remove();
+    });
+
+    const sheet = document.createElement('div');
+    sheet.id = 'ytp-safari-boost-sheet';
+
+    const title = document.createElement('div');
+    title.className = 'ytp-ss-title';
+    title.textContent = '🔊 Tăng cường âm thanh (100% – 360%)';
+    sheet.appendChild(title);
+
+    const readout = document.createElement('div');
+    readout.id = 'ytp-safari-boost-readout';
+    readout.className = 'ytp-ss-speed-val ytp-boost-readout';
+    readout.textContent = `${boostPercent}%`;
+    sheet.appendChild(readout);
+
+    const slider = document.createElement('input');
+    slider.id = 'ytp-safari-boost-slider';
+    slider.type = 'range';
+    slider.min = String(BOOST_MIN);
+    slider.max = String(BOOST_MAX);
+    slider.step = String(BOOST_STEP);
+    slider.value = String(boostPercent);
+    slider.className = 'ytp-ss-slider ytp-boost-slider';
+    slider.addEventListener('input', () => setBoostPercent(slider.value, true));
+    sheet.appendChild(slider);
+
+    const scale = document.createElement('div');
+    scale.className = 'ytp-boost-scale';
+    ['100%', '180%', '270%', '360%'].forEach((txt) => {
+      const s = document.createElement('span');
+      s.textContent = txt;
+      scale.appendChild(s);
+    });
+    sheet.appendChild(scale);
+
+    const grid = document.createElement('div');
+    grid.className = 'ytp-boost-grid';
+    [100, 150, 200, 250, 300, 360].forEach((pct) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'ytp-boost-chip';
+      chip.dataset.boost = String(pct);
+      chip.textContent = `${pct}%`;
+      chip.addEventListener('click', () => setBoostPercent(pct, true));
+      grid.appendChild(chip);
+    });
+    sheet.appendChild(grid);
+
+    const note = document.createElement('div');
+    note.id = 'ytp-safari-boost-note';
+    note.className = 'ytp-boost-note';
+    sheet.appendChild(note);
+
+    const resetBtn = document.createElement('button');
+    resetBtn.id = 'ytp-safari-boost-reset';
+    resetBtn.type = 'button';
+    resetBtn.className = 'ytp-boost-reset-btn';
+    resetBtn.textContent = 'Về mặc định 100%';
+    resetBtn.addEventListener('click', () => setBoostPercent(BOOST_MIN, true));
+    sheet.appendChild(resetBtn);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'ytp-ss-close';
+    closeBtn.textContent = 'Đóng';
+    closeBtn.addEventListener('click', () => backdrop.remove());
+    sheet.appendChild(closeBtn);
+
+    backdrop.appendChild(sheet);
+    (document.body || document.documentElement).appendChild(backdrop);
+    refreshBoostUi(applyBoostToVideo(getActiveVideo(), true));
+  }
+
   function applySpeed(nextSpeed) {
     cfg.speed = clampSpeed(nextSpeed);
     saveCfg(cfg);
@@ -2564,9 +2818,21 @@
       openSleepTimerSheet();
     });
 
+    const boostBtn = document.createElement('button');
+    boostBtn.id = 'ytp-safari-boost-btn';
+    boostBtn.type = 'button';
+    boostBtn.textContent = `🔊 ${boostPercent}%`;
+    boostBtn.classList.toggle('active', boostPercent > BOOST_MIN);
+    boostBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openBoostSheet();
+    });
+
     bar.appendChild(speedBtn);
     bar.appendChild(pipBtn);
     bar.appendChild(sleepBtn);
+    bar.appendChild(boostBtn);
     return bar;
   }
 
@@ -2619,13 +2885,13 @@
   }
 
   const injectStyle = () => {
-    ['ytp-shield-safari-css', 'ytp-shield-safari-css-v18', 'ytp-shield-safari-css-v19', 'ytp-shield-safari-css-v20'].forEach((oldId) => {
+    ['ytp-shield-safari-css', 'ytp-shield-safari-css-v18', 'ytp-shield-safari-css-v19', 'ytp-shield-safari-css-v20', 'ytp-shield-safari-css-v21'].forEach((oldId) => {
       const old = document.getElementById(oldId);
       if (old) old.remove();
     });
-    if (document.getElementById('ytp-shield-safari-css-v21')) return;
+    if (document.getElementById('ytp-shield-safari-css-v22')) return;
     const style = document.createElement('style');
-    style.id = 'ytp-shield-safari-css-v21';
+    style.id = 'ytp-shield-safari-css-v22';
     style.textContent = [
       // Hide ads + all in-page "Open in YouTube App" banners/dialogs/buttons
       'ytd-ad-slot-renderer, ytm-promoted-sparkles-web-renderer, ytm-promoted-video-renderer,',
@@ -2658,6 +2924,19 @@
       '#ytp-safari-pip-btn { background: #0A84FF !important; color: #FFFFFF !important; border: none !important; border-radius: 20px; padding: 8px 15px; font: 800 13px -apple-system, sans-serif; box-shadow: 0 2px 10px rgba(10,132,255,0.4); letter-spacing: 0.2px; }',
       '#ytp-safari-sleep-btn { background: #2C2C2E !important; color: #FFFFFF !important; border: 1px solid rgba(255,255,255,0.22) !important; border-radius: 20px; padding: 8px 14px; font: 800 13px -apple-system, sans-serif; letter-spacing: 0.2px; }',
       '#ytp-safari-sleep-btn.active { background: #5E5CE6 !important; border-color: #818CF8 !important; box-shadow: 0 2px 10px rgba(94,92,230,0.45); }',
+      '#ytp-safari-watch-bar.ytp-safari-bar-inline { flex-wrap: wrap; }',
+      '#ytp-safari-boost-btn { background: #2C2C2E !important; color: #FFFFFF !important; border: 1px solid rgba(255,255,255,0.22) !important; border-radius: 20px; padding: 8px 14px; font: 800 13px -apple-system, sans-serif; letter-spacing: 0.2px; }',
+      '#ytp-safari-boost-btn.active { background: #F59E0B !important; color: #1C1917 !important; border-color: #FBBF24 !important; box-shadow: 0 2px 10px rgba(245,158,11,0.45); }',
+      '#ytp-safari-boost-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 2147483647; display: flex; align-items: flex-end; justify-content: center; }',
+      '#ytp-safari-boost-sheet { width: 100%; max-width: 440px; background: #181818; color: #fff; border-radius: 18px 18px 0 0; padding: 18px 16px 26px; font-family: -apple-system, sans-serif; box-sizing: border-box; }',
+      '.ytp-boost-readout { color: #FCD34D; }',
+      '.ytp-boost-slider { accent-color: #F59E0B; margin-bottom: 4px; }',
+      '.ytp-boost-scale { display: flex; justify-content: space-between; font-size: 12px; color: #9CA3AF; margin-bottom: 14px; }',
+      '.ytp-boost-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }',
+      '.ytp-boost-chip { background: #2a2a2a; color: #fff; border: 1px solid transparent; border-radius: 10px; padding: 10px 0; font-size: 14px; font-weight: 700; }',
+      '.ytp-boost-chip.active { background: #F59E0B; color: #1C1917; }',
+      '.ytp-boost-note { min-height: 16px; font-size: 12px; color: #D1D5DB; line-height: 1.4; margin-bottom: 10px; }',
+      '.ytp-boost-reset-btn { width: 100%; background: #262626; color: #FCD34D; border: 1px solid rgba(252,211,77,0.35); border-radius: 10px; padding: 10px; font-size: 13px; font-weight: 700; margin-bottom: 10px; }',
 
       // Sleep Timer Bottom Sheet & Toast
       '#ytp-safari-sleep-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.62); z-index: 2147483647; display: flex; align-items: flex-end; justify-content: center; }',
@@ -2709,6 +2988,30 @@
     applyPremiumLogo();
     ensureInlineControls();
     initVideoSwipeDownToPipHome();
+
+    // Audio boost: keep gain on whichever video becomes active, resume Web Audio on play/taps,
+    // and apply a remembered boost on the first tap after reload (iOS needs a gesture for Web Audio)
+    document.addEventListener(
+      'play',
+      (evt) => {
+        const target = evt && evt.target;
+        if (!target || target.tagName !== 'VIDEO' || boostPercent <= BOOST_MIN) return;
+        if (getActiveVideo() !== target) return;
+        applyBoostToVideo(target, false);
+      },
+      true
+    );
+    ['touchend', 'click'].forEach((t) => {
+      document.addEventListener(
+        t,
+        () => {
+          if (boostPercent <= BOOST_MIN) return;
+          const v = getActiveVideo();
+          if (v) applyBoostToVideo(v, true);
+        },
+        { capture: true, passive: true }
+      );
+    });
     [300, 1000, 2500].forEach((ms) => {
       setTimeout(() => {
         removeSmartAppBannerMeta();
