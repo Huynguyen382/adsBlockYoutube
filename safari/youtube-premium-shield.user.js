@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.2.0
+// @version      2.2.1
 // @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x, PiP & Hẹn giờ ngủ (15/30/60 phút hoặc tự nhập) ngay dưới video, vuốt video xuống hoặc bấm logo Premium để thu nhỏ PiP và về Trang chủ, phát tắt màn hình Safari và báo cập nhật tức thì từ GitHub.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '2.2.0';
+  const SCRIPT_VERSION = '2.2.1';
   const SLEEP_STORAGE_KEY = '__ytp_safari_sleep_end_v1';
   const UPDATE_COMMITS_API_URL =
     'https://api.github.com/repos/Huynguyen382/adsBlockYoutube/commits/feat/safari-background-play';
@@ -2363,6 +2363,17 @@
       const source = boostCtx.createMediaElementSource(video);
       const gain = boostCtx.createGain();
       source.connect(gain);
+      // Inline analyser (source -> gain -> analyser -> limiter -> out) lets us VERIFY that WebKit really
+      // routes this video's audio into Web Audio. iOS Safari plays MSE / ManagedMediaSource audio
+      // directly through AVFoundation and feeds the graph pure silence, so gain would have no effect.
+      let analyser = null;
+      let chainHead = gain;
+      if (typeof boostCtx.createAnalyser === 'function') {
+        analyser = boostCtx.createAnalyser();
+        try { analyser.fftSize = 2048; } catch (e) {}
+        gain.connect(analyser);
+        chainHead = analyser;
+      }
       let limiter = null;
       if (typeof boostCtx.createDynamicsCompressor === 'function') {
         // Soft limiter only bites near 0 dBFS -> loud boost without harsh clipping/distortion
@@ -2372,12 +2383,12 @@
         setParam(limiter.ratio, 20);
         setParam(limiter.attack, 0.003);
         setParam(limiter.release, 0.25);
-        gain.connect(limiter);
+        chainHead.connect(limiter);
         limiter.connect(boostCtx.destination);
       } else {
-        gain.connect(boostCtx.destination);
+        chainHead.connect(boostCtx.destination);
       }
-      const graph = { source, gain, limiter };
+      const graph = { source, gain, analyser, limiter, probing: false };
       boostGraphs.set(video, graph);
       return graph;
     } catch (e) {
@@ -2385,9 +2396,120 @@
     }
   }
 
-  // Returns 'ok' | 'native' (100%, untouched) | 'pending' (needs a tap) | 'unsupported'
+  // 'unknown' -> not verified yet, 'working' -> real samples flow through gain, 'bypassed' -> browser
+  // plays this stream outside Web Audio (iOS Safari + YouTube MSE): boosting is impossible there.
+  const BOOST_ROUTING_KEY = '__ytp_safari_boost_routing_v1';
+  let boostRoutingState = 'unknown';
+  try {
+    if (window.sessionStorage && window.sessionStorage.getItem(BOOST_ROUTING_KEY) === 'bypassed') {
+      boostRoutingState = 'bypassed';
+    }
+  } catch (e) {}
+
+  function readAnalyserPeak(analyser) {
+    try {
+      const size = analyser.fftSize || 2048;
+      if (typeof analyser.getFloatTimeDomainData === 'function') {
+        const buf = new Float32Array(size);
+        analyser.getFloatTimeDomainData(buf);
+        let peak = 0;
+        for (let i = 0; i < buf.length; i++) {
+          const a = Math.abs(buf[i]);
+          if (a > peak) peak = a;
+        }
+        return peak;
+      }
+      if (typeof analyser.getByteTimeDomainData === 'function') {
+        const buf = new Uint8Array(size);
+        analyser.getByteTimeDomainData(buf);
+        let peak = 0;
+        for (let i = 0; i < buf.length; i++) {
+          const a = Math.abs(buf[i] - 128) / 128;
+          if (a > peak) peak = a;
+        }
+        return peak;
+      }
+    } catch (e) {}
+    return -1;
+  }
+
+  function showBoostToast(text) {
+    const old = document.getElementById('ytp-safari-boost-toast');
+    if (old) old.remove();
+    const toast = document.createElement('div');
+    toast.id = 'ytp-safari-boost-toast';
+    toast.textContent = text;
+    (document.body || document.documentElement).appendChild(toast);
+    setTimeout(() => toast.remove(), 4200);
+  }
+
+  function markBoostBypassed() {
+    boostRoutingState = 'bypassed';
+    try {
+      if (window.sessionStorage) window.sessionStorage.setItem(BOOST_ROUTING_KEY, 'bypassed');
+    } catch (e) {}
+    boostPercent = BOOST_MIN;
+    saveBoost(BOOST_MIN);
+    const v = getActiveVideo();
+    const graph = v && boostGraphs.get(v);
+    if (graph) setParam(graph.gain.gain, 1);
+    refreshBoostUi('bypassed');
+    showBoostToast('Safari iOS không cho tăng âm lượng YouTube vượt 100% — đã về mức gốc');
+  }
+
+  // Bypassed WebKit pipelines feed EXACT digital silence (0.0) into the graph while the video plays.
+  // Require >= 3s of real playback with zero samples before concluding, so a quiet intro is not misread.
+  function probeBoostRouting(video, graph) {
+    if (!graph || !graph.analyser || graph.probing || boostRoutingState !== 'unknown') return;
+    graph.probing = true;
+    let silentChecks = 0;
+    let playedSec = 0;
+    let lastTime = Number(video.currentTime) || 0;
+    let ticks = 0;
+    const tick = () => {
+      ticks++;
+      if (boostRoutingState !== 'unknown' || boostGraphs.get(video) !== graph) {
+        graph.probing = false;
+        return;
+      }
+      const now = Number(video.currentTime) || 0;
+      const advanced = now - lastTime;
+      lastTime = now;
+      const playing = !video.paused && !video.ended && !video.muted;
+      if (playing && boostCtx && boostCtx.state === 'running') {
+        const peak = readAnalyserPeak(graph.analyser);
+        if (peak > 0.000001) {
+          boostRoutingState = 'working';
+          graph.probing = false;
+          refreshBoostUi('ok');
+          return;
+        }
+        if (peak === 0 && advanced > 0) {
+          silentChecks++;
+          playedSec += advanced;
+        }
+        if (silentChecks >= 10 && playedSec >= 3) {
+          graph.probing = false;
+          markBoostBypassed();
+          return;
+        }
+      } else if (playing) {
+        resumeBoostContext();
+      }
+      if (ticks > 480) {
+        // ~2 minutes without a verdict (e.g. paused): stop and re-probe on the next play / tap
+        graph.probing = false;
+        return;
+      }
+      setTimeout(tick, 250);
+    };
+    setTimeout(tick, 300);
+  }
+
+  // Returns 'ok' | 'native' (100%, untouched) | 'pending' (needs a tap) | 'unsupported' | 'bypassed'
   function applyBoostToVideo(video, fromGesture) {
     if (!video) return 'pending';
+    if (boostRoutingState === 'bypassed') return 'bypassed';
     const graph = ensureBoostGraph(video, fromGesture);
     if (!graph) {
       if (boostPercent <= BOOST_MIN) return 'native';
@@ -2404,6 +2526,7 @@
     } catch (e) {}
     setParam(g, target);
     if (fromGesture || (video && !video.paused)) resumeBoostContext();
+    if (boostPercent > BOOST_MIN) probeBoostRouting(video, graph);
     return 'ok';
   }
 
@@ -2422,8 +2545,17 @@
       chip.classList.toggle('active', Number(chip.dataset.boost) === boostPercent);
     });
     const note = document.getElementById('ytp-safari-boost-note');
-    if (note && status) {
-      if (status === 'unsupported') {
+    const bypassed = boostRoutingState === 'bypassed';
+    if (slider) slider.disabled = bypassed;
+    document.querySelectorAll('.ytp-boost-chip').forEach((chip) => {
+      chip.disabled = bypassed;
+    });
+    if (note && (status || bypassed)) {
+      if (bypassed || status === 'bypassed') {
+        note.textContent =
+          'Safari trên iPhone/iPad phát âm thanh YouTube trực tiếp qua hệ thống và bỏ qua Web Audio, ' +
+          'nên không thể tăng vượt 100%. Mẹo: Cài đặt → Âm thanh & Cảm ứng → An toàn tai nghe → tắt "Giảm âm thanh lớn".';
+      } else if (status === 'unsupported') {
         note.textContent = 'Video này không hỗ trợ tăng cường âm thanh trên trình duyệt hiện tại.';
       } else if (status === 'pending') {
         note.textContent = 'Chạm phát video để áp dụng mức tăng cường.';
@@ -2436,6 +2568,11 @@
   }
 
   function setBoostPercent(next, fromGesture) {
+    if (boostRoutingState === 'bypassed') {
+      boostPercent = BOOST_MIN;
+      refreshBoostUi('bypassed');
+      return 'bypassed';
+    }
     boostPercent = clampBoost(next);
     saveBoost(boostPercent);
     const status = applyBoostToVideo(getActiveVideo(), fromGesture);
@@ -2952,6 +3089,8 @@
       '.ytp-sleep-cancel-btn { width: 100%; background: rgba(239,68,68,0.18); color: #FCA5A5; border: 1px solid rgba(239,68,68,0.45); border-radius: 10px; padding: 11px; font-size: 14px; font-weight: 800; margin-bottom: 10px; display: none; }',
       '.ytp-ss-sleep-btn { width: 100%; background: #26263A; color: #C4B5FD; border: 1px solid rgba(165,180,252,0.35); border-radius: 10px; padding: 10px; font-size: 13px; font-weight: 700; margin-bottom: 10px; }',
       '.ytp-ss-sleep-btn.active { background: #5E5CE6; color: #FFFFFF; border-color: #818CF8; }',
+      '#ytp-safari-boost-toast { position: fixed; top: 64px; left: 12px; right: 12px; z-index: 2147483647; background: rgba(28,28,30,0.96); color: #FDE68A; border: 1px solid rgba(252,211,77,0.45); border-radius: 16px; padding: 10px 14px; font: 700 13px -apple-system, sans-serif; box-shadow: 0 8px 24px rgba(0,0,0,0.55); text-align: center; line-height: 1.4; }',
+      '.ytp-boost-slider:disabled, .ytp-boost-chip:disabled { opacity: 0.4; }',
       '#ytp-safari-sleep-toast { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 2147483647; background: rgba(28,28,30,0.96); color: #E0E7FF; border: 1px solid rgba(165,180,252,0.45); border-radius: 18px; padding: 10px 16px; font: 700 13px -apple-system, sans-serif; box-shadow: 0 8px 24px rgba(0,0,0,0.55); white-space: nowrap; }',
 
       // GitHub Auto-Update Popup Banner

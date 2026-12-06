@@ -1891,9 +1891,10 @@ async function testSafariBgPlayRuntime() {
     assert.strictEqual(newWatchVideo.paused, false, 'Newly opened video must keep playing');
   }
 
-  // 6. Audio Boost (v2.2.0): default 100% untouched, slider/presets boost up to 360% via Web Audio gain,
-  //    clamped to 360%, reset to 100%, and cross-origin media is never routed (would be silent)
-  {
+  // 6. Audio Boost (v2.2.x): default 100% untouched, slider/presets boost up to 360% via Web Audio gain,
+  //    clamped to 360%, reset to 100%, cross-origin media never routed, and when the browser bypasses
+  //    Web Audio (iOS Safari + YouTube MSE -> analyser reads pure silence) boost is disabled honestly
+  for (const harnessPeak of [0.3, 0]) {
     const userScriptCode = fs.readFileSync(path.join(ROOT, 'safari/youtube-premium-shield.user.js'), 'utf8');
     const doc = createMockDocument();
     doc.head = createMockElement('head');
@@ -1940,10 +1941,28 @@ async function testSafariBgPlayRuntime() {
           connected: [], connect(n) { this.connected.push(n); }
         };
       }
+      createAnalyser() {
+        return {
+          fftSize: 2048,
+          connected: [],
+          connect(n) { this.connected.push(n); },
+          getFloatTimeDomainData(buf) { for (let i = 0; i < buf.length; i++) buf[i] = i % 2 ? harnessPeak : -harnessPeak; }
+        };
+      }
     }
 
     const winEvents = createEventTarget();
     const sessionMap = {};
+    const timerQueue = [];
+    let boostToastSeen = false;
+    const flushTimers = (rounds) => {
+      for (let r = 0; r < rounds; r++) {
+        video.currentTime += 0.5;
+        const batch = timerQueue.splice(0, timerQueue.length);
+        batch.forEach((fn) => { try { fn(); } catch (e) {} });
+        if (doc.getElementById('ytp-safari-boost-toast')) boostToastSeen = true;
+      }
+    };
     const ctx = {
       console,
       Date,
@@ -1970,7 +1989,7 @@ async function testSafariBgPlayRuntime() {
       MutationObserver: class { observe() {} disconnect() {} },
       addEventListener: winEvents.addEventListener.bind(winEvents),
       dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
-      setTimeout: () => 0,
+      setTimeout: (fn) => { timerQueue.push(fn); return timerQueue.length; },
       clearTimeout: () => {},
       setInterval: () => 0,
       clearInterval: () => {},
@@ -2003,6 +2022,23 @@ async function testSafariBgPlayRuntime() {
     assert.strictEqual(boostBtn.textContent, '🔊 250%');
     assert.ok(boostBtn.classList.contains('active'));
     assert.strictEqual(doc.getElementById('ytp-safari-boost-readout').textContent, '250%');
+
+    // Routing probe: verify real samples flow through the gain node while the video plays
+    flushTimers(20);
+    if (harnessPeak === 0) {
+      // WebKit bypass (iOS Safari + MSE): silence through the graph -> honest fallback to 100%, controls disabled
+      assert.strictEqual(boostBtn.textContent, '🔊 100%', 'Bypassed routing must reset boost to 100%');
+      assert.strictEqual(gainNode.gain.value, 1, 'Bypassed routing must restore gain 1.0');
+      assert.strictEqual(slider.disabled, true, 'Boost slider must be disabled when the browser bypasses Web Audio');
+      assert.ok(/Safari/.test(doc.getElementById('ytp-safari-boost-note').textContent), 'Explanation must mention Safari limitation');
+      assert.ok(boostToastSeen, 'User must be told boosting is not possible here');
+      assert.strictEqual(sessionMap.__ytp_safari_boost_routing_v1, 'bypassed');
+      doc.querySelectorAll('.ytp-boost-chip').find((c) => c.dataset.boost === '300').click();
+      assert.strictEqual(boostBtn.textContent, '🔊 100%', 'Bypassed state must keep 100% even if a preset is tapped');
+      continue;
+    }
+    assert.strictEqual(boostBtn.textContent, '🔊 250%', 'Working routing must keep the boost');
+    assert.strictEqual(slider.disabled, false);
 
     // 360% preset = maximum; values above max are clamped to 360%
     const chip360 = doc.querySelectorAll('.ytp-boost-chip').find((c) => c.dataset.boost === '360');
