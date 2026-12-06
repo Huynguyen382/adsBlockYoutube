@@ -6,7 +6,7 @@ Phiên bản chuyên biệt dành cho **Safari trên iPhone, iPad và macOS** (n
 
 ---
 
-## Tính năng nổi bật (`v2.1.2`)
+## Tính năng nổi bật (`v2.1.3`)
 
 1. **Chặn quảng cáo kiểu Brave & Ẩn gợi ý mở app YouTube trong trang**
    - Lọc trực tiếp `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams` khỏi `ytInitialPlayerResponse`, `ytInitialData`, `JSON.parse` và `fetch.json()` trước khi trình phát đọc.
@@ -15,6 +15,7 @@ Phiên bản chuyên biệt dành cho **Safari trên iPhone, iPad và macOS** (n
 2. **Phát tắt màn hình & Cửa sổ nổi PiP mượt mà trên iOS Safari**
    - Bật `navigator.audioSession.type = 'playback'` (iOS 16.4+), chặn YouTube đăng ký listener `visibilitychange` / `blur` / `pagehide` / `freeze` ngay từ `document-start`.
    - **Vuốt khung video từ trên xuống** hoặc **bấm vào logo YouTube `Premium`** để tự động thu nhỏ video sang cửa sổ nổi **PiP** và quay về **Trang chủ** mượt mà bằng SPA (không tải lại trang).
+   - **Chỉ một video phát tại một thời điểm (`v2.1.3`):** Khi PiP đang phát, video xem trước ở Trang chủ không tự phát khi lướt; chọn một video khác thì cửa sổ PiP cũ tự dừng và đóng trước khi video mới phát.
    - Tôn trọng hoàn toàn thao tác bấm **Pause** chủ động trên cửa sổ nổi PiP, màn hình khóa hoặc tai nghe.
    - **Không đơ web sau khi mở khóa (`v2.1.2`):** Dừng video rồi khóa màn hình lâu, khi mở lại trang vẫn thao tác bình thường — sự kiện “mở khóa” luôn được chuyển tới YouTube, không còn tích tụ listener cũ và không truy vấn DOM nặng mỗi lần YouTube đọc `document.hidden`.
 3. **Thanh điều khiển nổi bật ngay dưới khung video (`⚡ 1x`, `⧉ PiP`, `🌙 Hẹn giờ`)**
@@ -122,7 +123,7 @@ Xem thêm hướng dẫn chi tiết tại [safari/INSTALL-IPHONE.md](safari/INST
 ## Xử lý nhanh lỗi thường gặp
 
 - **Không thấy script hoạt động:** Kiểm tra lại **Cài đặt → Safari → Phần mở rộng → Userscripts** đã bật **Cho phép** cho `youtube.com` / `Tất cả trang web` chưa; đảm bảo tên file có đuôi `.user.js` (không bị dính `.txt`).
-- **Bị hiển thị 2 logo YouTube Premium hoặc vẫn thấy nút `1x`/`PiP` màu đen cũ ở góc dưới phải:** Mở menu **Userscripts** trên Safari (hoặc trong app **Tệp / Files → Userscripts**) và **xóa sạch mọi bản script cũ**, chỉ giữ lại **duy nhất 1 bản mới nhất (`v2.1.2`)** rồi tải lại trang (bấm nút `⚡ 1x` để xác nhận tiêu đề ghi `Safari v2.1.2`).
+- **Bị hiển thị 2 logo YouTube Premium hoặc vẫn thấy nút `1x`/`PiP` màu đen cũ ở góc dưới phải:** Mở menu **Userscripts** trên Safari (hoặc trong app **Tệp / Files → Userscripts**) và **xóa sạch mọi bản script cũ**, chỉ giữ lại **duy nhất 1 bản mới nhất (`v2.1.3`)** rồi tải lại trang (bấm nút `⚡ 1x` để xác nhận tiêu đề ghi `Safari v2.1.3`).
 - **Thanh có nút `MỞ` xanh dương ("Mở trong ứng dụng YouTube") trên cùng Safari:** Đây là thanh Universal Links do chính hệ điều hành iOS hiển thị bên ngoài trang web khi iPhone có cài sẵn ứng dụng YouTube gốc — không extension nào ẩn được; bạn chỉ có thể gỡ ứng dụng YouTube gốc hoặc bật *Yêu cầu trang web cho máy tính*.
 - **Thoát Safari khi đang xem video nhỏ (chưa bật PiP) bị iOS tạm dừng:** Đây là cơ chế tiết kiệm pin của iOS WebKit đối với luồng MSE inline. Hãy bấm nút **`PiP`** trước khi vuốt thoát Safari, hoặc kéo **Trung tâm điều khiển (Control Center)** bấm **Play (`▶`)** 1 lần.
 

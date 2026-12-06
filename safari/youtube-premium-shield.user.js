@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.1.2
+// @version      2.1.3
 // @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x, PiP & Hẹn giờ ngủ (15/30/60 phút hoặc tự nhập) ngay dưới video, vuốt video xuống hoặc bấm logo Premium để thu nhỏ PiP và về Trang chủ, phát tắt màn hình Safari và báo cập nhật tức thì từ GitHub.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '2.1.2';
+  const SCRIPT_VERSION = '2.1.3';
   const SLEEP_STORAGE_KEY = '__ytp_safari_sleep_end_v1';
   const UPDATE_COMMITS_API_URL =
     'https://api.github.com/repos/Huynguyen382/adsBlockYoutube/commits/feat/safari-background-play';
@@ -1024,14 +1024,20 @@
           if (isLikelyPauseControl(evt.target)) {
             lastPauseControlTapTime = Date.now();
           }
-          // If user is browsing Home with PiP active and taps a NEW video card, release old PiP protection cleanly
-          if (t === 'click' && protectedPipVideo && !/^\/watch/.test(window.location.pathname || '')) {
+          // If user is browsing Home with PiP active and taps a NEW video card, STOP the old floating PiP
+          // (pause + exit PiP) before YouTube opens the new video, so only ONE video ever plays.
+          if (t === 'click' && !/^\/watch/.test(window.location.pathname || '')) {
             const target = evt && evt.target;
             const watchLink = target && typeof target.closest === 'function' && target.closest(
               'a[href*="/watch"], a[href*="/shorts"], ytm-media-item, ytm-compact-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-reel-item-renderer, ytm-lockup-view-model'
             );
             if (watchLink) {
-              releasePipProtection(true);
+              const floatingPip = getFloatingPipVideo();
+              if (floatingPip) {
+                stopFloatingPipForNewVideo(floatingPip);
+              } else if (protectedPipVideo) {
+                releasePipProtection(true);
+              }
             }
           }
         },
@@ -1041,6 +1047,64 @@
 
     function isUserIntentionalPause(now) {
       return intentionalMediaSessionPause || (now - lastPauseControlTapTime < 750);
+    }
+
+    // The video currently floating in iOS PiP (or being handed over to PiP during the swipe/logo Home transition)
+    function getFloatingPipVideo() {
+      try {
+        const el = document.pictureInPictureElement;
+        if (el && el.tagName === 'VIDEO') return el;
+      } catch (e) {}
+      const vids = document.querySelectorAll('video');
+      for (let i = 0; i < vids.length; i++) {
+        if (vids[i].webkitPresentationMode === 'picture-in-picture') return vids[i];
+      }
+      if (protectedPipVideo && !protectedPipVideo.paused && isPipProtectedNow(protectedPipVideo)) {
+        return protectedPipVideo;
+      }
+      return null;
+    }
+
+    // Home / browse feed pages where YouTube runs muted "play while scrolling" inline previews
+    function isFeedBrowsePath() {
+      return !/^\/(?:watch|shorts|live)\b/.test(window.location.pathname || '');
+    }
+
+    function makeAutoplayBlockedError() {
+      try {
+        if (typeof DOMException === 'function') {
+          return new DOMException('Inline preview blocked while PiP is playing', 'NotAllowedError');
+        }
+      } catch (e) {}
+      const err = new Error('Inline preview blocked while PiP is playing');
+      err.name = 'NotAllowedError';
+      return err;
+    }
+
+    // User picked ANOTHER video: pause the old floating PiP and close it so audio never overlaps
+    function stopFloatingPipForNewVideo(pipVideo) {
+      releasePipProtection(true);
+      if (!pipVideo) return;
+      shouldBePlaying = false;
+      lastPauseControlTapTime = Date.now();
+      try {
+        if (typeof origMediaPauseRef === 'function') origMediaPauseRef.call(pipVideo);
+        else if (typeof pipVideo.pause === 'function') pipVideo.pause();
+      } catch (e) {}
+      if (isInPipMode(pipVideo)) {
+        allowExitPip = true;
+        try {
+          if (typeof pipVideo.webkitSetPresentationMode === 'function') {
+            pipVideo.webkitSetPresentationMode('inline');
+          } else if (typeof document.exitPictureInPicture === 'function') {
+            const p = document.exitPictureInPicture();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          }
+        } catch (e) {
+        } finally {
+          allowExitPip = false;
+        }
+      }
     }
 
     function shouldBlockJsPause(video, now) {
@@ -1085,6 +1149,45 @@
         };
       } catch (e) {}
     }
+
+    // Block Home-feed inline previews ("play while scrolling") from starting while a PiP video is playing
+    const origMediaPlay =
+      typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && HTMLMediaElement.prototype.play;
+    if (typeof origMediaPlay === 'function') {
+      try {
+        HTMLMediaElement.prototype.play = function () {
+          if (cfg.bgPlayEnabled && this && this.tagName === 'VIDEO' && isFeedBrowsePath()) {
+            const floatingPip = getFloatingPipVideo();
+            if (floatingPip && floatingPip !== this) {
+              return Promise.reject(makeAutoplayBlockedError());
+            }
+          }
+          return origMediaPlay.apply(this, arguments);
+        };
+      } catch (e) {}
+    }
+
+    // Safety net for autoplay attributes / internal play paths: only ONE video may play while PiP is up
+    addInternalListener(
+      document,
+      'play',
+      (evt) => {
+        const target = evt && evt.target;
+        if (!cfg.bgPlayEnabled || !target || target.tagName !== 'VIDEO') return;
+        const floatingPip = getFloatingPipVideo();
+        if (!floatingPip || floatingPip === target) return;
+        if (isFeedBrowsePath()) {
+          // Home inline preview slipped through -> stop it immediately, keep PiP playing
+          try {
+            if (typeof origMediaPause === 'function') origMediaPause.call(target);
+          } catch (e) {}
+          return;
+        }
+        // A different video started on /watch or /shorts (user opened a new video) -> stop the old PiP
+        stopFloatingPipForNewVideo(floatingPip);
+      },
+      true
+    );
 
     const origMediaLoad =
       typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && HTMLMediaElement.prototype.load;

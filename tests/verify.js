@@ -1768,6 +1768,129 @@ async function testSafariBgPlayRuntime() {
     }
   }
 
+  // 5. PiP on Home (v2.1.3): Home inline previews must NOT autoplay while PiP plays, and opening ANOTHER
+  //    video from Home must stop the old floating PiP so only ONE video ever plays
+  {
+    const userScriptCode = fs.readFileSync(path.join(ROOT, 'safari/youtube-premium-shield.user.js'), 'utf8');
+    const doc = createMockDocument();
+    doc.head = createMockElement('head');
+    doc.documentElement.appendChild(doc.head);
+
+    const nativePlayCalls = [];
+    function MockHTMLMediaElement() {}
+    MockHTMLMediaElement.prototype.play = function () {
+      nativePlayCalls.push(this);
+      this.paused = false;
+      return Promise.resolve();
+    };
+    MockHTMLMediaElement.prototype.pause = function () { this.paused = true; };
+    function MockHTMLVideoElement() {}
+    MockHTMLVideoElement.prototype = Object.create(MockHTMLMediaElement.prototype);
+    MockHTMLVideoElement.prototype.webkitSetPresentationMode = function (mode) { this.webkitPresentationMode = mode; };
+
+    function makeVideo(cls) {
+      const v = createMockElement('video');
+      v.className = cls;
+      delete v.paused;
+      Object.setPrototypeOf(v, MockHTMLVideoElement.prototype);
+      v.paused = true;
+      v.ended = false;
+      v.isConnected = true;
+      v.webkitPresentationMode = 'inline';
+      return v;
+    }
+    const pipVideo = makeVideo('video-stream');
+    pipVideo.paused = false;
+    pipVideo.webkitPresentationMode = 'picture-in-picture';
+    const previewVideo = makeVideo('inline-preview-video');
+    const newWatchVideo = makeVideo('new-watch-video');
+    doc.body.appendChild(pipVideo);
+    doc.body.appendChild(previewVideo);
+
+    const winEvents = createEventTarget();
+    const mockLocation = { href: 'https://m.youtube.com/', pathname: '/', assign() {} };
+    const ctx = {
+      console,
+      Date,
+      URL,
+      CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
+      HTMLMediaElement: MockHTMLMediaElement,
+      HTMLVideoElement: MockHTMLVideoElement,
+      WeakSet,
+      WeakMap,
+      Map,
+      Set,
+      Promise,
+      document: doc,
+      innerWidth: 390,
+      innerHeight: 844,
+      scrollY: 0,
+      history: { length: 1, pushState() {}, replaceState() {}, back() {} },
+      location: mockLocation,
+      navigator: {
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+        vendor: 'Apple Computer, Inc.'
+      },
+      getComputedStyle: () => ({ color: 'rgb(241, 241, 241)', backgroundColor: 'rgb(15, 15, 15)' }),
+      matchMedia: () => ({ matches: true, addEventListener() {} }),
+      MutationObserver: class { observe() {} disconnect() {} },
+      addEventListener: winEvents.addEventListener.bind(winEvents),
+      dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      setInterval: () => 0,
+      clearInterval: () => {},
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      localStorage: { getItem: () => null, setItem() {} },
+      fetch: async () => ({ ok: false })
+    };
+    ctx.window = ctx;
+    vm.runInNewContext(userScriptCode, ctx);
+
+    // a) Home inline preview play() while PiP is playing -> rejected, preview stays paused, PiP keeps playing
+    let previewRejected = false;
+    await ctx.HTMLMediaElement.prototype.play.call(previewVideo).catch((err) => {
+      previewRejected = err && err.name === 'NotAllowedError';
+    });
+    assert.strictEqual(previewRejected, true, 'Home inline preview play() must be rejected while PiP is playing');
+    assert.strictEqual(previewVideo.paused, true, 'Home inline preview must stay paused while PiP is playing');
+    assert.strictEqual(pipVideo.paused, false, 'PiP video must keep playing');
+
+    // b) Preview that started via autoplay attribute is paused right away by the capture 'play' listener
+    previewVideo.paused = false;
+    doc.dispatchEvent({ type: 'play', target: previewVideo });
+    assert.strictEqual(previewVideo.paused, true, 'Autoplaying Home preview must be paused immediately while PiP plays');
+    assert.strictEqual(pipVideo.paused, false, 'PiP video must keep playing after stopping the preview');
+
+    // c) PiP video itself is never blocked
+    pipVideo.paused = true;
+    await ctx.HTMLMediaElement.prototype.play.call(pipVideo);
+    assert.strictEqual(pipVideo.paused, false, 'PiP video play() must never be blocked');
+
+    // d) User taps ANOTHER video card on Home -> old PiP paused & closed before the new video opens
+    const card = createMockElement('a');
+    card.setAttribute('href', '/watch?v=newVid42');
+    doc.body.appendChild(card);
+    winEvents.dispatchEvent({ type: 'click', target: card });
+    assert.strictEqual(pipVideo.paused, true, 'Old PiP video must be paused when user opens another video from Home');
+    assert.strictEqual(pipVideo.webkitPresentationMode, 'inline', 'Old PiP window must be closed when user opens another video');
+
+    // e) New video plays normally on /watch (no longer blocked)
+    mockLocation.pathname = '/watch';
+    mockLocation.href = 'https://m.youtube.com/watch?v=newVid42';
+    doc.body.appendChild(newWatchVideo);
+    await ctx.HTMLMediaElement.prototype.play.call(newWatchVideo);
+    assert.strictEqual(newWatchVideo.paused, false, 'Newly selected video must play normally');
+
+    // f) Fallback: if a different video starts on /watch while an old PiP is still floating, old PiP is stopped
+    pipVideo.paused = false;
+    pipVideo.webkitPresentationMode = 'picture-in-picture';
+    doc.dispatchEvent({ type: 'play', target: newWatchVideo });
+    assert.strictEqual(pipVideo.paused, true, 'Old PiP must be paused when another video starts on /watch');
+    assert.strictEqual(pipVideo.webkitPresentationMode, 'inline', 'Old PiP must exit when another video starts on /watch');
+    assert.strictEqual(newWatchVideo.paused, false, 'Newly opened video must keep playing');
+  }
+
   console.log('[PASS] Runtime integration test: safari-bg-play.js');
 }
 
