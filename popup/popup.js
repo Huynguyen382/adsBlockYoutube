@@ -3,7 +3,12 @@
 
   const DEFAULT_SETTINGS = {
     adblockEnabled: true,
+    universalAdblockEnabled: true,
+    blockPopups: true,
+    blockVideoAds: true,
+    cleanReadingMode: true,
     hideAntiAdblock: true,
+    disabledHosts: [],
     speed: 1.0,
     rememberSpeed: true,
     logoEnabled: true,
@@ -24,6 +29,19 @@
   const urlParams = new URLSearchParams(window.location.search);
   const isSidebarView = urlParams.get('mode') === 'sidebar';
   let activeWindowId = null;
+  let activeTabHost = '';
+  let cachedDisabledHosts = [];
+
+  function normalizeHost(raw) {
+    if (!raw || typeof raw !== 'string') return '';
+    return raw.trim().toLowerCase().replace(/^www\./, '');
+  }
+
+  function isHostInList(host, list) {
+    const clean = normalizeHost(host);
+    if (!clean || !Array.isArray(list)) return false;
+    return list.some((h) => normalizeHost(h) === clean);
+  }
 
   const els = {
     statusPill: document.getElementById('statusPill'),
@@ -32,7 +50,15 @@
     modeSidebarBtn: document.getElementById('modeSidebarBtn'),
     tabButtons: Array.from(document.querySelectorAll('.tab-btn')),
     tabPanels: Array.from(document.querySelectorAll('.tab-panel')),
+    currentSiteCard: document.getElementById('currentSiteCard'),
+    currentSiteHost: document.getElementById('currentSiteHost'),
+    currentSiteDesc: document.getElementById('currentSiteDesc'),
+    currentSiteEnabled: document.getElementById('currentSiteEnabled'),
     adblockEnabled: document.getElementById('adblockEnabled'),
+    universalAdblockEnabled: document.getElementById('universalAdblockEnabled'),
+    blockPopups: document.getElementById('blockPopups'),
+    blockVideoAds: document.getElementById('blockVideoAds'),
+    cleanReadingMode: document.getElementById('cleanReadingMode'),
     hideAntiAdblock: document.getElementById('hideAntiAdblock'),
     resetStatsBtn: document.getElementById('resetStatsBtn'),
     tabBlockedCount: document.getElementById('tabBlockedCount'),
@@ -215,12 +241,54 @@
     }
   }
 
+  function updateCurrentSiteUI() {
+    if (!els.currentSiteCard || !els.currentSiteHost || !els.currentSiteEnabled) return;
+    if (!activeTabHost) {
+      els.currentSiteHost.textContent = 'Trang hệ thống trình duyệt';
+      els.currentSiteDesc.textContent = 'Tiện ích hoạt động trên mọi trang web http/https.';
+      els.currentSiteEnabled.checked = false;
+      els.currentSiteEnabled.disabled = true;
+      return;
+    }
+
+    const isYouTube = /(?:^|\.)youtube\.com$/.test(activeTabHost);
+    const globalOn = els.adblockEnabled.checked;
+    const sitePaused = isHostInList(activeTabHost, cachedDisabledHosts);
+    els.currentSiteHost.textContent = activeTabHost;
+
+    if (isYouTube) {
+      els.currentSiteEnabled.checked = globalOn;
+      els.currentSiteEnabled.disabled = false;
+      els.currentSiteDesc.textContent = globalOn
+        ? 'Đang bật chế độ YouTube Brave-style & chặn quảng cáo.'
+        : 'Đang tạm tắt bảo vệ trên YouTube.';
+      return;
+    }
+
+    const active = globalOn && els.universalAdblockEnabled.checked && !sitePaused;
+    els.currentSiteEnabled.disabled = !globalOn;
+    els.currentSiteEnabled.checked = !sitePaused && globalOn && els.universalAdblockEnabled.checked;
+    els.currentSiteDesc.textContent = active
+      ? 'Đang chặn quảng cáo, popunder & banner trên trang này.'
+      : 'Đã tạm tắt bảo vệ riêng trên trang web này.';
+  }
+
   function refreshStats() {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       const tab = tabs?.[0];
       if (tab && typeof tab.windowId === 'number') {
         activeWindowId = tab.windowId;
       }
+      if (tab && typeof tab.url === 'string' && /^https?:\/\//i.test(tab.url)) {
+        try {
+          activeTabHost = normalizeHost(new URL(tab.url).hostname);
+        } catch (err) {
+          activeTabHost = '';
+        }
+      } else {
+        activeTabHost = '';
+      }
+      updateCurrentSiteUI();
       const tabId = tab?.id;
       chrome.runtime.sendMessage({ type: 'GET_STATS', tabId }, (res) => {
         if (chrome.runtime.lastError || !res) return;
@@ -232,7 +300,13 @@
   function renderAll(settings) {
     const cfg = { ...DEFAULT_SETTINGS, ...settings };
     const rememberSpeed = Boolean(cfg.rememberSpeed);
+    cachedDisabledHosts = Array.isArray(cfg.disabledHosts) ? cfg.disabledHosts : [];
+
     els.adblockEnabled.checked = Boolean(cfg.adblockEnabled);
+    els.universalAdblockEnabled.checked = Boolean(cfg.universalAdblockEnabled);
+    els.blockPopups.checked = Boolean(cfg.blockPopups);
+    els.blockVideoAds.checked = Boolean(cfg.blockVideoAds);
+    els.cleanReadingMode.checked = Boolean(cfg.cleanReadingMode);
     els.hideAntiAdblock.checked = Boolean(cfg.hideAntiAdblock);
     els.rememberSpeed.checked = rememberSpeed;
     els.logoEnabled.checked = Boolean(cfg.logoEnabled);
@@ -241,6 +315,7 @@
 
     updateDisplayModeUI(cfg.uiMode);
     updateStatusUI(Boolean(cfg.adblockEnabled));
+    updateCurrentSiteUI();
     updateSpeedUI(rememberSpeed ? cfg.speed : 1.0);
     updateLogoPreview(cfg.logoText, cfg.logoColor, Boolean(cfg.logoEnabled));
   }
@@ -306,10 +381,51 @@
       });
     });
 
+    els.currentSiteEnabled.addEventListener('change', () => {
+      if (!activeTabHost) return;
+      const isYouTube = /(?:^|\.)youtube\.com$/.test(activeTabHost);
+      const wantEnabled = els.currentSiteEnabled.checked;
+      if (isYouTube) {
+        els.adblockEnabled.checked = wantEnabled;
+        updateStatusUI(wantEnabled);
+        chrome.storage.sync.set({ adblockEnabled: wantEnabled });
+        updateCurrentSiteUI();
+        return;
+      }
+      const nextList = cachedDisabledHosts.filter((h) => normalizeHost(h) !== activeTabHost);
+      if (!wantEnabled) {
+        nextList.push(activeTabHost);
+      }
+      cachedDisabledHosts = nextList;
+      chrome.storage.sync.set({
+        disabledHosts: nextList,
+        ...(wantEnabled ? { universalAdblockEnabled: true } : {})
+      });
+      updateCurrentSiteUI();
+    });
+
     els.adblockEnabled.addEventListener('change', () => {
       const adblockEnabled = els.adblockEnabled.checked;
       updateStatusUI(adblockEnabled);
       chrome.storage.sync.set({ adblockEnabled });
+      updateCurrentSiteUI();
+    });
+
+    els.universalAdblockEnabled.addEventListener('change', () => {
+      chrome.storage.sync.set({ universalAdblockEnabled: els.universalAdblockEnabled.checked });
+      updateCurrentSiteUI();
+    });
+
+    els.blockPopups.addEventListener('change', () => {
+      chrome.storage.sync.set({ blockPopups: els.blockPopups.checked });
+    });
+
+    els.blockVideoAds.addEventListener('change', () => {
+      chrome.storage.sync.set({ blockVideoAds: els.blockVideoAds.checked });
+    });
+
+    els.cleanReadingMode.addEventListener('change', () => {
+      chrome.storage.sync.set({ cleanReadingMode: els.cleanReadingMode.checked });
     });
 
     els.hideAntiAdblock.addEventListener('change', () => {

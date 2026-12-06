@@ -477,6 +477,19 @@ body.is-sidebar {
   flex: 1;
 }
 
+.site-card {
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+}
+
+.site-host {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+  word-break: break-all;
+  line-height: 1.3;
+}
+
 .setting-name {
   font-size: 14px;
   font-weight: 500;

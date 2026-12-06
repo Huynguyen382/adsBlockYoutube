@@ -13,8 +13,11 @@ function runSyntaxChecks() {
     'src/content-bridge.js',
     'src/logo-replacer.js',
     'src/speed-controller.js',
+    'src/universal-page-shield.js',
+    'src/universal-cosmetic.js',
     'popup/popup.js',
-    'scripts/generate-icons.js'
+    'scripts/generate-icons.js',
+    'scripts/build-package.js'
   ];
 
   for (const rel of jsFiles) {
@@ -22,7 +25,7 @@ function runSyntaxChecks() {
     assert.ok(fs.existsSync(full), `Missing JS file: ${rel}`);
     execFileSync(process.execPath, ['--check', full], { stdio: 'pipe' });
   }
-  console.log('[PASS] Syntax checks (7 JS files)');
+  console.log(`[PASS] Syntax checks (${jsFiles.length} JS files)`);
 }
 
 function runManifestAndDnrChecks() {
@@ -69,20 +72,26 @@ function runManifestAndDnrChecks() {
     assert.strictEqual(height, icon.size, `${icon.rel} height mismatch`);
   }
 
-  const rulesPath = path.join(ROOT, 'rules/youtube_ads.json');
-  const rules = JSON.parse(fs.readFileSync(rulesPath, 'utf8'));
-  assert.ok(Array.isArray(rules) && rules.length >= 10, 'Expected at least 10 DNR rules');
+  const rulesets = manifest.declarative_net_request?.rule_resources || [];
+  assert.ok(rulesets.length >= 2, 'Expected both youtube_ads_rules and universal_ads_rules');
+  let totalRules = 0;
 
-  const seenIds = new Set();
-  for (const rule of rules) {
-    assert.ok(Number.isInteger(rule.id) && rule.id > 0, `Invalid rule id: ${rule.id}`);
-    assert.ok(!seenIds.has(rule.id), `Duplicate rule id: ${rule.id}`);
-    seenIds.add(rule.id);
-    assert.ok(rule.action && typeof rule.action.type === 'string', `Missing action.type on rule ${rule.id}`);
-    assert.ok(rule.condition && typeof rule.condition.urlFilter === 'string', `Missing condition.urlFilter on rule ${rule.id}`);
+  for (const rs of rulesets) {
+    const rulesPath = path.join(ROOT, rs.path);
+    const rules = JSON.parse(fs.readFileSync(rulesPath, 'utf8'));
+    assert.ok(Array.isArray(rules) && rules.length >= 10, `Expected at least 10 DNR rules in ${rs.path}`);
+    const seenIds = new Set();
+    for (const rule of rules) {
+      assert.ok(Number.isInteger(rule.id) && rule.id > 0, `Invalid rule id: ${rule.id}`);
+      assert.ok(!seenIds.has(rule.id), `Duplicate rule id ${rule.id} in ${rs.path}`);
+      seenIds.add(rule.id);
+      assert.ok(rule.action && typeof rule.action.type === 'string', `Missing action.type on rule ${rule.id}`);
+      assert.ok(rule.condition && typeof rule.condition.urlFilter === 'string', `Missing condition.urlFilter on rule ${rule.id}`);
+    }
+    totalRules += rules.length;
   }
 
-  console.log(`[PASS] Manifest, PNG icons & DNR rules (${rules.length} rules)`);
+  console.log(`[PASS] Manifest, PNG icons & DNR rules (${rulesets.length} rulesets, ${totalRules} total rules)`);
 }
 
 function runTrustedTypesAudit() {
@@ -289,6 +298,7 @@ function createMockElement(tagName, id = '') {
 
   const styleProps = new Map();
   const el = {
+    nodeType: 1,
     tagName: tagName.toUpperCase(),
     id,
     classList,
@@ -1068,7 +1078,7 @@ async function testBackgroundRuntime() {
     onUpdated: [],
     onMessage: []
   };
-  const dnrState = { enabled: [] };
+  const dnrState = { enabled: [], dynamicRules: [] };
   const sidePanelState = { openPanelOnActionClick: null };
   const badges = new Map();
 
@@ -1091,6 +1101,13 @@ async function testBackgroundRuntime() {
           for (const id of enableRulesetIds) {
             if (!dnrState.enabled.includes(id)) dnrState.enabled.push(id);
           }
+        },
+        async getDynamicRules() {
+          return [...dnrState.dynamicRules];
+        },
+        async updateDynamicRules({ removeRuleIds = [], addRules = [] }) {
+          dnrState.dynamicRules = dnrState.dynamicRules.filter((r) => !removeRuleIds.includes(r.id));
+          dnrState.dynamicRules.push(...addRules);
         }
       },
       sidePanel: {
@@ -1122,8 +1139,9 @@ async function testBackgroundRuntime() {
   for (const fn of lifecycle.onInstalled) await fn();
   assert.strictEqual(syncStorage._store.logoText, 'Premium');
   assert.strictEqual(syncStorage._store.adblockEnabled, true);
+  assert.strictEqual(syncStorage._store.universalAdblockEnabled, true);
   assert.strictEqual(syncStorage._store.blockedCount, undefined, 'blockedCount must stay in local storage, not sync');
-  assert.deepStrictEqual(dnrState.enabled, ['youtube_ads_rules']);
+  assert.deepStrictEqual(dnrState.enabled, ['youtube_ads_rules', 'universal_ads_rules']);
 
   // Helper to send message
   function sendMessage(msg, sender = {}) {
@@ -1161,9 +1179,16 @@ async function testBackgroundRuntime() {
   assert.strictEqual(stats.totalBlocked, 0);
   assert.strictEqual(badges.get(42), '');
 
-  // 4. Toggle adblockEnabled off -> disables DNR ruleset
+  // 4. Toggle adblockEnabled off -> disables both DNR rulesets; re-enable + add whitelist host -> adds dynamic allow rule
   await syncStorage.set({ adblockEnabled: false });
+  await new Promise((r) => setTimeout(r, 20));
   assert.deepStrictEqual(dnrState.enabled, []);
+  await syncStorage.set({ adblockEnabled: true, disabledHosts: ['example-manga.vn'] });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepStrictEqual(dnrState.enabled, ['youtube_ads_rules', 'universal_ads_rules']);
+  assert.strictEqual(dnrState.dynamicRules.length, 1);
+  assert.strictEqual(dnrState.dynamicRules[0].action.type, 'allow');
+  assert.deepStrictEqual([...dnrState.dynamicRules[0].condition.initiatorDomains], ['example-manga.vn']);
 
   // 5. Toggle uiMode -> updates sidePanel.setPanelBehavior
   assert.strictEqual(sidePanelState.openPanelOnActionClick, false);
@@ -1175,6 +1200,225 @@ async function testBackgroundRuntime() {
   console.log('[PASS] Runtime integration test: background.js');
 }
 
+async function testUniversalAdblockRuntime() {
+  const { isAdOrPopunderUrl, isVastAdRequest, pruneHlsAdSegments, EMPTY_VAST_XML } = require(
+    path.join(ROOT, 'src/universal-page-shield.js')
+  );
+  const { normalizeHost, isHostDisabled, isLikelyAdBannerLink, isAntiAdblockText } = require(
+    path.join(ROOT, 'src/universal-cosmetic.js')
+  );
+
+  // Unit checks for universal helpers
+  assert.strictEqual(isAdOrPopunderUrl('https://popads.net/pop.js', 'https://truyen.example.com'), true);
+  assert.strictEqual(isAdOrPopunderUrl('https://bet88.vip/promo', 'https://phim.example.com'), true);
+  assert.strictEqual(isAdOrPopunderUrl('https://truyen.example.com/chap-12', 'https://truyen.example.com'), false);
+  assert.strictEqual(isVastAdRequest('https://imasdk.googleapis.com/js/sdkloader/ima3.js'), true);
+  assert.strictEqual(isVastAdRequest('https://cdn.site.test/ads/vast.xml?zone=1'), true);
+  assert.strictEqual(isVastAdRequest('https://cdn.site.test/movie/ep1.m3u8'), false);
+
+  const sampleM3u8 = [
+    '#EXTM3U',
+    '#EXT-X-TARGETDURATION:10',
+    '#EXTINF:10.0,',
+    'https://cdn.movie.test/seg1.ts',
+    '#EXT-X-CUE-OUT:30',
+    '#EXTINF:10.0,',
+    'https://cdn.movie.test/ad_chunk1.ts',
+    '#EXT-X-CUE-IN',
+    '#EXTINF:10.0,',
+    'https://cdn.movie.test/preroll/bet88_ad.ts',
+    '#EXTINF:10.0,',
+    'https://cdn.movie.test/seg2.ts'
+  ].join('\n');
+  const prunedM3u8 = pruneHlsAdSegments(sampleM3u8);
+  assert.ok(prunedM3u8.removed >= 3);
+  assert.ok(prunedM3u8.text.includes('seg1.ts') && prunedM3u8.text.includes('seg2.ts'));
+  assert.ok(!prunedM3u8.text.includes('ad_chunk1.ts') && !prunedM3u8.text.includes('bet88_ad.ts'));
+
+  assert.strictEqual(normalizeHost('WWW.NetTruyen.vn'), 'nettruyen.vn');
+  assert.strictEqual(isHostDisabled('m.nettruyen.vn', ['nettruyen.vn']), true);
+  assert.strictEqual(isHostDisabled('phimhay.vn', ['nettruyen.vn']), false);
+  assert.strictEqual(isLikelyAdBannerLink('https://admicro.vn/banner.gif', 'https://truyen.vn'), true);
+  assert.strictEqual(isAntiAdblockText('Vui lòng tắt trình chặn quảng cáo để tiếp tục đọc truyện!'), true);
+  assert.strictEqual(isAntiAdblockText('Chương 152: Đại chiến'), false);
+
+  // Runtime test 1: MAIN-world universal-page-shield.js (popunders, VAST XML, HLS pruning, anti-adblock shims)
+  {
+    const doc = createMockDocument();
+    const winEvents = createEventTarget();
+    const openedUrls = [];
+    const blockedEvents = [];
+    winEvents.addEventListener('uws-ext-ad-blocked', (e) => blockedEvents.push(e.detail.count));
+
+    class MockResponse {
+      constructor(body, init) {
+        this._body = body;
+        this.status = (init && init.status) || 200;
+        this.url = (init && init.url) || '';
+      }
+      async text() { return this._body; }
+    }
+
+    const ctx = {
+      console,
+      URL,
+      Event: class { constructor(t) { this.type = t; } },
+      CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
+      Response: MockResponse,
+      document: doc,
+      location: { hostname: 'phimhay.example.com', origin: 'https://phimhay.example.com', href: 'https://phimhay.example.com/watch/1' },
+      localStorage: { getItem: () => null },
+      addEventListener: winEvents.addEventListener.bind(winEvents),
+      dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
+      setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms || 0, 20)),
+      clearTimeout,
+      open: (u) => { openedUrls.push(u); return { closed: false }; },
+      fetch: async (url) => new MockResponse(sampleM3u8, { status: 200, url: String(url) })
+    };
+    ctx.window = ctx;
+
+    const shieldCode = fs.readFileSync(path.join(ROOT, 'src/universal-page-shield.js'), 'utf8');
+    vm.runInNewContext(shieldCode, ctx);
+
+    // Popunder to ad domain or unprompted cross-origin MUST be blocked; same-origin allowed
+    assert.strictEqual(ctx.window.open('https://popads.net/click?z=1', '_blank'), null);
+    assert.strictEqual(ctx.window.open('https://random-promo.xyz/win', '_blank'), null);
+    assert.ok(ctx.window.open('/tap-2', '_blank') !== null);
+    assert.deepStrictEqual(openedUrls, ['/tap-2']);
+
+    // VAST ad tag fetch MUST return empty valid VAST XML
+    const vastResp = await ctx.window.fetch('https://pubads.g.doubleclick.net/gampad/ads?vast=1');
+    assert.strictEqual(await vastResp.text(), EMPTY_VAST_XML);
+
+    // HLS .m3u8 fetch MUST strip ad segments
+    const hlsResp = await ctx.window.fetch('https://cdn.movie.test/ep1.m3u8');
+    const hlsOut = await hlsResp.text();
+    assert.ok(hlsOut.includes('seg1.ts') && !hlsOut.includes('bet88_ad.ts'));
+
+    // Anti-adblock shims active
+    assert.strictEqual(ctx.window.canRunAds, true);
+    assert.strictEqual(ctx.window.isAdBlockActive, false);
+    assert.strictEqual(ctx.window.fuckAdBlock.check(), false);
+  }
+
+  // Runtime test 2: Isolated-world universal-cosmetic.js (catfish, manga GIF ad, transparent overlay, anti-adblock modal, skip-ad)
+  {
+    const doc = createMockDocument();
+    const winEvents = createEventTarget();
+    const reported = [];
+    const onChangedListeners = [];
+    const syncStorage = createMockStorageArea(
+      {
+        adblockEnabled: true,
+        universalAdblockEnabled: true,
+        blockPopups: true,
+        blockVideoAds: true,
+        cleanReadingMode: true,
+        hideAntiAdblock: true,
+        disabledHosts: []
+      },
+      onChangedListeners,
+      'sync'
+    );
+
+    // Legitimate navigation + manga chapter image (MUST NOT be hidden!)
+    const nav = createMockElement('nav');
+    const chapterImg = createMockElement('img');
+    chapterImg.setAttribute('src', 'https://cdn.manga.test/ch1/page01.jpg');
+    doc.body.appendChild(nav);
+    doc.body.appendChild(chapterImg);
+
+    // Catfish ad container + gambling GIF link + ad iframe + anti-adblock modal + transparent overlay + skip-ad button
+    const catfish = createMockElement('div');
+    catfish.className = 'catfish-ad';
+    const gifLink = createMockElement('a');
+    gifLink.href = 'https://bet88.vip/go';
+    gifLink.setAttribute('href', 'https://bet88.vip/go');
+    const gifImg = createMockElement('img');
+    gifLink.appendChild(gifImg);
+    doc.body.appendChild(catfish);
+    doc.body.appendChild(gifLink);
+
+    const adIframe = createMockElement('iframe');
+    adIframe.setAttribute('src', 'https://googleads.g.doubleclick.net/pagead/ads');
+    doc.body.appendChild(adIframe);
+
+    const antiModal = createMockElement('div');
+    antiModal.textContent = 'Vui lòng tắt trình chặn quảng cáo để tiếp tục đọc truyện!';
+    antiModal.getBoundingClientRect = () => ({ width: 500, height: 300 });
+    doc.body.appendChild(antiModal);
+
+    const clickOverlay = createMockElement('div');
+    clickOverlay.getBoundingClientRect = () => ({ width: 1200, height: 700 });
+    doc.body.appendChild(clickOverlay);
+
+    const skipBtn = createMockElement('button');
+    skipBtn.className = 'jw-skip';
+    skipBtn.textContent = 'Bỏ qua quảng cáo';
+    let skipped = false;
+    skipBtn.click = () => { skipped = true; };
+    doc.body.appendChild(skipBtn);
+
+    const styleMap = new Map([
+      [antiModal, { display: 'block', visibility: 'visible', position: 'fixed', zIndex: '9999', opacity: '1', backgroundColor: 'rgb(0,0,0)' }],
+      [clickOverlay, { display: 'block', visibility: 'visible', position: 'fixed', zIndex: '99999', opacity: '0', backgroundColor: 'rgba(0, 0, 0, 0)' }]
+    ]);
+
+    const ctx = {
+      console,
+      URL,
+      WeakSet,
+      CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
+      document: doc,
+      innerWidth: 1280,
+      innerHeight: 720,
+      location: { hostname: 'truyen.example.com', origin: 'https://truyen.example.com', href: 'https://truyen.example.com/ch1' },
+      localStorage: { setItem() {}, getItem: () => null },
+      getComputedStyle: (el) => styleMap.get(el) || { display: 'block', visibility: 'visible', position: 'static', zIndex: '0', opacity: '1', backgroundColor: 'rgb(255,255,255)' },
+      MutationObserver: class { observe() {} disconnect() {} },
+      addEventListener: winEvents.addEventListener.bind(winEvents),
+      dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
+      setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms || 0, 20)),
+      clearTimeout,
+      chrome: {
+        runtime: {
+          lastError: null,
+          sendMessage(msg, cb) {
+            if (msg && msg.type === 'AD_BLOCKED_EVENT') reported.push(msg.count);
+            if (cb) cb({ ok: true });
+          }
+        },
+        storage: {
+          sync: syncStorage,
+          onChanged: { addListener: (fn) => onChangedListeners.push(fn) }
+        }
+      }
+    };
+    ctx.window = ctx;
+
+    const cosmeticCode = fs.readFileSync(path.join(ROOT, 'src/universal-cosmetic.js'), 'utf8');
+    vm.runInNewContext(cosmeticCode, ctx);
+
+    assert.strictEqual(doc.documentElement.dataset.uwsAdblock, 'on');
+    assert.strictEqual(nav.classList.contains('uws-hidden-ad'), false, 'Navigation bar must NEVER be hidden');
+    assert.strictEqual(chapterImg.classList.contains('uws-hidden-ad'), false, 'Manga chapter image must NEVER be hidden');
+    assert.strictEqual(catfish.classList.contains('uws-hidden-ad'), true, 'Catfish ad must be hidden');
+    assert.strictEqual(gifLink.classList.contains('uws-hidden-ad'), true, 'Gambling GIF link must be hidden');
+    assert.strictEqual(adIframe.classList.contains('uws-hidden-ad'), true, 'Third-party ad iframe must be hidden');
+    assert.strictEqual(antiModal.classList.contains('uws-hidden-ad'), true, 'Anti-adblock modal must be hidden');
+    assert.strictEqual(doc.documentElement.classList.contains('uws-scroll-unlocked'), true, 'Scroll lock must be unlocked');
+    assert.strictEqual(clickOverlay.classList.contains('uws-hidden-ad'), true, 'Transparent clickjack overlay must be hidden');
+    assert.strictEqual(skipped, true, 'Video Skip Ad button must be clicked automatically');
+    assert.ok(reported.length > 0, 'Blocked items must be reported to background stats');
+
+    // Whitelisting current host MUST turn data-uws-adblock off immediately
+    await syncStorage.set({ disabledHosts: ['truyen.example.com'] });
+    assert.strictEqual(doc.documentElement.dataset.uwsAdblock, 'off', 'Whitelisted host must disable universal adblock');
+  }
+
+  console.log('[PASS] Runtime integration test: universal-page-shield.js & universal-cosmetic.js');
+}
+
 async function main() {
   runSyntaxChecks();
   runManifestAndDnrChecks();
@@ -1182,6 +1426,7 @@ async function main() {
   runDesignSystemAudit();
   runUnitTests();
   await testPageAdblockRuntime();
+  await testUniversalAdblockRuntime();
   testLogoReplacerRuntime();
   testSpeedControllerRuntime();
   await testBackgroundRuntime();

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
-  <title>YouTube Premium Shield</title>
+  <title>Universal Ad Shield</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
@@ -19,7 +19,7 @@
             </svg>
           </span>
           <div class="brand-text">
-            <h1 class="brand-title">YouTube Premium Shield</h1>
+            <h1 class="brand-title">Universal Ad Shield</h1>
             <span class="status-pill" id="statusPill">Đang bảo vệ</span>
           </div>
         </div>
@@ -46,6 +46,19 @@
     <main class="app-scroll" id="appScroll">
       <!-- Tab 1: Adblock -->
       <section class="tab-panel is-active" data-panel="adblock" role="tabpanel">
+        <div class="surface-card site-card" id="currentSiteCard">
+          <div class="setting-row">
+            <div class="setting-copy">
+              <span class="site-host" id="currentSiteHost">Đang kiểm tra trang...</span>
+              <span class="setting-desc" id="currentSiteDesc">Bảo vệ chủ động trên trang web hiện tại.</span>
+            </div>
+            <label class="toggle" aria-label="Bảo vệ trang hiện tại">
+              <input type="checkbox" id="currentSiteEnabled" class="toggle-input" checked />
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+        </div>
+
         <div class="surface-card">
           <div class="section-head">
             <span class="section-title">Thống kê chặn quảng cáo</span>
@@ -87,8 +100,8 @@
         <div class="surface-card">
           <div class="setting-row">
             <div class="setting-copy">
-              <span class="setting-name">Bật chặn quảng cáo</span>
-              <span class="setting-desc">Lọc dữ liệu phát, chặn mid-roll, banner và quảng cáo Shorts trước khi hiển thị.</span>
+              <span class="setting-name">Bật chặn quảng cáo (Toàn cục)</span>
+              <span class="setting-desc">Bảo vệ YouTube (pre-roll, mid-roll, Shorts) và toàn bộ web xem phim, đọc truyện.</span>
             </div>
             <label class="toggle" aria-label="Bật chặn quảng cáo">
               <input type="checkbox" id="adblockEnabled" class="toggle-input" />
@@ -100,8 +113,60 @@
 
           <div class="setting-row">
             <div class="setting-copy">
-              <span class="setting-name">Chống thông báo chặn AdBlock</span>
-              <span class="setting-desc">Tự động đóng hộp thoại nhắc tắt trình chặn và phục hồi khi video bị khựng.</span>
+              <span class="setting-name">Chặn quảng cáo Web xem video &amp; Đọc truyện</span>
+              <span class="setting-desc">Kích hoạt 75 bộ lọc mạng quảng cáo quốc tế &amp; Việt Nam (Admicro, MGID, PopAds, Adsterra...).</span>
+            </div>
+            <label class="toggle" aria-label="Chặn quảng cáo Web xem video và Đọc truyện">
+              <input type="checkbox" id="universalAdblockEnabled" class="toggle-input" />
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <span class="setting-name">Chặn Popunder &amp; nhảy tab chuyển hướng</span>
+              <span class="setting-desc">Ngăn bật tab rác, lớp phủ tàng hình cướp click trên video và trang đọc truyện.</span>
+            </div>
+            <label class="toggle" aria-label="Chặn Popunder và nhảy tab">
+              <input type="checkbox" id="blockPopups" class="toggle-input" />
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <span class="setting-name">Chặn quảng cáo Video (VAST / Pre-roll)</span>
+              <span class="setting-desc">Vô hiệu hóa thẻ VAST/VMAP, lọc đoạn quảng cáo HLS và tự bấm Bỏ qua quảng cáo.</span>
+            </div>
+            <label class="toggle" aria-label="Chặn quảng cáo Video">
+              <input type="checkbox" id="blockVideoAds" class="toggle-input" />
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <span class="setting-name">Dọn banner trôi nổi &amp; GIF truyện (Catfish)</span>
+              <span class="setting-desc">Ẩn banner dính đáy màn hình, quảng cáo nổi và ảnh GIF cá cược chèn giữa chap truyện.</span>
+            </div>
+            <label class="toggle" aria-label="Dọn banner trôi nổi và GIF truyện">
+              <input type="checkbox" id="cleanReadingMode" class="toggle-input" />
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <span class="setting-name">Chống thông báo đòi tắt AdBlock</span>
+              <span class="setting-desc">Gỡ hộp thoại chặn đọc/xem, vô hiệu hóa script dò AdBlock và mở khóa cuộn trang.</span>
             </div>
             <label class="toggle" aria-label="Chống thông báo chặn AdBlock">
               <input type="checkbox" id="hideAntiAdblock" class="toggle-input" />
@@ -252,7 +317,7 @@
 
     <footer class="app-footer">
       <button type="button" id="resetDefaultsBtn" class="secondary-btn">Khôi phục mặc định</button>
-      <span class="version">Phiên bản 1.0.0</span>
+      <span class="version">Phiên bản 2.0.0</span>
     </footer>
   </div>
 

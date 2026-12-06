@@ -1,0 +1,79 @@
+/* Universal Ad Shield — Cosmetic Rules for Video, Manga & Novel Sites */
+
+html[data-uws-adblock="on"] .uws-hidden-ad {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  max-height: 0 !important;
+  overflow: hidden !important;
+}
+
+/* Standard global & programmatic ad slots */
+html[data-uws-adblock="on"] ins.adsbygoogle,
+html[data-uws-adblock="on"] [id^="google_ads_iframe"],
+html[data-uws-adblock="on"] [id^="div-gpt-ad"],
+html[data-uws-adblock="on"] [data-ad-slot],
+html[data-uws-adblock="on"] [data-ad-client],
+html[data-uws-adblock="on"] .adsbygoogle,
+html[data-uws-adblock="on"] .taboola-container,
+html[data-uws-adblock="on"] [id^="taboola-"],
+html[data-uws-adblock="on"] .OUTBRAIN,
+html[data-uws-adblock="on"] .mgid,
+html[data-uws-adblock="on"] [id*="ScriptRoot"],
+html[data-uws-adblock="on"] .admicro-ad,
+html[data-uws-adblock="on"] [id^="admzone"],
+html[data-uws-adblock="on"] [id^="adnzone"],
+html[data-uws-adblock="on"] .ads-network,
+html[data-uws-adblock="on"] .ad-banner,
+html[data-uws-adblock="on"] .ads-banner,
+html[data-uws-adblock="on"] .banner-ads,
+html[data-uws-adblock="on"] .banner-qc,
+html[data-uws-adblock="on"] .qc-banner,
+html[data-uws-adblock="on"] .quang-cao,
+html[data-uws-adblock="on"] .quangcao {
+  display: none !important;
+}
+
+/* Catfish, floating, sticky & popup banners common on manga/novel & streaming sites */
+html[data-uws-adblock="on"][data-uws-reading="on"] .catfish,
+html[data-uws-adblock="on"][data-uws-reading="on"] .catfish-ad,
+html[data-uws-adblock="on"][data-uws-reading="on"] .catfish-banner,
+html[data-uws-adblock="on"][data-uws-reading="on"] #catfish,
+html[data-uws-adblock="on"][data-uws-reading="on"] #catfish-ad,
+html[data-uws-adblock="on"][data-uws-reading="on"] [class*="catfish-ad"],
+html[data-uws-adblock="on"][data-uws-reading="on"] [id*="catfish-ad"],
+html[data-uws-adblock="on"][data-uws-reading="on"] .balloon-ad,
+html[data-uws-adblock="on"][data-uws-reading="on"] .float-ads,
+html[data-uws-adblock="on"][data-uws-reading="on"] .floating-ads,
+html[data-uws-adblock="on"][data-uws-reading="on"] .ads-floating,
+html[data-uws-adblock="on"][data-uws-reading="on"] .sticky-ads,
+html[data-uws-adblock="on"][data-uws-reading="on"] .ads-sticky,
+html[data-uws-adblock="on"][data-uws-reading="on"] .popup-ads,
+html[data-uws-adblock="on"][data-uws-reading="on"] .ads-popup,
+html[data-uws-adblock="on"][data-uws-reading="on"] #popup-ads,
+html[data-uws-adblock="on"][data-uws-reading="on"] .preload-ad,
+html[data-uws-adblock="on"][data-uws-reading="on"] .ad-sticky-bottom,
+html[data-uws-adblock="on"][data-uws-reading="on"] .ad-sticky-top {
+  display: none !important;
+}
+
+/* Video player ad overlays & IMA ad containers */
+html[data-uws-adblock="on"][data-uws-video="on"] .ima-ad-container,
+html[data-uws-adblock="on"][data-uws-video="on"] .vjs-ad-overlay,
+html[data-uws-adblock="on"][data-uws-video="on"] .jw-ad-container,
+html[data-uws-adblock="on"][data-uws-video="on"] .video-ad-overlay,
+html[data-uws-adblock="on"][data-uws-video="on"] .player-ad-overlay,
+html[data-uws-adblock="on"][data-uws-video="on"] .vast-blocker,
+html[data-uws-adblock="on"][data-uws-video="on"] .fp-ad-overlay {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+/* Unlock scroll when an anti-adblock modal froze the page */
+html[data-uws-adblock="on"][data-uws-anti-adblock="on"].uws-scroll-unlocked,
+html[data-uws-adblock="on"][data-uws-anti-adblock="on"].uws-scroll-unlocked body {
+  overflow: auto !important;
+  position: static !important;
+}

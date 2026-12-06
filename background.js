@@ -1,6 +1,11 @@
 const DEFAULT_SETTINGS = {
   adblockEnabled: true,
+  universalAdblockEnabled: true,
+  blockPopups: true,
+  blockVideoAds: true,
+  cleanReadingMode: true,
   hideAntiAdblock: true,
+  disabledHosts: [],
   speed: 1.0,
   rememberSpeed: true,
   logoEnabled: true,
@@ -10,10 +15,17 @@ const DEFAULT_SETTINGS = {
   uiMode: 'popup'
 };
 
-const RULESET_ID = 'youtube_ads_rules';
+const YOUTUBE_RULESET_ID = 'youtube_ads_rules';
+const UNIVERSAL_RULESET_ID = 'universal_ads_rules';
+const WHITELIST_RULE_ID_BASE = 50000;
 const SESSION_TAB_COUNTS_KEY = 'tabCounts';
 const fallbackTabCounts = new Map();
 let statsQueue = Promise.resolve();
+
+function normalizeHost(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  return raw.trim().toLowerCase().replace(/^www\./, '');
+}
 
 function enqueueStatsTask(task) {
   const next = statsQueue.then(task, task);
@@ -90,14 +102,60 @@ function formatBadgeText(count) {
   return String(count);
 }
 
-async function syncRuleset(enabled) {
+async function syncRulesets(adblockEnabled, universalAdblockEnabled) {
   try {
+    const enableRulesetIds = [];
+    const disableRulesetIds = [];
+
+    if (adblockEnabled) enableRulesetIds.push(YOUTUBE_RULESET_ID);
+    else disableRulesetIds.push(YOUTUBE_RULESET_ID);
+
+    if (adblockEnabled && universalAdblockEnabled) enableRulesetIds.push(UNIVERSAL_RULESET_ID);
+    else disableRulesetIds.push(UNIVERSAL_RULESET_ID);
+
     await chrome.declarativeNetRequest.updateEnabledRulesets({
-      enableRulesetIds: enabled ? [RULESET_ID] : [],
-      disableRulesetIds: enabled ? [] : [RULESET_ID]
+      enableRulesetIds,
+      disableRulesetIds
     });
   } catch (err) {
     // Ignore if DNR API unavailable or already in sync
+  }
+}
+
+async function syncWhitelistDynamicRules(disabledHosts) {
+  try {
+    if (
+      !chrome.declarativeNetRequest ||
+      typeof chrome.declarativeNetRequest.getDynamicRules !== 'function' ||
+      typeof chrome.declarativeNetRequest.updateDynamicRules !== 'function'
+    ) {
+      return;
+    }
+    const existing = await chrome.declarativeNetRequest.getDynamicRules();
+    const removeRuleIds = existing
+      .map((r) => r.id)
+      .filter((id) => id >= WHITELIST_RULE_ID_BASE && id < WHITELIST_RULE_ID_BASE + 5000);
+
+    const uniqueHosts = Array.from(
+      new Set((Array.isArray(disabledHosts) ? disabledHosts : []).map(normalizeHost).filter(Boolean))
+    ).slice(0, 500);
+
+    const addRules = uniqueHosts.map((host, idx) => ({
+      id: WHITELIST_RULE_ID_BASE + idx,
+      priority: 100,
+      action: { type: 'allow' },
+      condition: {
+        initiatorDomains: [host],
+        resourceTypes: ['script', 'xmlhttprequest', 'sub_frame', 'image', 'media', 'ping', 'other']
+      }
+    }));
+
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds,
+      addRules
+    });
+  } catch (err) {
+    // Ignore if dynamic DNR API is unavailable
   }
 }
 
@@ -123,6 +181,14 @@ async function updateTabBadge(tabId, count) {
   }
 }
 
+async function syncAllProtectionState(cfg) {
+  const adblockEnabled = cfg.adblockEnabled !== false;
+  const universalAdblockEnabled = cfg.universalAdblockEnabled !== false;
+  const disabledHosts = Array.isArray(cfg.disabledHosts) ? cfg.disabledHosts : [];
+  await syncRulesets(adblockEnabled, universalAdblockEnabled);
+  await syncWhitelistDynamicRules(disabledHosts);
+}
+
 chrome.runtime.onInstalled.addListener(async () => {
   try {
     const existing = await chrome.storage.sync.get(Object.keys(DEFAULT_SETTINGS));
@@ -141,10 +207,9 @@ chrome.runtime.onInstalled.addListener(async () => {
       await chrome.storage.local.set({ blockedCount: 0 });
     }
 
-    const adblockEnabled = existing.adblockEnabled !== undefined ? existing.adblockEnabled : DEFAULT_SETTINGS.adblockEnabled;
-    const uiMode = existing.uiMode !== undefined ? existing.uiMode : DEFAULT_SETTINGS.uiMode;
-    await syncRuleset(Boolean(adblockEnabled));
-    await syncSidePanelBehavior(uiMode);
+    const merged = { ...DEFAULT_SETTINGS, ...existing };
+    await syncAllProtectionState(merged);
+    await syncSidePanelBehavior(merged.uiMode);
   } catch (err) {
     // Safe fallback
   }
@@ -152,12 +217,14 @@ chrome.runtime.onInstalled.addListener(async () => {
 
 chrome.runtime.onStartup.addListener(async () => {
   try {
-    const { adblockEnabled, uiMode } = await chrome.storage.sync.get({
+    const cfg = await chrome.storage.sync.get({
       adblockEnabled: true,
+      universalAdblockEnabled: true,
+      disabledHosts: [],
       uiMode: DEFAULT_SETTINGS.uiMode
     });
-    await syncRuleset(Boolean(adblockEnabled));
-    await syncSidePanelBehavior(uiMode);
+    await syncAllProtectionState(cfg);
+    await syncSidePanelBehavior(cfg.uiMode);
   } catch (err) {
     // Safe fallback
   }
@@ -165,8 +232,17 @@ chrome.runtime.onStartup.addListener(async () => {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'sync') return;
-  if (changes.adblockEnabled) {
-    syncRuleset(Boolean(changes.adblockEnabled.newValue));
+  if (changes.adblockEnabled || changes.universalAdblockEnabled || changes.disabledHosts) {
+    chrome.storage.sync.get(
+      {
+        adblockEnabled: true,
+        universalAdblockEnabled: true,
+        disabledHosts: []
+      },
+      (cfg) => {
+        syncAllProtectionState(cfg || DEFAULT_SETTINGS);
+      }
+    );
   }
   if (changes.uiMode) {
     syncSidePanelBehavior(changes.uiMode.newValue);
