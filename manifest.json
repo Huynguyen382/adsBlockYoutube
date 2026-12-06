@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Universal Ad Shield — Video, Manga & YouTube",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Chặn quảng cáo toàn diện trên YouTube, trang xem phim/video (VAST/Pre-roll/Popunder) và trang đọc truyện (Catfish/GIF/Anti-Adblock), kèm tăng tốc video 8x.",
   "permissions": [
     "storage",

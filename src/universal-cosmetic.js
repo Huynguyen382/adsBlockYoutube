@@ -154,7 +154,7 @@
     }
   }
 
-  function applyConfig(rawCfg) {
+  function applyConfig(rawCfg, skipScan) {
     const merged = Object.assign({}, DEFAULTS, rawCfg || {});
     const siteDisabled = isHostDisabled(currentHost, merged.disabledHosts);
     currentCfg = Object.assign({}, merged, { siteDisabled });
@@ -193,16 +193,35 @@
       // Ignore
     }
 
-    if (active && document.body) {
+    if (!skipScan && active && document.body) {
       scheduleScan();
     }
   }
+
+  // Apply cached config SYNCHRONOUSLY at document_start (0ms, BEFORE first paint!)
+  // so CSS cosmetic rules hide popups & banners immediately without waiting for async chrome.storage IPC.
+  (function applyInitialSyncConfig() {
+    let initial = DEFAULTS;
+    try {
+      const cachedRaw = window.localStorage && window.localStorage.getItem(CFG_KEY);
+      if (cachedRaw) {
+        const parsed = JSON.parse(cachedRaw);
+        if (parsed && typeof parsed === 'object') {
+          initial = Object.assign({}, DEFAULTS, parsed);
+          if (parsed.siteDisabled) {
+            initial.disabledHosts = [currentHost];
+          }
+        }
+      }
+    } catch (err) {}
+    applyConfig(initial, true);
+  })();
 
   function syncFromStorage() {
     try {
       chrome.storage.sync.get(DEFAULTS, (res) => {
         if (chrome.runtime.lastError) return;
-        applyConfig(res || DEFAULTS);
+        applyConfig(res || DEFAULTS, false);
       });
     } catch (err) {
       // Ignore
@@ -551,31 +570,172 @@
     }
   }
 
+  // Fast synchronous pre-paint inspection of newly added DOM nodes inside MutationObserver microtask!
+  // Hides floating gambling popups, catfish bars, ad iframes, and GIF banners BEFORE a single frame paints (0ms flash!).
+  function fastInspectAddedNode(node) {
+    if (!node || (node.nodeType !== undefined && node.nodeType !== 1)) return 0;
+    if (hiddenSet.has(node) || isProtectedStructuralElement(node)) return 0;
+
+    let blocked = 0;
+    const origin = window.location.origin;
+    const sig = `${node.id || ''} ${typeof node.className === 'string' ? node.className : ''}`;
+
+    // 1. Direct ad class/id match
+    if (currentCfg.cleanReadingMode && AD_ATTR_TOKEN_RE.test(sig)) {
+      if (markHidden(node)) {
+        collapseEmptyAdWrapper(node);
+        return 1;
+      }
+    }
+
+    // 2. Direct third-party ad iframe
+    if (node.tagName === 'IFRAME') {
+      const src = node.getAttribute('src') || '';
+      if (isLikelyAdBannerLink(src, origin) && markHidden(node)) {
+        collapseEmptyAdWrapper(node);
+        return 1;
+      }
+      return 0;
+    }
+
+    // 3. Inline-styled floating popup / catfish / wing banner (most JS-injected popups set inline position:fixed!)
+    const inlinePos = node.style && node.style.position;
+    if (currentCfg.cleanReadingMode && (inlinePos === 'fixed' || inlinePos === 'sticky')) {
+      const adLink = node.tagName === 'A' ? node : node.querySelector && node.querySelector('a[href]');
+      const href = adLink ? adLink.href || adLink.getAttribute('href') || '' : '';
+      const img = node.tagName === 'IMG' ? node : node.querySelector && node.querySelector('img');
+      const imgSrc = img ? img.getAttribute('src') || img.getAttribute('data-src') || img.src || '' : '';
+      const imgAlt = img ? img.getAttribute('alt') || '' : '';
+      const hasExternalOrAd = Boolean(href && (isLikelyAdBannerLink(href, origin) || isCrossOriginExternal(href, origin)));
+      const hasGifOrGambling = Boolean(img && (isGifSrc(imgSrc) || isGamblingMediaSignal(imgSrc, imgAlt)));
+      const hasOnClick = Boolean(node.getAttribute('onclick') || (img && img.getAttribute('onclick')));
+      const txtLen = (node.textContent || '').trim().length;
+
+      if ((hasExternalOrAd || hasGifOrGambling || hasOnClick) && txtLen <= 80) {
+        if (markHidden(node)) {
+          if (document.documentElement) document.documentElement.classList.add('uws-scroll-unlocked');
+          return 1;
+        }
+      }
+      if (currentCfg.hideAntiAdblock && txtLen > 15 && txtLen < 900 && isAntiAdblockText(node.textContent || '')) {
+        if (markHidden(node)) {
+          if (document.documentElement) document.documentElement.classList.add('uws-scroll-unlocked');
+          return 1;
+        }
+      }
+    }
+
+    // 4. Inspect direct ad links / gambling GIFs / ad iframes inside the newly inserted subtree synchronously
+    if (currentCfg.cleanReadingMode && typeof node.querySelectorAll === 'function') {
+      const anchors = node.tagName === 'A' ? [node] : Array.from(node.querySelectorAll('a[href]'));
+      for (let i = 0; i < anchors.length; i++) {
+        const a = anchors[i];
+        if (hiddenSet.has(a)) continue;
+        const href = a.href || a.getAttribute('href') || '';
+        if (!href || href.startsWith('#') || href.startsWith('javascript:')) continue;
+        const knownAd = isLikelyAdBannerLink(href, origin);
+        const crossOrigin = isCrossOriginExternal(href, origin);
+        if (!knownAd && !crossOrigin) continue;
+
+        const img = a.querySelector('img');
+        const targetBlank = (a.getAttribute('target') || '').toLowerCase() === '_blank';
+        const relStr = (a.getAttribute('rel') || '').toLowerCase();
+        const txtLen = (a.textContent || '').trim().length;
+
+        if (
+          (knownAd && (img || txtLen <= 40 || targetBlank)) ||
+          (crossOrigin && img && txtLen <= 28 && (targetBlank || /nofollow|sponsored|ugc/.test(relStr) || isAnimatedOrBannerMedia(img)))
+        ) {
+          if (markHidden(a)) {
+            collapseEmptyAdWrapper(a);
+            blocked++;
+          }
+        }
+      }
+
+      const imgs = node.tagName === 'IMG' ? [node] : Array.from(node.querySelectorAll('img'));
+      for (let i = 0; i < imgs.length; i++) {
+        const img = imgs[i];
+        if (hiddenSet.has(img)) continue;
+        const src = img.getAttribute('src') || img.getAttribute('data-src') || img.src || '';
+        const alt = img.getAttribute('alt') || img.getAttribute('title') || '';
+        const hasOnClick = Boolean(img.getAttribute('onclick') || ((img.parentElement || img.parentNode) && (img.parentElement || img.parentNode).getAttribute && (img.parentElement || img.parentNode).getAttribute('onclick')));
+        if (isGamblingMediaSignal(src, alt) || (isGifSrc(src) && hasOnClick)) {
+          if (markHidden(img)) {
+            collapseEmptyAdWrapper(img);
+            blocked++;
+          }
+        }
+      }
+
+      const iframes = node.querySelectorAll('iframe[src]');
+      for (let i = 0; i < iframes.length; i++) {
+        const frame = iframes[i];
+        if (hiddenSet.has(frame)) continue;
+        if (isLikelyAdBannerLink(frame.getAttribute('src') || '', origin) && markHidden(frame)) {
+          collapseEmptyAdWrapper(frame);
+          blocked++;
+        }
+      }
+    }
+
+    return blocked;
+  }
+
   let scanTimer = null;
   function scheduleScan() {
     if (scanTimer || !isActive()) return;
     scanTimer = setTimeout(() => {
       scanTimer = null;
       runHeuristicScan();
-    }, 220);
+    }, 100);
   }
 
-  function startObserver() {
+  // Start MutationObserver IMMEDIATELY at document_start (not waiting for DOMContentLoaded!)
+  // so injected floating popups & banners are hidden in the pre-paint microtask with ZERO visual flash!
+  let observerStarted = false;
+  function startEarlyObserver() {
+    if (observerStarted) return;
+    const rootTarget = document.documentElement || document;
+    if (!rootTarget || typeof MutationObserver !== 'function') return;
+    observerStarted = true;
+
+    new MutationObserver((records) => {
+      if (!isActive() || document.hidden) return;
+      let syncBlocked = 0;
+      let sawAddedElement = false;
+      if (Array.isArray(records)) {
+        for (let i = 0; i < records.length; i++) {
+          const added = records[i].addedNodes;
+          if (!added || added.length === 0) continue;
+          for (let j = 0; j < added.length; j++) {
+            const n = added[j];
+            if (n && (n.nodeType === 1 || (n.nodeType === undefined && n.tagName))) {
+              sawAddedElement = true;
+              syncBlocked += fastInspectAddedNode(n);
+            }
+          }
+        }
+      }
+      if (syncBlocked > 0) {
+        reportBlocked(syncBlocked);
+      }
+      if (sawAddedElement) {
+        scheduleScan();
+      }
+    }).observe(rootTarget, { childList: true, subtree: true });
+  }
+
+  function startPostDomScans() {
     runHeuristicScan();
-    [400, 1200, 2800, 5000].forEach((ms) => setTimeout(runHeuristicScan, ms));
-    window.addEventListener('load', () => setTimeout(runHeuristicScan, 150), { once: true });
-
-    const target = document.body || document.documentElement;
-    if (target && typeof MutationObserver === 'function') {
-      new MutationObserver(() => {
-        if (!document.hidden) scheduleScan();
-      }).observe(target, { childList: true, subtree: true });
-    }
+    [250, 900, 2200, 4500].forEach((ms) => setTimeout(runHeuristicScan, ms));
+    window.addEventListener('load', () => setTimeout(runHeuristicScan, 100), { once: true });
   }
 
+  startEarlyObserver();
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', startObserver, { once: true });
+    document.addEventListener('DOMContentLoaded', startPostDomScans, { once: true });
   } else {
-    startObserver();
+    startPostDomScans();
   }
 })();

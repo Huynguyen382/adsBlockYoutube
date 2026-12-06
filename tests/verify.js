@@ -1418,6 +1418,7 @@ async function testUniversalAdblockRuntime() {
       [clickOverlay, { display: 'block', visibility: 'visible', position: 'fixed', zIndex: '99999', opacity: '0', backgroundColor: 'rgba(0, 0, 0, 0)' }]
     ]);
 
+    let earlyObserverCb = null;
     const ctx = {
       console,
       URL,
@@ -1429,7 +1430,11 @@ async function testUniversalAdblockRuntime() {
       location: { hostname: 'truyen.example.com', origin: 'https://truyen.example.com', href: 'https://truyen.example.com/ch1' },
       localStorage: { setItem() {}, getItem: () => null },
       getComputedStyle: (el) => styleMap.get(el) || { display: 'block', visibility: 'visible', position: 'static', zIndex: '0', opacity: '1', backgroundColor: 'rgb(255,255,255)' },
-      MutationObserver: class { observe() {} disconnect() {} },
+      MutationObserver: class {
+        constructor(cb) { earlyObserverCb = cb; }
+        observe() {}
+        disconnect() {}
+      },
       addEventListener: winEvents.addEventListener.bind(winEvents),
       dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
       setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms || 0, 20)),
@@ -1471,6 +1476,23 @@ async function testUniversalAdblockRuntime() {
     assert.strictEqual(clickOverlay.classList.contains('uws-hidden-ad'), true, 'Transparent clickjack overlay must be hidden');
     assert.strictEqual(skipped, true, 'Video Skip Ad button must be clicked automatically');
     assert.ok(reported.length > 0, 'Blocked items must be reported to background stats');
+
+    // Zero-flash test: dynamically injected floating gambling popup MUST be hidden SYNCHRONOUSLY (0ms)
+    // inside MutationObserver microtask BEFORE any setTimeout / browser paint!
+    assert.strictEqual(typeof earlyObserverCb, 'function', 'Early MutationObserver must be registered immediately at document_start');
+    const dynamicPopup = createMockElement('div');
+    dynamicPopup.style.position = 'fixed';
+    const dynLink = createMockElement('a');
+    dynLink.href = 'https://brand-new-promo.xyz/join';
+    dynLink.setAttribute('href', 'https://brand-new-promo.xyz/join');
+    dynLink.setAttribute('target', '_blank');
+    const dynImg = createMockElement('img');
+    dynImg.setAttribute('src', 'https://cdn.static-img.test/popup.gif');
+    dynLink.appendChild(dynImg);
+    dynamicPopup.appendChild(dynLink);
+    doc.body.appendChild(dynamicPopup);
+    earlyObserverCb([{ addedNodes: [dynamicPopup] }]);
+    assert.strictEqual(dynamicPopup.classList.contains('uws-hidden-ad'), true, 'Floating popup must be hidden synchronously (0ms pre-paint) with zero flash');
 
     // Whitelisting current host MUST turn data-uws-adblock off immediately
     await syncStorage.set({ disabledHosts: ['truyen.example.com'] });
