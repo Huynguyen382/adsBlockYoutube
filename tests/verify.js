@@ -1891,6 +1891,138 @@ async function testSafariBgPlayRuntime() {
     assert.strictEqual(newWatchVideo.paused, false, 'Newly opened video must keep playing');
   }
 
+  // 6. Post-lock resume recovery (v2.2.3): user pauses, locks the screen for a while, unlocks and taps Play.
+  //    If iOS tore down the media pipeline and playback does not start, the script escalates:
+  //    re-seek + playVideo -> loadVideoById at the same second -> reload the watch page as last resort.
+  for (const scenario of ['stuck', 'healthy']) {
+    const userScriptCode = fs.readFileSync(path.join(ROOT, 'safari/youtube-premium-shield.user.js'), 'utf8');
+    const doc = createMockDocument();
+    doc.head = createMockElement('head');
+    doc.documentElement.appendChild(doc.head);
+    let realHidden = false;
+    const docProto = {};
+    Object.defineProperty(docProto, 'hidden', { configurable: true, get: () => realHidden });
+    Object.defineProperty(docProto, 'visibilityState', { configurable: true, get: () => (realHidden ? 'hidden' : 'visible') });
+    function MockDocument() {}
+    MockDocument.prototype = docProto;
+
+    const playerContainer = createMockElement('div', 'player-container-id');
+    const moviePlayer = createMockElement('div', 'movie_player');
+    const apiCalls = [];
+    moviePlayer.seekTo = (t) => { apiCalls.push(['seekTo', t]); };
+    moviePlayer.playVideo = () => { apiCalls.push(['playVideo']); };
+    moviePlayer.loadVideoById = (id, t) => { apiCalls.push(['loadVideoById', id, t]); };
+    const video = createMockElement('video');
+    video.className = 'video-stream';
+    video.paused = true;
+    video.ended = false;
+    video.isConnected = true;
+    video.readyState = 1;
+    video.currentTime = 125;
+    video.webkitPresentationMode = 'inline';
+    video.play = () => {
+      if (scenario === 'healthy') {
+        video.paused = false;
+        video.readyState = 4;
+      }
+      return Promise.resolve();
+    };
+    const playBtn = createMockElement('button');
+    playBtn.className = 'icon-button player-control-play-pause-icon';
+    playBtn.setAttribute('aria-label', 'Phát video');
+    moviePlayer.appendChild(video);
+    moviePlayer.appendChild(playBtn);
+    playerContainer.appendChild(moviePlayer);
+    doc.body.appendChild(playerContainer);
+
+    const timerQueue = [];
+    const flushTimers = () => {
+      const batch = timerQueue.splice(0, timerQueue.length);
+      batch.forEach((fn) => { try { fn(); } catch (e) {} });
+    };
+    let replacedUrl = null;
+    const winEvents = createEventTarget();
+    const ctx = {
+      console,
+      Date,
+      URL,
+      CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
+      Document: MockDocument,
+      WeakSet,
+      WeakMap,
+      Map,
+      Set,
+      Promise,
+      document: doc,
+      innerWidth: 390,
+      innerHeight: 844,
+      scrollY: 0,
+      history: { length: 1, pushState() {}, replaceState() {}, back() {} },
+      location: {
+        href: 'https://m.youtube.com/watch?v=abc123',
+        pathname: '/watch',
+        assign() {},
+        replace(u) { replacedUrl = u; }
+      },
+      navigator: {
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+        vendor: 'Apple Computer, Inc.'
+      },
+      getComputedStyle: () => ({ color: 'rgb(241, 241, 241)', backgroundColor: 'rgb(15, 15, 15)' }),
+      matchMedia: () => ({ matches: true, addEventListener() {} }),
+      MutationObserver: class { observe() {} disconnect() {} },
+      addEventListener: winEvents.addEventListener.bind(winEvents),
+      dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
+      setTimeout: (fn) => { timerQueue.push(fn); return timerQueue.length; },
+      clearTimeout: () => {},
+      setInterval: () => 0,
+      clearInterval: () => {},
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      localStorage: { getItem: () => null, setItem() {} },
+      fetch: async () => ({ ok: false })
+    };
+    ctx.window = ctx;
+    vm.runInNewContext(userScriptCode, ctx);
+    timerQueue.length = 0; // drop boot-time timers
+
+    // a) Tapping Play WITHOUT a prior lock must not trigger any recovery
+    winEvents.dispatchEvent({ type: 'click', target: playBtn });
+    flushTimers(); flushTimers(); flushTimers();
+    assert.strictEqual(apiCalls.length, 0, 'No recovery may run without a preceding paused screen lock');
+
+    // b) Paused video -> lock screen for 10 minutes -> unlock
+    const origNow = Date.now;
+    let offset = 0;
+    Date.now = () => origNow() + offset;
+    try {
+      realHidden = true;
+      doc.dispatchEvent({ type: 'visibilitychange' });
+      offset = 10 * 60 * 1000;
+      realHidden = false;
+      doc.dispatchEvent({ type: 'visibilitychange' });
+
+      // c) User taps Play
+      winEvents.dispatchEvent({ type: 'click', target: playBtn });
+      video.play();
+      if (scenario === 'healthy') video.currentTime += 1.2; // playback really advances
+      flushTimers(); // 1.2s verification
+      if (scenario === 'healthy') {
+        assert.strictEqual(apiCalls.length, 0, 'Healthy resume after unlock must not be disturbed');
+        flushTimers(); flushTimers();
+        assert.strictEqual(replacedUrl, null);
+        continue;
+      }
+      assert.ok(apiCalls.some((c) => c[0] === 'seekTo' && c[1] === 125), 'Step 1 must re-seek to the paused second');
+      assert.ok(apiCalls.some((c) => c[0] === 'playVideo'), 'Step 1 must ask the YouTube player to play');
+      flushTimers(); // 1.6s
+      assert.ok(apiCalls.some((c) => c[0] === 'loadVideoById' && c[1] === 'abc123' && c[2] === 125), 'Step 2 must reload the same video at the same second');
+      flushTimers(); // 3s
+      assert.strictEqual(replacedUrl, '/watch?v=abc123&t=125s', 'Last resort must reload the watch page at the exact second');
+    } finally {
+      Date.now = origNow;
+    }
+  }
+
   console.log('[PASS] Runtime integration test: safari-bg-play.js');
 }
 

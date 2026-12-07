@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.2.2
+// @version      2.2.3
 // @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x, PiP & Hẹn giờ ngủ (15/30/60 phút hoặc tự nhập) ngay dưới video, vuốt video xuống hoặc bấm logo Premium để thu nhỏ PiP và về Trang chủ, phát tắt màn hình Safari và báo cập nhật tức thì từ GitHub.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '2.2.2';
+  const SCRIPT_VERSION = '2.2.3';
   const SLEEP_STORAGE_KEY = '__ytp_safari_sleep_end_v1';
   const UPDATE_COMMITS_API_URL =
     'https://api.github.com/repos/Huynguyen382/adsBlockYoutube/commits/feat/safari-background-play';
@@ -1288,6 +1288,11 @@
       const hiddenNow = getRealHidden();
       const v = getActiveVideo();
 
+      if (hiddenNow || evt.type === 'pagehide' || evt.type === 'freeze') {
+        noteHiddenForResumeRecovery(v);
+      } else if (WAKE_EVENT_TYPES.has(evt.type)) {
+        noteVisibleForResumeRecovery();
+      }
       // Waking up (screen unlocked): recover state and ALWAYS let the event reach YouTube untouched.
       // Swallowing the "visible" event used to leave YouTube frozen in background mode (paused frame, no taps).
       if (!hiddenNow && WAKE_EVENT_TYPES.has(evt.type)) {
@@ -1324,6 +1329,150 @@
       addInternalListener(window, t, onBgEvent, true);
       addInternalListener(document, t, onBgEvent, true);
     });
+
+    // =========================================================
+    // Post-lock resume recovery
+    // After a PAUSED video sits behind the lock screen for a while, iOS WebKit may tear down the media
+    // pipeline (ManagedMediaSource buffers evicted, decoder/audio session released). YouTube still shows
+    // the paused frame, but tapping Play does nothing or plays/pauses instantly. When the user asks to
+    // play after such a lock, we verify playback really starts and escalate step by step until it does.
+    // =========================================================
+    const RESUME_RECOVERY_MIN_AWAY_MS = 15000;
+    const RESUME_RECOVERY_ARM_MS = 6 * 60 * 60 * 1000;
+    let hiddenSinceAt = 0;
+    let pausedWhenHidden = false;
+    let resumeRecoveryArmedUntil = 0;
+    let resumeRecoveryRunning = false;
+    let lastPlayerTapAt = 0;
+
+    function noteHiddenForResumeRecovery(v) {
+      if (hiddenSinceAt) return;
+      hiddenSinceAt = Date.now();
+      pausedWhenHidden = Boolean(v && v.paused && !v.ended && !isInPipMode(v));
+    }
+
+    function noteVisibleForResumeRecovery() {
+      if (!hiddenSinceAt) return;
+      const away = Date.now() - hiddenSinceAt;
+      hiddenSinceAt = 0;
+      if (pausedWhenHidden && away >= RESUME_RECOVERY_MIN_AWAY_MS) {
+        resumeRecoveryArmedUntil = Date.now() + RESUME_RECOVERY_ARM_MS;
+      }
+      pausedWhenHidden = false;
+    }
+
+    function isResumeRecoveryArmed() {
+      return resumeRecoveryArmedUntil > Date.now() && /^\/(?:watch|shorts)/.test(window.location.pathname || '');
+    }
+
+    function isPlaybackHealthy(v, startTime) {
+      return Boolean(
+        v && !v.paused && !v.ended && (v.readyState || 0) >= 2 && (Number(v.currentTime) || 0) > startTime + 0.15
+      );
+    }
+
+    function getMoviePlayerApi() {
+      return document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+    }
+
+    function scheduleResumeRecovery(v) {
+      if (!v || resumeRecoveryRunning || !isResumeRecoveryArmed()) return;
+      resumeRecoveryRunning = true;
+      const requestedAt = Date.now();
+      const startTime = Number(v.currentTime) || 0;
+      const videoId = getWatchVideoId();
+
+      const finish = (healthy) => {
+        resumeRecoveryRunning = false;
+        if (healthy) resumeRecoveryArmedUntil = 0;
+      };
+      // The user tapped again (e.g. pressed Pause on purpose) -> stop helping immediately
+      const userChangedMind = () => lastPlayerTapAt - requestedAt > 400 || v !== getActiveVideo();
+
+      setTimeout(() => {
+        if (isPlaybackHealthy(v, startTime)) return finish(true);
+        if (userChangedMind()) return finish(false);
+        // Step 1: re-activate the audio session, re-seek (forces YouTube to refetch evicted buffers) and play
+        shouldBePlaying = true;
+        lastPauseControlTapTime = 0;
+        ensurePlaybackAudioSession();
+        const mp = getMoviePlayerApi();
+        try {
+          if (mp && typeof mp.seekTo === 'function') mp.seekTo(startTime, true);
+        } catch (e) {}
+        try {
+          if (mp && typeof mp.playVideo === 'function') mp.playVideo();
+        } catch (e) {}
+        try {
+          const p = v.play();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch (e) {}
+
+        setTimeout(() => {
+          if (isPlaybackHealthy(v, startTime)) return finish(true);
+          if (userChangedMind()) return finish(false);
+          // Step 2: ask YouTube's player to reload the same video at the same second
+          const mp2 = getMoviePlayerApi();
+          let reloaded = false;
+          try {
+            if (mp2 && videoId && typeof mp2.loadVideoById === 'function') {
+              mp2.loadVideoById(videoId, Math.floor(startTime));
+              reloaded = true;
+            }
+          } catch (e) {}
+
+          setTimeout(() => {
+            const cur = getActiveVideo() || v;
+            if (isPlaybackHealthy(cur, reloaded ? 0 : startTime) || (cur && !cur.paused && (cur.readyState || 0) >= 2)) {
+              return finish(true);
+            }
+            if (userChangedMind()) return finish(false);
+            // Step 3 (last resort): reload the watch page at the exact second
+            finish(false);
+            resumeRecoveryArmedUntil = 0;
+            if (videoId) {
+              const t = Math.floor(startTime);
+              const url = `/watch?v=${encodeURIComponent(videoId)}${t > 1 ? `&t=${t}s` : ''}`;
+              try {
+                if (typeof window.location.replace === 'function') window.location.replace(url);
+                else window.location.assign(url);
+              } catch (e) {}
+            }
+          }, 3000);
+        }, 1600);
+      }, 1200);
+    }
+
+    // Detect the user's intent to resume: tapping the Play control, or YouTube calling play() on the video
+    ['touchend', 'click'].forEach((t) => {
+      addInternalListener(
+        window,
+        t,
+        (evt) => {
+          const target = evt && evt.target;
+          if (!target || typeof target.closest !== 'function') return;
+          if (!target.closest('#player-container-id, #player, #movie_player, .html5-video-player, .player-controls-content')) return;
+          lastPlayerTapAt = Date.now();
+          if (!isResumeRecoveryArmed() || resumeRecoveryRunning) return;
+          const v = getActiveVideo();
+          if (v && v.paused && !v.ended && isLikelyPauseControl(target)) {
+            scheduleResumeRecovery(v);
+          }
+        },
+        true
+      );
+    });
+    addInternalListener(
+      document,
+      'play',
+      (evt) => {
+        const target = evt && evt.target;
+        if (!target || target.tagName !== 'VIDEO' || !isResumeRecoveryArmed()) return;
+        if (target !== getActiveVideo()) return;
+        scheduleResumeRecovery(target);
+      },
+      true
+    );
 
     function handlePresentationModeChange(video, evt) {
       if (!video || video.tagName !== 'VIDEO') return;
