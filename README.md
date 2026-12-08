@@ -1,4 +1,4 @@
-# Universal Ad Shield — Video, Manga & YouTube (`v2.2.0`)
+# Universal Ad Shield — Video, Manga & YouTube (`v2.3.0`)
 
 Tiện ích mở rộng Chrome / Edge / Cốc Cốc / Brave (Manifest V3) phát triển từ nhánh `main` trên nhánh **`feat/universal-adblock`**, cung cấp khả năng **chặn quảng cáo toàn diện trên YouTube, mọi trang xem phim / anime / video và mọi trang đọc truyện tranh / truyện chữ**, đồng thời bổ sung **thanh tua video toàn diện cho web xem phim (`0.25x–8x`, tua nhanh `±10s`/`±30s`, bỏ qua Intro `+85s`)** và giữ nguyên toàn bộ tính năng YouTube Premium Shield.
 
@@ -34,9 +34,14 @@ Tiện ích mở rộng Chrome / Edge / Cốc Cốc / Brave (Manifest V3) phát 
   - `\`: Đổi nhanh giữa `1x` và tốc độ tùy chỉnh gần nhất.
   - `J` / `L` (hoặc `Shift + ←` / `Shift + →`): Tua lùi / tua tới `10s`.
   - `Shift + >`: Bỏ qua Intro `+85s`.
-- **Đồng bộ trực tiếp với Popup & Sidebar:** Có thể tua nhanh (`-30s`, `-10s`, `+10s`, `+85s Intro`), chỉnh tốc độ và bật/tắt thanh tua nổi ngay trong tab **Tốc độ & Tua**.
+- **Đồng bộ trực tiếp với Popup & Sidebar:** Có thể tua nhanh (`-30s`, `-10s`, `+10s`, `+85s Intro`), chỉnh tốc độ và bật/tắt thanh tua nổi ngay trong tab **Tốc độ & Âm thanh**.
 
-### 3. Chặn quảng cáo YouTube kiểu Brave, Tốc độ 8x & Logo Premium (Từ `main`)
+### 3. Tăng cường âm thanh `100% – 360%` cho YouTube & mọi web xem phim (Mới — `v2.3.0`)
+- Mặc định **100%** (âm thanh gốc, không can thiệp). Kéo thanh **Tăng cường âm thanh** trong Popup/Sidebar (bước `10%`) hoặc chọn nhanh `150 / 200 / 250 / 300 / 360%`; trên web phim còn kéo trực tiếp trong bảng `⚡` của thanh tua nổi.
+- Dùng Web Audio (`GainNode` + bộ giới hạn mềm chống rè), chạy cả trong `<iframe>` trình phát nhúng, áp dụng cho tab đang xem và tự giữ khi chuyển tập/video.
+- An toàn: video phát từ tên miền khác không có CORS sẽ **không bị đụng tới** (tránh mất tiếng); nếu trình duyệt chưa cho phát âm thanh, mức tăng sẽ áp dụng ngay khi bạn bấm vào trang.
+
+### 4. Chặn quảng cáo YouTube kiểu Brave, Tốc độ 8x & Logo Premium (Từ `main`)
 - **Chặn quảng cáo YouTube không khựng:** 20 quy tắc DNR riêng (`rules/youtube_ads.json`) + lọc trực tiếp `adPlacements` / `playerAds` / `adSlots` khỏi `ytInitialPlayerResponse`, `JSON.parse`, `fetch` và `XHR`.
 - **Tốc độ phát `0.25x – 8.0x`:** Thanh kéo đơn trong menu ⚙ của YouTube + đồng bộ Popup/Sidebar + phím tắt `[`, `]`, `\`.
 - **Tùy chỉnh Logo YouTube `Premium`:** Đổi chữ, màu biểu tượng Play, ẩn mã quốc gia (`VN`/`US`).

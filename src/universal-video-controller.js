@@ -416,6 +416,41 @@
     popover.appendChild(chipGrid);
     popover.appendChild(seekRow);
 
+    // Audio boost 100% – 360% (provided by src/audio-boost.js in the same isolated world)
+    const boostApi = window.__uwsAudioBoost;
+    if (boostApi) {
+      const boostHead = document.createElement('div');
+      boostHead.className = 'uws-pop-head uws-pop-boost-head';
+      const boostTitle = document.createElement('span');
+      boostTitle.className = 'uws-pop-title';
+      boostTitle.textContent = '🔊 Tăng âm lượng';
+      const boostReadout = document.createElement('span');
+      boostReadout.id = 'uws-pop-boost-readout';
+      boostReadout.className = 'uws-pop-readout';
+      boostReadout.textContent = `${boostApi.get()}%`;
+      boostHead.appendChild(boostTitle);
+      boostHead.appendChild(boostReadout);
+
+      const boostSlider = document.createElement('input');
+      boostSlider.id = 'uws-pop-boost-slider';
+      boostSlider.type = 'range';
+      boostSlider.min = String(boostApi.min);
+      boostSlider.max = String(boostApi.max);
+      boostSlider.step = String(boostApi.step);
+      boostSlider.value = String(boostApi.get());
+      boostSlider.className = 'uws-pop-slider uws-pop-boost-slider';
+      boostSlider.addEventListener('input', () => {
+        boostApi.set(Number(boostSlider.value), { showOsd: false });
+        boostReadout.textContent = `${boostApi.get()}%`;
+      });
+      boostSlider.addEventListener('change', () => {
+        boostApi.set(Number(boostSlider.value), { showOsd: true });
+      });
+
+      popover.appendChild(boostHead);
+      popover.appendChild(boostSlider);
+    }
+
     speedBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -481,6 +516,15 @@
   }
 
   // Close popover when clicking outside HUD
+  window.addEventListener('uws-boost-change', (evt) => {
+    const pct = evt && evt.detail && evt.detail.percent;
+    if (typeof pct !== 'number') return;
+    const readout = document.getElementById('uws-pop-boost-readout');
+    if (readout) readout.textContent = `${pct}%`;
+    const s = document.getElementById('uws-pop-boost-slider');
+    if (s && Number(s.value) !== pct) s.value = String(pct);
+  });
+
   document.addEventListener(
     'click',
     (evt) => {

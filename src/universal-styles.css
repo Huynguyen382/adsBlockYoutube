@@ -302,6 +302,15 @@ html[data-uws-adblock="on"][data-uws-anti-adblock="on"].uws-scroll-unlocked body
   cursor: pointer;
 }
 
+.uws-pop-boost-head {
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.uws-pop-boost-slider {
+  accent-color: #F59E0B;
+}
+
 .uws-pop-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

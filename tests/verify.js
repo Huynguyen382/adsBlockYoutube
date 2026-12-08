@@ -16,6 +16,7 @@ function runSyntaxChecks() {
     'src/universal-page-shield.js',
     'src/universal-cosmetic.js',
     'src/universal-video-controller.js',
+    'src/audio-boost.js',
     'popup/popup.js',
     'scripts/generate-icons.js',
     'scripts/build-package.js'
@@ -1652,6 +1653,126 @@ function testUniversalVideoControllerRuntime() {
   console.log('[PASS] Runtime integration test: universal-video-controller.js');
 }
 
+async function testAudioBoostRuntime() {
+  const { clampBoost, isBoostableSource, BOOST_MAX } = require(path.join(ROOT, 'src/audio-boost.js'));
+  assert.strictEqual(BOOST_MAX, 360);
+  assert.strictEqual(clampBoost(50), 100);
+  assert.strictEqual(clampBoost(500), 360);
+  assert.strictEqual(clampBoost(254), 250);
+  assert.strictEqual(clampBoost('abc'), 100);
+  assert.strictEqual(isBoostableSource('blob:https://www.youtube.com/abc', 'https://www.youtube.com'), true);
+  assert.strictEqual(isBoostableSource('https://phim.test/video.mp4', 'https://phim.test'), true);
+  assert.strictEqual(isBoostableSource('https://cdn.other.test/v.mp4', 'https://phim.test'), false);
+  assert.strictEqual(isBoostableSource('https://cdn.other.test/v.mp4', 'https://phim.test', 'anonymous'), true);
+
+  function buildHarness({ resumeWorks }) {
+    const doc = createMockDocument();
+    const video = createMockElement('video');
+    video.src = 'blob:https://www.youtube.com/stream-1';
+    video.currentSrc = video.src;
+    video.paused = false;
+    video.readyState = 4;
+    video.volume = 1;
+    doc.body.appendChild(video);
+
+    const log = { contexts: 0, sources: [] };
+    let allowResume = resumeWorks;
+    class MockParam {
+      constructor(v) { this.value = v; }
+      setTargetAtTime(v) { this.value = v; }
+      cancelScheduledValues() {}
+    }
+    const node = (extra) => Object.assign({ connected: [], connect(n) { this.connected.push(n); } }, extra);
+    class MockAudioContext {
+      constructor() { log.contexts++; this.state = 'suspended'; this.currentTime = 0; this.destination = node({ id: 'dest' }); }
+      resume() { if (allowResume) this.state = 'running'; return Promise.resolve(); }
+      createMediaElementSource(el) { const n = node({ el }); log.sources.push(n); return n; }
+      createGain() { return node({ gain: new MockParam(1) }); }
+      createAnalyser() { return node({ fftSize: 2048, getFloatTimeDomainData(buf) { buf.fill(0.25); } }); }
+      createDynamicsCompressor() {
+        return node({ threshold: new MockParam(0), knee: new MockParam(0), ratio: new MockParam(1), attack: new MockParam(0), release: new MockParam(0) });
+      }
+    }
+    const onMessageListeners = [];
+    const ctx = {
+      console,
+      URL,
+      WeakMap,
+      WeakSet,
+      Promise,
+      Float32Array,
+      CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
+      document: doc,
+      location: { origin: 'https://www.youtube.com', href: 'https://www.youtube.com/watch?v=x' },
+      AudioContext: MockAudioContext,
+      addEventListener() {},
+      dispatchEvent() {},
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      chrome: { runtime: { lastError: null, onMessage: { addListener: (fn) => onMessageListeners.push(fn) } } }
+    };
+    ctx.window = ctx;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'src/audio-boost.js'), 'utf8'), ctx);
+    const send = (msg) => new Promise((resolve) => {
+      let async = false;
+      onMessageListeners.forEach((fn) => { if (fn(msg, {}, resolve)) async = true; });
+      if (!async) setTimeout(() => resolve(undefined), 5);
+    });
+    return { doc, video, log, send, ctx, enableResume: () => { allowResume = true; } };
+  }
+
+  // 1. Default 100%: native audio path untouched
+  {
+    const h = buildHarness({ resumeWorks: true });
+    const info = await h.send({ type: 'GET_BOOST' });
+    assert.strictEqual(info.percent, 100);
+    const res100 = await h.send({ type: 'SET_BOOST', percent: 100 });
+    assert.strictEqual(res100.status, 'native');
+    assert.strictEqual(h.log.sources.length, 0, 'At 100% no MediaElementSource may be created');
+
+    // 2. Boost to 250% -> gain 2.5; 500% clamps to 360% (3.6); back to 100% -> gain 1.0
+    const res250 = await h.send({ type: 'SET_BOOST', percent: 250 });
+    assert.strictEqual(res250.status, 'ok');
+    assert.strictEqual(res250.percent, 250);
+    assert.strictEqual(h.log.sources.length, 1);
+    const gainNode = h.log.sources[0].connected[0];
+    assert.strictEqual(gainNode.gain.value, 2.5, '250% must set gain 2.5');
+    const resMax = await h.send({ type: 'SET_BOOST', percent: 500 });
+    assert.strictEqual(resMax.percent, 360);
+    assert.strictEqual(gainNode.gain.value, 3.6, 'Boost must be clamped to 360% (gain 3.6)');
+    await h.send({ type: 'SET_BOOST', percent: 100 });
+    assert.strictEqual(gainNode.gain.value, 1, 'Reset must return gain to 1.0');
+    assert.strictEqual(h.log.sources.length, 1, 'MediaElementSource must be created once per video');
+    assert.ok(h.doc.getElementById('uws-boost-osd'), 'Boost OSD badge must be shown');
+    assert.strictEqual(h.ctx.__uwsAudioBoost.get(), 100);
+  }
+
+  // 3. Cross-origin progressive video without CORS is never routed (would become silent)
+  {
+    const h = buildHarness({ resumeWorks: true });
+    h.video.src = 'https://cdn.other-host.test/movie.mp4';
+    h.video.currentSrc = h.video.src;
+    const res = await h.send({ type: 'SET_BOOST', percent: 300 });
+    assert.strictEqual(res.status, 'unsupported');
+    assert.strictEqual(h.log.sources.length, 0, 'Cross-origin media must not get a MediaElementSource');
+  }
+
+  // 4. AudioContext blocked by autoplay policy -> video NOT routed (keeps sound), applied on next user gesture
+  {
+    const h = buildHarness({ resumeWorks: false });
+    const res = await h.send({ type: 'SET_BOOST', percent: 200 });
+    assert.strictEqual(res.status, 'needs-gesture');
+    assert.strictEqual(h.log.sources.length, 0, 'Video must keep native audio while AudioContext cannot start');
+    h.enableResume();
+    h.doc.dispatchEvent({ type: 'pointerdown' });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(h.log.sources.length, 1, 'Boost must apply on the next user gesture');
+    assert.strictEqual(h.log.sources[0].connected[0].gain.value, 2);
+  }
+
+  console.log('[PASS] Runtime integration test: audio-boost.js');
+}
+
 async function main() {
   runSyntaxChecks();
   runManifestAndDnrChecks();
@@ -1661,6 +1782,7 @@ async function main() {
   await testPageAdblockRuntime();
   await testUniversalAdblockRuntime();
   testUniversalVideoControllerRuntime();
+  await testAudioBoostRuntime();
   testLogoReplacerRuntime();
   testSpeedControllerRuntime();
   await testBackgroundRuntime();

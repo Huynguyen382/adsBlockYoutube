@@ -39,7 +39,7 @@
 
     <nav class="tab-bar" role="tablist" aria-label="Mục cài đặt">
       <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="adblock">Chặn quảng cáo</button>
-      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="speed">Tốc độ &amp; Tua</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="speed">Tốc độ &amp; Âm thanh</button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="logo">Logo &amp; Giao diện</button>
     </nav>
 
@@ -236,6 +236,45 @@
         </div>
 
         <div class="surface-card">
+          <div class="section-head">
+            <div class="setting-copy">
+              <span class="section-title">Tăng cường âm thanh</span>
+              <span class="setting-desc">Mặc định 100%. Kéo để nghe to hơn, tối đa 360% (áp dụng cho tab đang xem).</span>
+            </div>
+            <div class="speed-actions">
+              <span class="speed-readout boost-readout" id="boostBadge">100%</span>
+              <button type="button" id="resetBoostBtn" class="text-btn">Về 100%</button>
+            </div>
+          </div>
+
+          <div class="slider-field">
+            <div class="progress-slider is-boost" id="boostProgressSlider">
+              <div class="progress-slider-track">
+                <div class="progress-slider-fill" id="boostProgressFill"></div>
+              </div>
+              <span class="progress-slider-thumb" id="boostProgressThumb" aria-hidden="true"></span>
+              <input type="range" id="boostSlider" min="100" max="360" step="10" value="100" class="progress-slider-input" aria-label="Thanh kéo tăng cường âm thanh" />
+            </div>
+            <div class="slider-scale">
+              <span>100%</span>
+              <span>180%</span>
+              <span>270%</span>
+              <span>360%</span>
+            </div>
+          </div>
+
+          <div class="boost-grid" id="boostPresets">
+            <button type="button" class="preset-btn" data-boost="100">100%</button>
+            <button type="button" class="preset-btn" data-boost="150">150%</button>
+            <button type="button" class="preset-btn" data-boost="200">200%</button>
+            <button type="button" class="preset-btn" data-boost="250">250%</button>
+            <button type="button" class="preset-btn" data-boost="300">300%</button>
+            <button type="button" class="preset-btn" data-boost="360">360%</button>
+          </div>
+          <span class="setting-desc" id="boostNote">Mức trên 200% có thể gây rè — nên giảm âm lượng tai nghe trước khi tăng.</span>
+        </div>
+
+        <div class="surface-card">
           <div class="setting-row">
             <div class="setting-copy">
               <span class="setting-name">Hiện thanh tua nổi trên trình phát phim</span>
@@ -348,7 +387,7 @@
 
     <footer class="app-footer">
       <button type="button" id="resetDefaultsBtn" class="secondary-btn">Khôi phục mặc định</button>
-      <span class="version">Phiên bản 2.2.0</span>
+      <span class="version">Phiên bản 2.3.0</span>
     </footer>
   </div>
 

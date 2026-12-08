@@ -724,6 +724,36 @@ body.is-sidebar {
   color: var(--on-accent-ink);
 }
 
+.boost-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.boost-readout {
+  min-width: 64px;
+  text-align: center;
+}
+
+.progress-slider.is-boost .progress-slider-fill,
+.progress-slider.is-boost .progress-slider-thumb {
+  background: #D97706;
+}
+
+.progress-slider.is-boost .progress-slider-fill {
+  transform: scaleX(0);
+}
+
+.progress-slider.is-boost .progress-slider-thumb {
+  left: 0%;
+}
+
+.boost-grid .preset-btn.is-active {
+  background: #D97706;
+  border-color: #D97706;
+  color: #FFFFFF;
+}
+
 .shortcut-box {
   display: flex;
   flex-direction: column;

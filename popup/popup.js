@@ -78,6 +78,14 @@
     speedSlider: document.getElementById('speedSlider'),
     speedPresets: document.getElementById('speedPresets'),
     quickSeekBtns: document.getElementById('quickSeekBtns'),
+    boostBadge: document.getElementById('boostBadge'),
+    resetBoostBtn: document.getElementById('resetBoostBtn'),
+    boostProgressSlider: document.getElementById('boostProgressSlider'),
+    boostProgressFill: document.getElementById('boostProgressFill'),
+    boostProgressThumb: document.getElementById('boostProgressThumb'),
+    boostSlider: document.getElementById('boostSlider'),
+    boostPresets: document.getElementById('boostPresets'),
+    boostNote: document.getElementById('boostNote'),
     universalVideoControls: document.getElementById('universalVideoControls'),
     rememberSpeed: document.getElementById('rememberSpeed'),
     logoEnabled: document.getElementById('logoEnabled'),
@@ -208,6 +216,63 @@
       if (!tab || typeof tab.id !== 'number') return;
       chrome.tabs.sendMessage(tab.id, { type: 'SEEK_VIDEO', delta, label }, () => {
         void chrome.runtime.lastError;
+      });
+    });
+  }
+
+  function clampBoost(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return 100;
+    return Math.min(360, Math.max(100, Math.round(n / 10) * 10));
+  }
+
+  const BOOST_DEFAULT_NOTE = 'Mức trên 200% có thể gây rè — nên giảm âm lượng tai nghe trước khi tăng.';
+
+  function updateBoostUI(percent, status) {
+    if (!els.boostSlider) return;
+    const clean = clampBoost(percent);
+    const ratio = (clean - 100) / (360 - 100);
+    els.boostBadge.textContent = `${clean}%`;
+    els.boostSlider.value = String(clean);
+    if (els.boostProgressFill) els.boostProgressFill.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    if (els.boostProgressThumb) els.boostProgressThumb.style.left = `${(ratio * 100).toFixed(2)}%`;
+    els.boostPresets.querySelectorAll('.preset-btn').forEach((btn) => {
+      btn.classList.toggle('is-active', Number(btn.dataset.boost) === clean);
+    });
+    if (els.boostNote && status) {
+      if (status === 'unsupported') {
+        els.boostNote.textContent = 'Video trên trang này phát từ tên miền khác nên trình duyệt không cho tăng âm.';
+      } else if (status === 'no-video') {
+        els.boostNote.textContent = 'Chưa tìm thấy video đang phát trên tab này.';
+      } else if (status === 'needs-gesture') {
+        els.boostNote.textContent = 'Bấm vào trang video một lần (ví dụ bấm Phát) để trình duyệt cho phép tăng âm.';
+      } else {
+        els.boostNote.textContent = BOOST_DEFAULT_NOTE;
+      }
+    }
+  }
+
+  function sendBoostToActiveTab(percent) {
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      const tab = tabs && tabs[0];
+      if (!tab || typeof tab.id !== 'number') return;
+      chrome.tabs.sendMessage(tab.id, { type: 'SET_BOOST', percent }, (res) => {
+        if (chrome.runtime.lastError || !res) {
+          updateBoostUI(percent, 'no-video');
+          return;
+        }
+        updateBoostUI(res.percent, res.status);
+      });
+    });
+  }
+
+  function syncLiveTabBoost() {
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      const tab = tabs && tabs[0];
+      if (!tab || typeof tab.id !== 'number') return;
+      chrome.tabs.sendMessage(tab.id, { type: 'GET_BOOST' }, (res) => {
+        if (chrome.runtime.lastError || !res || typeof res.percent !== 'number') return;
+        updateBoostUI(res.percent);
       });
     });
   }
@@ -470,6 +535,30 @@
         const delta = Number(btn.dataset.delta);
         if (!Number.isFinite(delta)) return;
         sendSeekToActiveTab(delta, btn.dataset.label || undefined);
+      });
+    }
+
+    if (els.boostSlider) {
+      updateBoostUI(100);
+      syncLiveTabBoost();
+      els.boostSlider.addEventListener('pointerdown', () => els.boostProgressSlider?.classList.add('is-dragging'));
+      window.addEventListener('pointerup', () => els.boostProgressSlider?.classList.remove('is-dragging'));
+      els.boostSlider.addEventListener('focus', () => els.boostProgressSlider?.classList.add('is-focused'));
+      els.boostSlider.addEventListener('blur', () => els.boostProgressSlider?.classList.remove('is-focused'));
+      els.boostSlider.addEventListener('input', () => {
+        updateBoostUI(els.boostSlider.value);
+        sendBoostToActiveTab(clampBoost(els.boostSlider.value));
+      });
+      els.boostPresets.addEventListener('click', (e) => {
+        const btn = e.target.closest('.preset-btn');
+        if (!btn) return;
+        const pct = clampBoost(btn.dataset.boost);
+        updateBoostUI(pct);
+        sendBoostToActiveTab(pct);
+      });
+      els.resetBoostBtn.addEventListener('click', () => {
+        updateBoostUI(100);
+        sendBoostToActiveTab(100);
       });
     }
 
