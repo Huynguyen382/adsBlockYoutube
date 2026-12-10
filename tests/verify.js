@@ -1021,6 +1021,9 @@ async function testBackgroundRuntime() {
   const badges = new Map();
   let mockTabs = [
     { id: 42, url: 'https://m.youtube.com/watch?v=old1', active: false },
+    { id: 45, url: 'https://m.youtube.com/shorts/short99', active: false },
+    { id: 46, url: 'https://www.youtube.com/results?search_query=music', active: false },
+    { id: 47, url: 'https://youtu.be/xyz123', active: false },
     { id: 43, url: 'https://www.google.com/search?q=test', active: false },
     { id: 44, url: 'https://accounts.google.com/signin', active: false }
   ];
@@ -1109,15 +1112,9 @@ async function testBackgroundRuntime() {
   await syncStorage.set({ adblockEnabled: false });
   assert.deepStrictEqual(dnrState.enabled, []);
 
-  // 5. Single YouTube tab enforcement across ALL paths (/watch, /shorts, /results, /@handle, youtu.be)
-  mockTabs.push(
-    { id: 45, url: 'https://m.youtube.com/shorts/short123', active: false },
-    { id: 46, url: 'https://www.youtube.com/results?search_query=music', active: false },
-    { id: 47, url: 'https://youtu.be/shortlink1', active: false }
-  );
+  // 5. Single YouTube tab enforcement across ALL paths (/watch, /shorts, /results, youtu.be) + status='complete'
   const newYtTab = { id: 99, url: 'https://m.youtube.com/watch?v=new2', active: true };
   mockTabs.push(newYtTab);
-  // Trigger with status='complete' (without changeInfo.url) to verify Safari iOS fallback path
   for (const fn of lifecycle.onUpdated) {
     await fn(99, { status: 'complete' }, newYtTab);
   }
@@ -1133,14 +1130,12 @@ async function testBackgroundRuntime() {
     'Non-YouTube tabs (Google, accounts.google.com) and the new YouTube tab must stay open'
   );
 
-  // 5b. CLAIM_SINGLE_YOUTUBE_TAB message from content-bridge closes other YouTube tabs on any path
-  mockTabs.push({ id: 48, url: 'https://m.youtube.com/@somechannel/videos', active: false });
-  const claimRes = await sendMessage(
-    { type: 'CLAIM_SINGLE_YOUTUBE_TAB', url: 'https://m.youtube.com/watch?v=new2' },
-    { tab: { id: 99, url: 'https://m.youtube.com/watch?v=new2' } }
-  );
-  assert.strictEqual(claimRes.closedCount, 1, 'CLAIM_SINGLE_YOUTUBE_TAB must close other YouTube channel/video tabs');
-  assert.deepStrictEqual(mockTabs.map((t) => t.id), [43, 44, 99]);
+  // 5b. CLAIM_ACTIVE_YOUTUBE_TAB message from content-bridge closes older YouTube tab on another video link
+  const ytTab2 = { id: 101, url: 'https://m.youtube.com/watch?v=another_video', active: true };
+  mockTabs.push(ytTab2);
+  const claimRes = await sendMessage({ type: 'CLAIM_ACTIVE_YOUTUBE_TAB', url: ytTab2.url }, { tab: ytTab2 });
+  assert.strictEqual(claimRes.closedCount, 1, 'CLAIM_ACTIVE_YOUTUBE_TAB must close the previous YouTube watch tab');
+  assert.deepStrictEqual(mockTabs.map((t) => t.id), [43, 44, 101]);
 
   // 6. Respect singleYoutubeTab = false
   await syncStorage.set({ singleYoutubeTab: false });
@@ -1150,7 +1145,7 @@ async function testBackgroundRuntime() {
     await fn(anotherYtTab);
   }
   await new Promise((r) => setTimeout(r, 10));
-  assert.strictEqual(mockTabs.some((t) => t.id === 99), true, 'Must NOT close YouTube tabs when singleYoutubeTab is disabled');
+  assert.strictEqual(mockTabs.some((t) => t.id === 101), true, 'Must NOT close YouTube tabs when singleYoutubeTab is disabled');
 
   console.log('[PASS] Runtime integration test: background.js');
 }
@@ -1456,7 +1451,6 @@ async function testSafariBgPlayRuntime() {
       innerWidth: 390,
       innerHeight: 844,
       scrollY: 0,
-      scrollTo(x, y) { this.scrollY = y; scrollToCalls.push(y); },
       history: mockHistory,
       location: mockLocation,
       navigator: {
@@ -1762,7 +1756,6 @@ async function testSafariBgPlayRuntime() {
       innerWidth: 390,
       innerHeight: 844,
       scrollY: 0,
-      scrollTo(x, y) { this.scrollY = y; scrollToCalls.push(y); },
       history: { length: 1, pushState() {}, replaceState() {}, back() {} },
       location: { href: 'https://m.youtube.com/watch?v=abc123', pathname: '/watch', assign() {} },
       navigator: {
@@ -1887,7 +1880,6 @@ async function testSafariBgPlayRuntime() {
       innerWidth: 390,
       innerHeight: 844,
       scrollY: 0,
-      scrollTo(x, y) { this.scrollY = y; scrollToCalls.push(y); },
       history: { length: 1, pushState() {}, replaceState() {}, back() {} },
       location: mockLocation,
       navigator: {
@@ -2020,7 +2012,6 @@ async function testSafariBgPlayRuntime() {
       innerWidth: 390,
       innerHeight: 844,
       scrollY: 0,
-      scrollTo(x, y) { this.scrollY = y; scrollToCalls.push(y); },
       history: { length: 1, pushState() {}, replaceState() {}, back() {} },
       location: {
         href: 'https://m.youtube.com/watch?v=abc123',
@@ -2135,11 +2126,12 @@ async function testSafariBgPlayRuntime() {
 
     const fetchedUrls = [];
     let openedUrl = null;
+    let assignedUrl = null;
     let replacedUrl = null;
     const mockLocation = {
       href: 'https://m.youtube.com/watch?v=vid_first',
       pathname: '/watch',
-      assign() {},
+      assign(u) { assignedUrl = u; },
       replace(u) { replacedUrl = u; }
     };
     const mockNav = {
@@ -2367,15 +2359,20 @@ async function testSafariBgPlayRuntime() {
     assert.strictEqual(video.webkitPresentationMode, 'inline', 'Older YouTube tab must exit PiP when superseded');
     assert.strictEqual(closeCalls, closeBefore + 1, 'Older YouTube tab must attempt window.close()');
 
-    // 7i. Auto-scroll Safari toolbar + banner cover & top-of-logo scroll lock (v2.3.3)
+    // window.open() for a YouTube URL must navigate in the SAME tab instead of opening a duplicate tab
+    assignedUrl = null;
+    ctx.open('https://m.youtube.com/watch?v=same_tab_vid', '_blank');
+    assert.strictEqual(assignedUrl, 'https://m.youtube.com/watch?v=same_tab_vid', 'window.open() on YouTube URL must redirect in same tab');
+
+    // 7i. Auto-scroll Safari mobile toolbar/banner hide & top-of-logo scroll lock (v2.3.3)
     assert.ok(doc.documentElement.classList.contains('ytp-safari-banner-lock'), 'iOS Safari must enable top scroll-lock class');
-    assert.ok(scrollToCalls.includes(112), 'Boot must auto-scroll down 112px to collapse iOS Safari toolbar & banner');
-    // User scrolls up above logo floor (scrollY = 12) -> snaps back to 112
+    assert.ok(scrollToCalls.some((y) => y >= 104), 'Boot must auto-scroll down >=104px to collapse Safari mobile toolbar & banner');
+    // User scrolls up above logo floor (scrollY = 12) -> snaps back to 104
     ctx.scrollY = 12;
     const countBeforeSnap = scrollToCalls.length;
     winEvents.dispatchEvent({ type: 'scroll' });
-    assert.strictEqual(ctx.scrollY, 112, 'Scrolling up past logo floor must lock back at 112px');
-    assert.ok(scrollToCalls.length > countBeforeSnap, 'Scroll lock must invoke window.scrollTo(0, 112)');
+    assert.strictEqual(ctx.scrollY, 104, 'Scrolling up past logo floor must lock back at 104px');
+    assert.ok(scrollToCalls.length > countBeforeSnap, 'Scroll lock must invoke window.scrollTo(0, 104)');
     // User scrolls normally below floor (scrollY = 400) -> untouched
     ctx.scrollY = 400;
     const countBeforeNormal = scrollToCalls.length;

@@ -13,6 +13,12 @@ const DEFAULT_SETTINGS = {
 };
 
 const closingTabIds = new Set();
+const YOUTUBE_URL_PATTERNS = [
+  '*://youtube.com/*',
+  '*://*.youtube.com/*',
+  '*://youtu.be/*',
+  '*://*.youtu.be/*'
+];
 
 function isYouTubeTabUrl(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl) return false;
@@ -24,6 +30,38 @@ function isYouTubeTabUrl(rawUrl) {
   } catch (err) {
     return /^https?:\/\/(?:[^/]+\.)?(?:youtube\.com|youtu\.be)(?:[/?#]|$)/i.test(rawUrl);
   }
+}
+
+async function queryAllYouTubeTabs() {
+  const byId = new Map();
+  // Query with explicit URL patterns (matches any path: /, /watch?v=..., /shorts/..., /results?..., /@..., youtu.be/...)
+  try {
+    const matched = await chrome.tabs.query({ url: YOUTUBE_URL_PATTERNS });
+    if (Array.isArray(matched)) {
+      for (const t of matched) {
+        if (t && typeof t.id === 'number' && isYouTubeTabUrl(t.url || t.pendingUrl || '')) {
+          byId.set(t.id, t);
+        }
+      }
+    }
+  } catch (err) {
+    // Fallback below
+  }
+  // Also scan all tabs to catch pendingUrl / suspended tabs on Safari Mobile
+  try {
+    const allTabs = await chrome.tabs.query({});
+    if (Array.isArray(allTabs)) {
+      for (const t of allTabs) {
+        if (!t || typeof t.id !== 'number' || byId.has(t.id)) continue;
+        if (isYouTubeTabUrl(t.url || t.pendingUrl || '')) {
+          byId.set(t.id, t);
+        }
+      }
+    }
+  } catch (err) {
+    // Ignore
+  }
+  return Array.from(byId.values());
 }
 
 async function isSingleYouTubeTabEnabled() {
@@ -45,43 +83,19 @@ async function enforceSingleYouTubeTab(keepTabId, candidateUrl) {
   if (!enabled) return 0;
 
   try {
-    const allTabs = await chrome.tabs.query({});
-    const mergedById = new Map();
-    if (Array.isArray(allTabs)) {
-      for (const t of allTabs) {
-        if (t && typeof t.id === 'number') mergedById.set(t.id, t);
-      }
-    }
-    try {
-      const ytQueried = await chrome.tabs.query({
-        url: ['*://*.youtube.com/*', '*://youtube.com/*', '*://*.youtu.be/*', '*://youtu.be/*']
-      });
-      if (Array.isArray(ytQueried)) {
-        for (const t of ytQueried) {
-          if (t && typeof t.id === 'number' && !mergedById.has(t.id)) {
-            mergedById.set(t.id, t);
-          }
-        }
-      }
-    } catch (qErr) {
-      // Ignore if mock or browser does not support URL pattern filter
-    }
-    const tabList = Array.from(mergedById.values());
-    if (tabList.length <= 1) return 0;
+    const ytTabs = await queryAllYouTubeTabs();
+    if (ytTabs.length === 0) return 0;
 
-    // Verify keepTab still exists and is on YouTube (if candidateUrl was not provided)
-    const keepTab = mergedById.get(keepTabId);
+    // Verify keepTab is on YouTube (if candidateUrl was not provided)
+    const keepTab = ytTabs.find((t) => t && t.id === keepTabId);
     const keepUrl = candidateUrl || (keepTab && (keepTab.url || keepTab.pendingUrl)) || '';
     if (!isYouTubeTabUrl(keepUrl)) return 0;
 
     const toClose = [];
-    for (const tab of tabList) {
+    for (const tab of ytTabs) {
       if (!tab || typeof tab.id !== 'number' || tab.id === keepTabId) continue;
       if (closingTabIds.has(tab.id)) continue;
-      const tabUrl = tab.url || tab.pendingUrl || '';
-      if (isYouTubeTabUrl(tabUrl)) {
-        toClose.push(tab.id);
-      }
+      toClose.push(tab.id);
     }
 
     if (toClose.length === 0) return 0;
@@ -310,6 +324,16 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message.type !== 'string') return false;
 
+  if (message.type === 'CLAIM_ACTIVE_YOUTUBE_TAB') {
+    const tabId = sender?.tab?.id;
+    const tabUrl = sender?.tab?.url || message.url || '';
+    (async () => {
+      const closedCount = typeof tabId === 'number' ? await enforceSingleYouTubeTab(tabId, tabUrl || undefined) : 0;
+      sendResponse({ ok: true, closedCount });
+    })();
+    return true;
+  }
+
   if (message.type === 'AD_BLOCKED_EVENT') {
     const count = Math.max(1, Number(message.count) || 1);
     const tabId = sender?.tab?.id;
@@ -343,16 +367,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ tabBlocked, totalBlocked: blockedCount });
     })();
 
-    return true;
-  }
-
-  if (message.type === 'CLAIM_SINGLE_YOUTUBE_TAB') {
-    const tabId = sender?.tab?.id;
-    const url = message.url || sender?.tab?.url || '';
-    (async () => {
-      const closedCount = typeof tabId === 'number' ? await enforceSingleYouTubeTab(tabId, url || undefined) : 0;
-      sendResponse({ ok: true, closedCount });
-    })();
     return true;
   }
 

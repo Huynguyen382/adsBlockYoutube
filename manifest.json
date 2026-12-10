@@ -9,7 +9,9 @@
     "tabs"
   ],
   "host_permissions": [
+    "*://youtube.com/*",
     "*://*.youtube.com/*",
+    "*://youtu.be/*",
     "*://*.youtu.be/*"
   ],
   "background": {

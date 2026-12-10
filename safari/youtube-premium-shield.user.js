@@ -4,10 +4,10 @@
 // @version      2.3.3
 // @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x, PiP & Hẹn giờ ngủ (15/30/60 phút hoặc tự nhập) ngay dưới video, vuốt video xuống hoặc bấm logo Premium để thu nhỏ PiP và về Trang chủ, phát tắt màn hình Safari và báo cập nhật tức thì từ GitHub.
 // @author       Huynguyen382
+// @match        https://youtube.com/*
 // @match        https://www.youtube.com/*
 // @match        https://m.youtube.com/*
 // @match        https://music.youtube.com/*
-// @match        https://youtube.com/*
 // @match        https://youtu.be/*
 // @downloadURL  https://raw.githubusercontent.com/Huynguyen382/adsBlockYoutube/feat/safari-background-play/safari/youtube-premium-shield.user.js
 // @updateURL    https://raw.githubusercontent.com/Huynguyen382/adsBlockYoutube/feat/safari-background-play/safari/youtube-premium-shield.user.js
@@ -138,11 +138,11 @@
     !/Chrome|Chromium|CriOS|FxiOS|Edg|EdgiOS|EdgA|OPR|OPiOS|Brave|Firefox|SamsungBrowser|Vivaldi/i.test(ua) &&
     (/Safari/i.test(ua) || (isIosDevice && /AppleWebKit/i.test(ua)));
 
-  // Auto-scroll Safari Mobile toolbar + Universal Links Banner hide & top-of-logo scroll lock
-  const BANNER_HIDE_OFFSET = 112;
+  // Auto-scroll Safari mobile toolbar/banner hide & top-of-logo scroll lock
+  const BANNER_HIDE_OFFSET = 104;
   let bannerScrollLockBound = false;
   let bannerScrollRafPending = false;
-  let toolbarNudgedForRoute = false;
+  let toolbarCollapseDoneForHref = '';
 
   function shouldLockTopScroll() {
     if (!isSafari || !isIosDevice || cfg.hideBannerScrollLock === false) return false;
@@ -175,15 +175,27 @@
     }
   }
 
-  // iOS Safari collapses its bottom/top toolbar most reliably on a slight downward scroll nudge
-  function triggerToolbarHideNudge() {
+  // Trigger a downward scroll impulse (>100px) so iOS Safari automatically collapses its mobile toolbar & app banner
+  function triggerSafariToolbarCollapse(force) {
+    syncBannerScrollLockClass();
     if (!shouldLockTopScroll() || getRealHiddenRef()) return;
+    const href = (window.location && window.location.href) || '';
+    if (!force && toolbarCollapseDoneForHref === href && Number(window.scrollY || window.pageYOffset || 0) >= BANNER_HIDE_OFFSET) {
+      return;
+    }
+    toolbarCollapseDoneForHref = href;
     try {
       if (typeof window.scrollTo === 'function') {
         const curY = Number(window.scrollY || window.pageYOffset || 0);
-        if (curY <= BANNER_HIDE_OFFSET + 4) {
-          window.scrollTo(0, BANNER_HIDE_OFFSET + 2);
-          window.scrollTo(0, BANNER_HIDE_OFFSET);
+        if (curY < BANNER_HIDE_OFFSET) {
+          window.scrollTo(0, BANNER_HIDE_OFFSET + 24);
+          setTimeout(() => {
+            if (!shouldLockTopScroll() || getRealHiddenRef()) return;
+            const yNow = Number(window.scrollY || window.pageYOffset || 0);
+            if (yNow <= BANNER_HIDE_OFFSET + 30) {
+              window.scrollTo(0, BANNER_HIDE_OFFSET);
+            }
+          }, 60);
         }
       }
     } catch (e) {}
@@ -212,24 +224,16 @@
 
     try {
       window.addEventListener('scroll', scheduleSnap, { passive: true });
-      window.addEventListener('load', () => {
-        enforceTopScrollFloor(true);
-        triggerToolbarHideNudge();
-      }, { passive: true });
-      window.addEventListener('pageshow', () => {
-        toolbarNudgedForRoute = false;
-        enforceTopScrollFloor(true);
-        triggerToolbarHideNudge();
-      }, { passive: true });
-      // First user touch on a route gives Safari a user-gesture scroll nudge to collapse its toolbar
-      window.addEventListener('touchstart', () => {
-        if (toolbarNudgedForRoute || !shouldLockTopScroll()) return;
-        toolbarNudgedForRoute = true;
-        triggerToolbarHideNudge();
-      }, { passive: true, capture: true });
       window.addEventListener('touchend', () => {
         if (!shouldLockTopScroll()) return;
         setTimeout(() => enforceTopScrollFloor(false), 60);
+      }, { passive: true });
+      // First user touch on each page reinforces Safari toolbar collapse if WebKit deferred programmatic scroll at boot
+      window.addEventListener('touchstart', () => {
+        if (!shouldLockTopScroll()) return;
+        if (Number(window.scrollY || window.pageYOffset || 0) < BANNER_HIDE_OFFSET) {
+          triggerSafariToolbarCollapse(true);
+        }
       }, { passive: true });
       document.addEventListener('fullscreenchange', syncBannerScrollLockClass, true);
       document.addEventListener('webkitfullscreenchange', syncBannerScrollLockClass, true);
@@ -805,15 +809,14 @@
       }
     } catch (e) {}
     releasePipProtection(true);
-    // Attempt to close this superseded tab immediately and once more after PiP teardown settles
-    try {
-      if (typeof window.close === 'function') window.close();
-    } catch (e) {}
-    setTimeout(() => {
+    // Attempt to close this superseded tab immediately and retry once after PiP/audio teardown
+    const tryClose = () => {
       try {
         if (typeof window.close === 'function') window.close();
       } catch (e) {}
-    }, 150);
+    };
+    tryClose();
+    setTimeout(tryClose, 60);
   }
 
   function handleIncomingTabClaim(payload) {
@@ -824,15 +827,9 @@
 
   function claimActiveYouTubeTab(reason) {
     const now = Date.now();
-    if (now - lastClaimSentAt < 250 && reason !== 'boot' && reason !== 'route') return;
+    if (now - lastClaimSentAt < 250 && reason !== 'boot') return;
     lastClaimSentAt = now;
-    const payload = {
-      type: 'CLAIM_YT_TAB',
-      tabId: TAB_INSTANCE_ID,
-      href: (window.location && window.location.href) || '',
-      ts: now,
-      reason: reason || 'active'
-    };
+    const payload = { type: 'CLAIM_YT_TAB', tabId: TAB_INSTANCE_ID, ts: now, reason: reason || 'active' };
     try {
       if (tabSyncChannel && typeof tabSyncChannel.postMessage === 'function') {
         tabSyncChannel.postMessage(payload);
@@ -843,22 +840,7 @@
         window.localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, JSON.stringify(payload));
       }
     } catch (e) {}
-    try {
-      if (typeof CustomEvent === 'function' && typeof window.dispatchEvent === 'function') {
-        window.dispatchEvent(new CustomEvent('ytp-ext-claim-single-tab', { detail: payload }));
-      }
-    } catch (e) {}
   }
-
-  // Claim immediately at document-start for ANY YouTube path (/watch, /shorts, /results, /playlist, /@..., etc.)
-  if (!getRealHiddenRef()) {
-    claimActiveYouTubeTab('boot');
-  }
-  try {
-    window.addEventListener('popstate', () => {
-      if (!getRealHiddenRef()) claimActiveYouTubeTab('route');
-    });
-  } catch (e) {}
 
   try {
     if (typeof BroadcastChannel === 'function') {
@@ -878,6 +860,21 @@
 
   // Keep internal YouTube links opening in the SAME tab instead of spawning duplicate YouTube tabs
   try {
+    const origWindowOpen = typeof window.open === 'function' ? window.open.bind(window) : null;
+    if (origWindowOpen) {
+      window.open = function (url) {
+        if (typeof url === 'string' && isYouTubeDomainHref(url)) {
+          try {
+            window.location.assign(url);
+            return window;
+          } catch (e) {}
+        }
+        return origWindowOpen.apply(window, arguments);
+      };
+    }
+  } catch (e) {}
+
+  try {
     document.addEventListener(
       'click',
       (evt) => {
@@ -893,6 +890,13 @@
       },
       true
     );
+  } catch (e) {}
+
+  // Claim active YouTube tab immediately at document-start for ALL paths (/watch, /shorts, /results, /@..., /)
+  try {
+    if (!document.hidden) {
+      claimActiveYouTubeTab('start');
+    }
   } catch (e) {}
 
   // =========================================================
@@ -1031,11 +1035,6 @@
             const res = origPushState.apply(window.history, arguments);
             checkHomeTransition(beforePath, url);
             syncPipHomeOverlayClass();
-            toolbarNudgedForRoute = false;
-            if (!getRealHiddenRef()) {
-              claimActiveYouTubeTab('route');
-              setTimeout(() => enforceTopScrollFloor(false), 60);
-            }
             return res;
           };
         }
@@ -2920,7 +2919,7 @@
 
       if (isDraggingDown) {
         // Prevent iOS Safari Pull-to-Refresh reload while swiping down on a playing video
-        if ((window.scrollY || 0) <= getTopScrollFloor() + 8 && evt.cancelable) {
+        if ((window.scrollY || 0) <= getTopScrollFloor() + 32 && evt.cancelable) {
           evt.preventDefault();
         }
         const hint = getSwipeHintEl();
@@ -3431,9 +3430,9 @@
       '.open-app-button, a[href^="vnd.youtube"], a[href^="intent://"], a[href*="applinks"],',
       '#player-ads, #masthead-ad, .ad-showing .ytp-ad-overlay-container { display: none !important; }',
 
-      // Auto-scroll Safari Mobile toolbar + banner hide & top-of-logo scroll lock on iOS Safari
+      // Auto-scroll Safari mobile toolbar/banner hide & top-of-logo scroll lock on iOS Safari
       'html.ytp-safari-banner-lock, html.ytp-safari-banner-lock body { overscroll-behavior-y: none !important; }',
-      'html.ytp-safari-banner-lock body { padding-top: 112px !important; min-height: calc(100vh + 124px) !important; box-sizing: border-box !important; }',
+      'html.ytp-safari-banner-lock body { padding-top: 104px !important; min-height: calc(100vh + 120px) !important; box-sizing: border-box !important; }',
 
       // Keep active PiP <video> rendered (overrides #player[hidden] { display: none }) while browsing Home
       'html.ytp-safari-pip-home-active #player-container-id, html.ytp-safari-pip-home-active .player-container,',
@@ -3510,7 +3509,7 @@
     hideInPageOpenAppPrompts();
     injectStyle();
     initBannerScrollLock();
-    enforceTopScrollFloor(true);
+    triggerSafariToolbarCollapse(true);
     applyPremiumLogo();
     ensureInlineControls();
     initVideoSwipeDownToPipHome();
@@ -3554,9 +3553,8 @@
         }
         if (typeof setupMediaSessionRef === 'function') setupMediaSessionRef();
         claimActiveYouTubeTab('route');
-        toolbarNudgedForRoute = false;
         hideInPageOpenAppPrompts();
-        enforceTopScrollFloor(false);
+        triggerSafariToolbarCollapse(true);
         ensureInlineControls();
         applyPremiumLogo(true);
       } else {

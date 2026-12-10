@@ -46,6 +46,23 @@
 
   syncFromStorage();
 
+  // Notify background to close any other YouTube tabs (covers all paths: /watch, /shorts, /results, etc.)
+  function claimSingleYouTubeTab() {
+    if (window.top !== window) return;
+    try {
+      chrome.runtime.sendMessage(
+        { type: 'CLAIM_ACTIVE_YOUTUBE_TAB', url: window.location && window.location.href },
+        () => { void chrome.runtime.lastError; }
+      );
+    } catch (err) {
+      // Ignore invalidated context
+    }
+  }
+  claimSingleYouTubeTab();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) claimSingleYouTubeTab();
+  });
+
   window.addEventListener('ytp-ext-ad-blocked', (event) => {
     const count = Math.max(1, Number(event?.detail?.count) || 1);
     try {
@@ -55,27 +72,6 @@
     } catch (err) {
       // Ignore invalidated context
     }
-  });
-
-  function notifyClaimSingleTab() {
-    if (window.top !== window) return;
-    if (document.hidden) return;
-    try {
-      chrome.runtime.sendMessage({ type: 'CLAIM_SINGLE_YOUTUBE_TAB', url: window.location.href }, () => {
-        void chrome.runtime.lastError;
-      });
-    } catch (err) {
-      // Ignore invalidated context
-    }
-  }
-
-  notifyClaimSingleTab();
-  window.addEventListener('pageshow', notifyClaimSingleTab);
-  window.addEventListener('yt-navigate-finish', notifyClaimSingleTab);
-  window.addEventListener('popstate', notifyClaimSingleTab);
-  window.addEventListener('ytp-ext-claim-single-tab', notifyClaimSingleTab);
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) notifyClaimSingleTab();
   });
 
   try {
