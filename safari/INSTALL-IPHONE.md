@@ -36,6 +36,17 @@ Bạn chọn 1 trong 2 cách đưa file [youtube-premium-shield.user.js](youtube
    - Góc dưới phải có cụm nút **`1x`** (bấm để mở bảng tua `0.25x – 8x` & bật/tắt phát tắt màn hình) và nút **`PiP`** (bật cửa sổ nổi iOS).
    - Khóa màn hình hoặc thoát ra màn hình chính: âm thanh vẫn phát nền (nếu iOS tạm dừng ở lần đầu, chỉ cần bấm nút Play ngoài màn hình khóa 1 lần).
 
+### Mẹo mở nhanh từ Màn hình chính & chỉ giữ đúng 1 tab YouTube (Không cần Mac)
+Do iOS chặn Safari Extension trong chế độ *"Thêm vào Màn hình chính (Web App)"* và chặn Userscript đóng tab người dùng tự mở, bạn có thể tạo icon ngoài Màn hình chính bằng app **Phím tắt (Shortcuts)** có sẵn trên iPhone để **luôn chỉ giữ duy nhất 1 tab YouTube**:
+1. Mở app **Phím tắt (Shortcuts)** → tạo phím tắt mới tên **`YouTube`**.
+2. Thêm lần lượt 3 hành động:
+   - **Safari → `Tìm tab` (Find Tabs)** → lọc `URL` **chứa** `youtube.com`.
+   - **Safari → `Đóng tab` (Close Tabs)** → đóng các tab tìm được ở bước trên.
+   - **Safari → `Mở URL` (Open URLs)** → `https://m.youtube.com`.
+3. Nhấn **Chia sẻ → Thêm vào Màn hình chính** (chọn biểu tượng YouTube). Lần đầu chạy chọn **Luôn cho phép** đóng tab (có thể bật *Cài đặt → Phím tắt → Nâng cao → Cho phép xóa mà không cần xác nhận*).
+
+*(Nếu bạn dùng **Cách 2 — Safari Web Extension** bên dưới, tiện ích đã tích hợp sẵn cơ chế tự động đóng các tab YouTube cũ ngay trong `background.js`, kể cả khi bạn tự gõ URL mở tab mới trong Safari).*
+
 ---
 
 ## Cách 2: Đóng gói thành App Safari Web Extension riêng (Cần máy Mac + Xcode)

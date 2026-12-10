@@ -6,18 +6,19 @@ Phiên bản chuyên biệt dành cho **Safari trên iPhone, iPad và macOS** (n
 
 ---
 
-## Tính năng nổi bật (`v2.2.3`)
+## Tính năng nổi bật (`v2.3.1`)
 
-1. **Chặn quảng cáo kiểu Brave & Ẩn gợi ý mở app YouTube trong trang**
-   - Lọc trực tiếp `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams` khỏi `ytInitialPlayerResponse`, `ytInitialData`, `JSON.parse` và `fetch.json()` trước khi trình phát đọc.
+1. **Chặn quảng cáo kiểu Brave nâng cấp toàn diện & Ẩn gợi ý mở app YouTube trong trang**
+   - Lọc trực tiếp `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams`, `richItemRenderer.content` (quảng cáo Feed mới), `engagement-panel-ads` và `player_response` qua `ytInitial*`, `JSON.parse`, `fetch` (`json`/`text`/`clone`) và `XMLHttpRequest`.
+   - Bổ sung **Fallback Ad-Skipper** tự tắt tiếng, tua hết và bấm "Bỏ qua quảng cáo" nếu có quảng cáo SSAI lọt qua, sau đó khôi phục âm lượng và tốc độ gốc.
    - Xóa thẻ `<meta name="apple-itunes-app">` từ `document-start` và ẩn các hộp thoại/nút mời mở app YouTube nằm bên trong trang web.
    - *(Lưu ý: Thanh màu đen có nút **`MỞ`** xanh dương nằm ở trên cùng Safari khi iPhone có cài sẵn ứng dụng YouTube gốc là **Universal Links Banner do chính hệ điều hành iOS vẽ ngoài trang web**, nên không một extension Safari nào ẩn được — chỉ mất hẳn khi gỡ ứng dụng YouTube gốc hoặc dùng chế độ Trang web cho máy tính).*
 2. **Phát tắt màn hình & Cửa sổ nổi PiP mượt mà trên iOS Safari**
-   - Bật `navigator.audioSession.type = 'playback'` (iOS 16.4+), chặn YouTube đăng ký listener `visibilitychange` / `blur` / `pagehide` / `freeze` ngay từ `document-start`.
-   - **Vuốt khung video từ trên xuống** hoặc **bấm vào logo YouTube `Premium`** để tự động thu nhỏ video sang cửa sổ nổi **PiP** và quay về **Trang chủ** mượt mà bằng SPA (không tải lại trang).
+   - Bật `navigator.audioSession.type = 'playback'` (iOS 16.4+), chặn YouTube đăng ký listener `visibilitychange` / `blur` / `pagehide` / `freeze` ngay từ `document-start`, tự gắn lại điều khiển **MediaSession** (màn hình khóa / AirPods) mỗi khi chuyển video.
+   - **Vuốt khung video đang phát từ trên xuống** (giữ nguyên độ mượt cuộn 60/120Hz và thao tác Pull-to-Refresh khi video đang dừng) hoặc **bấm vào logo YouTube `Premium`** để tự động thu nhỏ video sang cửa sổ nổi **PiP** và quay về **Trang chủ** mượt mà bằng SPA.
    - **Chỉ một video phát tại một thời điểm (`v2.1.3`):** Khi PiP đang phát, video xem trước ở Trang chủ không tự phát khi lướt; chọn một video khác thì cửa sổ PiP cũ tự dừng và đóng trước khi video mới phát.
    - Tôn trọng hoàn toàn thao tác bấm **Pause** chủ động trên cửa sổ nổi PiP, màn hình khóa hoặc tai nghe.
-   - **Tiếp tục phát sau khi khóa màn hình lâu (`v2.2.3`):** Nếu đã dừng video rồi khóa máy một lúc, khi mở khóa và bấm Phát mà video không chạy, script tự khôi phục theo từng bước: tua lại đúng giây đang dừng → nạp lại video → cuối cùng mới tải lại trang đúng giây đó.
+   - **Khôi phục phát nhanh sau khi khóa màn hình lâu (`v2.3.0`):** Phủ cả trường hợp dừng trước khi khóa lẫn bị dừng giữa chừng (cuộc gọi / hẹn giờ ngủ), phản hồi nhanh từ `600ms` và có lớp bảo vệ không tải lại trang oan khi mất mạng hoặc 4G đang buffer chậm.
    - **Không đơ web sau khi mở khóa (`v2.1.2`):** Dừng video rồi khóa màn hình lâu, khi mở lại trang vẫn thao tác bình thường — sự kiện “mở khóa” luôn được chuyển tới YouTube, không còn tích tụ listener cũ và không truy vấn DOM nặng mỗi lần YouTube đọc `document.hidden`.
 3. **Thanh điều khiển nổi bật ngay dưới khung video (`⚡ 1x`, `⧉ PiP`, `🌙 Hẹn giờ`)**
    - Đặt cố định ngay dưới video (phía trên tiêu đề) với màu tương phản cao (**Đỏ** cho tốc độ `0.25x – 8x`, **Xanh dương** cho `PiP`, **Tím** cho `Hẹn giờ ngủ`) — dễ nhìn và không bao giờ bấm nhầm sang video đề xuất bên dưới.
@@ -25,9 +26,13 @@ Phiên bản chuyên biệt dành cho **Safari trên iPhone, iPad và macOS** (n
    - Thanh trượt đơn mượt mà `0.25x – 8x` kèm 8 mức chọn nhanh (`0.5x`, `1x`, `1.5x`, `2x`, `2.5x`, `3x`, `4x`, `8x`), giữ nguyên cao độ giọng nói (`preservesPitch`) và tự ghi nhớ tốc độ giữa các video.
 4. **Logo YouTube `Premium` chính chủ (Tự thích ứng Sáng / Tối)**
    - Thay thế duy nhất 1 logo chuẩn vector YouTube `Premium` trên thanh tiêu đề của `m.youtube.com` và `www.youtube.com`, tự động chuyển chữ trắng trên nền tối và chữ đen trên nền sáng.
-5. **Tự động kiểm tra & thông báo cập nhật từ GitHub**
-   - Tự động kiểm tra bản mới trên nhánh `feat/safari-background-play` mỗi 15 phút (hoặc kiểm tra thủ công bằng nút **🔄 Kiểm tra cập nhật từ GitHub** trong bảng `⚡ 1x`).
-   - Khi có bản mới trên git, hiển thị **popup thông báo** ngay trên Safari kèm nút **Cập nhật ngay** để cài 1 chạm.
+5. **Chỉ giữ 1 tab YouTube hoạt động trên Safari Mobile (`v2.3.1`)**
+   - **Trên bản Safari Web Extension (`background.js`):** Tự động phát hiện và **đóng toàn bộ các tab YouTube cũ** (`youtube.com`, `m.youtube.com`, `youtu.be`) mỗi khi bạn mở hoặc chuyển sang một tab YouTube mới (giữ nguyên các tab khác như Google/đăng nhập).
+   - **Trên bản Userscript:** Tự giữ các link YouTube nội bộ mở trong cùng 1 tab (gỡ `target="_blank"`), tự dừng phát / thoát PiP và thử đóng tab cũ khi bạn mở tab YouTube mới.
+   - **Mẹo tạo icon ngoài Màn hình chính tự đóng tab YouTube cũ (không cần Mac):** Dùng app **Phím tắt (Shortcuts)** có sẵn trên iPhone với 3 bước: `Safari → Tìm tab` (`URL chứa youtube.com`) → `Safari → Đóng tab` → `Safari → Mở URL` (`https://m.youtube.com`), sau đó **Thêm vào Màn hình chính**.
+6. **Tự động kiểm tra & thông báo cập nhật siêu nhẹ từ GitHub**
+   - Tự động kiểm tra qua tệp `safari/version.json` (~150 byte, chu kỳ 6 giờ, không bị giới hạn 60 req/giờ của GitHub API trên 4G) hoặc kiểm tra thủ công tức thì bằng nút **🔄 Kiểm tra cập nhật từ GitHub** trong bảng `⚡ 1x`.
+   - Khi có bản mới trên git, hiển thị **popup thông báo** ngay trên Safari kèm nút **Cập nhật ngay** mở tab mới để không mất video đang xem.
 
 ---
 

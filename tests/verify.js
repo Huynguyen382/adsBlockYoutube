@@ -1012,14 +1012,23 @@ async function testBackgroundRuntime() {
     onInstalled: [],
     onStartup: [],
     onRemoved: [],
+    onCreated: [],
+    onActivated: [],
     onUpdated: [],
     onMessage: []
   };
   const dnrState = { enabled: [] };
   const badges = new Map();
+  let mockTabs = [
+    { id: 42, url: 'https://m.youtube.com/watch?v=old1', active: false },
+    { id: 43, url: 'https://www.google.com/search?q=test', active: false },
+    { id: 44, url: 'https://accounts.google.com/signin', active: false }
+  ];
+  const removedTabIds = [];
 
   const context = {
     console,
+    URL,
     Map,
     Set,
     chrome: {
@@ -1045,8 +1054,16 @@ async function testBackgroundRuntime() {
       },
       tabs: {
         onRemoved: { addListener: (fn) => lifecycle.onRemoved.push(fn) },
+        onCreated: { addListener: (fn) => lifecycle.onCreated.push(fn) },
+        onActivated: { addListener: (fn) => lifecycle.onActivated.push(fn) },
         onUpdated: { addListener: (fn) => lifecycle.onUpdated.push(fn) },
-        async query() { return [{ id: 42 }]; }
+        async query() { return mockTabs.slice(); },
+        async get(id) { return mockTabs.find((t) => t.id === id) || null; },
+        async remove(ids) {
+          const list = Array.isArray(ids) ? ids : [ids];
+          list.forEach((id) => removedTabIds.push(id));
+          mockTabs = mockTabs.filter((t) => !list.includes(t.id));
+        }
       },
       runtime: {
         onInstalled: { addListener: (fn) => lifecycle.onInstalled.push(fn) },
@@ -1091,6 +1108,30 @@ async function testBackgroundRuntime() {
   // 4. Toggle adblockEnabled off -> disables DNR ruleset
   await syncStorage.set({ adblockEnabled: false });
   assert.deepStrictEqual(dnrState.enabled, []);
+
+  // 5. Single YouTube tab enforcement: opening a new YouTube tab closes older YouTube tabs ONLY (keeps Google/other tabs)
+  const newYtTab = { id: 99, url: 'https://m.youtube.com/watch?v=new2', active: true };
+  mockTabs.push(newYtTab);
+  for (const fn of lifecycle.onUpdated) {
+    await fn(99, { status: 'loading', url: newYtTab.url }, newYtTab);
+  }
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepStrictEqual(removedTabIds, [42], 'Older YouTube tab must be closed automatically');
+  assert.deepStrictEqual(
+    mockTabs.map((t) => t.id),
+    [43, 44, 99],
+    'Non-YouTube tabs (Google, accounts.google.com) and the new YouTube tab must stay open'
+  );
+
+  // 6. Respect singleYoutubeTab = false
+  await syncStorage.set({ singleYoutubeTab: false });
+  const anotherYtTab = { id: 100, url: 'https://youtu.be/abc', active: true };
+  mockTabs.push(anotherYtTab);
+  for (const fn of lifecycle.onCreated) {
+    await fn(anotherYtTab);
+  }
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepStrictEqual(removedTabIds, [42], 'Must NOT close YouTube tabs when singleYoutubeTab is disabled');
 
   console.log('[PASS] Runtime integration test: background.js');
 }
@@ -2021,6 +2062,285 @@ async function testSafariBgPlayRuntime() {
     } finally {
       Date.now = origNow;
     }
+  }
+
+  // 7. v2.3.0 Gói 1 + Gói 2 regressions:
+  //    - Single-instance guard prevents duplicate copy execution
+  //    - 2nd PiP-to-Home cycle still restores ytp-safari-pip-home-active & return pill (lastPipHomeOverlayState reset)
+  //    - Paused swipe-down does NOT block Pull-to-Refresh or navigate Home, and touchmove is detached at rest
+  //    - Upgraded adblock prunes richItemRenderer.content, engagementPanels, fetch.text() & fallback skips .ad-showing
+  //    - Resume recovery arms when video paused MID-LOCK, and never force-reloads when offline
+  //    - Lightweight safari/version.json updater skips api.github.com and opens update in new tab without dismissing
+  {
+    const userScriptCode = fs.readFileSync(path.join(ROOT, 'safari/youtube-premium-shield.user.js'), 'utf8');
+    const doc = createMockDocument();
+    doc.head = createMockElement('head');
+    doc.documentElement.appendChild(doc.head);
+    let realHidden = false;
+    const docProto = {};
+    Object.defineProperty(docProto, 'hidden', { configurable: true, get: () => realHidden });
+    Object.defineProperty(docProto, 'visibilityState', { configurable: true, get: () => (realHidden ? 'hidden' : 'visible') });
+    function MockDocument() {}
+    MockDocument.prototype = docProto;
+
+    const playerContainer = createMockElement('div', 'player-container-id');
+    const moviePlayer = createMockElement('div', 'movie_player');
+    const skipBtn = createMockElement('button');
+    skipBtn.className = 'ytp-ad-skip-button';
+    let skipClicks = 0;
+    skipBtn.click = () => { skipClicks++; };
+    const video = createMockElement('video');
+    video.className = 'video-stream';
+    video.paused = false;
+    video.ended = false;
+    video.isConnected = true;
+    video.muted = false;
+    video.duration = 30;
+    video.currentTime = 5;
+    video.readyState = 4;
+    video.webkitPresentationMode = 'inline';
+    video.webkitSetPresentationMode = (m) => { video.webkitPresentationMode = m; };
+    video.play = () => Promise.resolve();
+    const playBtn = createMockElement('button');
+    playBtn.className = 'icon-button player-control-play-pause-icon';
+    playBtn.setAttribute('aria-label', 'Phát video');
+    moviePlayer.appendChild(video);
+    moviePlayer.appendChild(playBtn);
+    moviePlayer.appendChild(skipBtn);
+    playerContainer.appendChild(moviePlayer);
+    doc.body.appendChild(playerContainer);
+
+    const fetchedUrls = [];
+    let openedUrl = null;
+    let replacedUrl = null;
+    const mockLocation = {
+      href: 'https://m.youtube.com/watch?v=vid_first',
+      pathname: '/watch',
+      assign() {},
+      replace(u) { replacedUrl = u; }
+    };
+    const mockNav = {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+      vendor: 'Apple Computer, Inc.',
+      onLine: true
+    };
+    const winEvents = createEventTarget();
+    winEvents.addEventListener('navigate', (e) => {
+      const detail = e && e.detail;
+      if (detail && detail.href) {
+        mockLocation.pathname = detail.href.split('?')[0];
+        mockLocation.href = 'https://m.youtube.com' + detail.href;
+        ctx.history.pushState({}, '', detail.href);
+      }
+    });
+
+    const localStore = {};
+    let closeCalls = 0;
+    const ctx = {
+      console,
+      Date,
+      URL,
+      DOMException: class extends Error { constructor(m, n) { super(m); this.name = n; } },
+      CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
+      Document: MockDocument,
+      WeakSet,
+      WeakMap,
+      Map,
+      Set,
+      Promise,
+      document: doc,
+      innerWidth: 390,
+      innerHeight: 844,
+      scrollY: 0,
+      history: { length: 1, pushState() {}, replaceState() {}, back() {} },
+      location: mockLocation,
+      navigator: mockNav,
+      open(u) { openedUrl = u; return {}; },
+      close() { closeCalls++; },
+      getComputedStyle: () => ({ color: 'rgb(241, 241, 241)', backgroundColor: 'rgb(15, 15, 15)' }),
+      matchMedia: () => ({ matches: true, addEventListener() {} }),
+      MutationObserver: class { observe() {} disconnect() {} },
+      addEventListener: winEvents.addEventListener.bind(winEvents),
+      dispatchEvent: winEvents.dispatchEvent.bind(winEvents),
+      setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms || 0, 20)),
+      clearTimeout,
+      setInterval: () => 0,
+      clearInterval: () => {},
+      sessionStorage: { _m: {}, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } },
+      localStorage: { getItem(k) { return localStore[k] || null; }, setItem(k, v) { localStore[k] = String(v); } },
+      fetch: async (url) => {
+        const sUrl = String(url);
+        fetchedUrls.push(sUrl);
+        if (sUrl.includes('safari/version.json')) {
+          return {
+            ok: true,
+            url: sUrl,
+            json: async () => ({
+              version: '9.9.9',
+              rawUrl: 'https://raw.githubusercontent.com/Huynguyen382/adsBlockYoutube/feat/safari-background-play/safari/youtube-premium-shield.user.js'
+            })
+          };
+        }
+        if (sUrl.includes('/youtubei/v1/browse')) {
+          const payload = {
+            contents: [
+              { richItemRenderer: { content: { adSlotRenderer: { id: 'ad1' } } } },
+              { richItemRenderer: { content: { videoRenderer: { videoId: 'ok1' } } } }
+            ],
+            engagementPanels: [
+              { engagementPanelSectionListRenderer: { panelIdentifier: 'engagement-panel-ads' } },
+              { engagementPanelSectionListRenderer: { panelIdentifier: 'engagement-panel-comments' } }
+            ]
+          };
+          return {
+            ok: true,
+            url: sUrl,
+            text: async () => ")]}'\n" + JSON.stringify(payload),
+            json: async () => payload,
+            clone() { return this; }
+          };
+        }
+        return { ok: false, url: sUrl };
+      }
+    };
+    ctx.window = ctx;
+    vm.runInNewContext(userScriptCode, ctx);
+
+    // 7a. Single-instance guard: running a second copy must not throw or overwrite version
+    const activeVerBefore = ctx.__ytpSafariShieldActiveVersion;
+    assert.strictEqual(activeVerBefore, '2.3.1', 'Active version marker must be set to 2.3.1');
+    vm.runInNewContext(userScriptCode, ctx);
+    assert.strictEqual(ctx.__ytpSafariShieldActiveVersion, '2.3.1');
+
+    // 7b. Paused swipe-down must NOT prevent Pull-to-Refresh or navigate Home
+    video.paused = true;
+    let ptrPreventedWhilePaused = false;
+    doc.dispatchEvent({ type: 'touchstart', target: video, touches: [{ clientX: 180, clientY: 120 }] });
+    doc.dispatchEvent({
+      type: 'touchmove',
+      target: video,
+      cancelable: true,
+      touches: [{ clientX: 182, clientY: 220 }],
+      preventDefault() { ptrPreventedWhilePaused = true; }
+    });
+    doc.dispatchEvent({ type: 'touchend', target: video, touches: [] });
+    assert.strictEqual(ptrPreventedWhilePaused, false, 'Paused video swipe-down must NOT block iOS Pull-to-Refresh');
+    assert.strictEqual(mockLocation.pathname, '/watch', 'Paused video swipe-down must NOT navigate away to Home');
+
+    // 7c. 2nd PiP-to-Home cycle after releasePipProtection MUST re-apply Home PiP overlay class & return pill
+    video.paused = false;
+    // Cycle 1: swipe down -> PiP + Home
+    doc.dispatchEvent({ type: 'touchstart', target: video, touches: [{ clientX: 180, clientY: 120 }] });
+    doc.dispatchEvent({ type: 'touchmove', target: video, cancelable: true, touches: [{ clientX: 182, clientY: 220 }], preventDefault() {} });
+    doc.dispatchEvent({ type: 'touchend', target: video, touches: [] });
+    video.dispatchEvent({ type: 'webkitpresentationmodechanged' });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.strictEqual(mockLocation.pathname, '/');
+    assert.ok(doc.documentElement.classList.contains('ytp-safari-pip-home-active'), 'Cycle 1 must activate Home PiP class');
+    // Return to /watch via pill (triggers releasePipProtection)
+    const pill1 = doc.getElementById('ytp-safari-return-watch-btn');
+    assert.ok(pill1, 'Cycle 1 must render return-to-watch pill');
+    pill1.click();
+    assert.strictEqual(mockLocation.pathname, '/watch');
+    assert.strictEqual(doc.documentElement.classList.contains('ytp-safari-pip-home-active'), false);
+    // Cycle 2: swipe down -> PiP + Home again!
+    video.paused = false;
+    video.webkitPresentationMode = 'inline';
+    doc.dispatchEvent({ type: 'touchstart', target: video, touches: [{ clientX: 180, clientY: 120 }] });
+    doc.dispatchEvent({ type: 'touchmove', target: video, cancelable: true, touches: [{ clientX: 182, clientY: 220 }], preventDefault() {} });
+    doc.dispatchEvent({ type: 'touchend', target: video, touches: [] });
+    video.dispatchEvent({ type: 'webkitpresentationmodechanged' });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.strictEqual(mockLocation.pathname, '/');
+    assert.ok(doc.documentElement.classList.contains('ytp-safari-pip-home-active'), 'Cycle 2 must STILL activate Home PiP class (lastPipHomeOverlayState reset fix)');
+    assert.ok(doc.getElementById('ytp-safari-return-watch-btn'), 'Cycle 2 must STILL render return-to-watch pill');
+
+    // 7d. Upgraded Adblock: fetch.text() prunes richItemRenderer.content.adSlotRenderer & engagement-panel-ads
+    const browseResp = await ctx.fetch('https://m.youtube.com/youtubei/v1/browse');
+    const cleanedText = await browseResp.text();
+    assert.ok(cleanedText.startsWith(")]}'\n"), 'Sanitized text must preserve XSSI prefix');
+    const cleanedObj = JSON.parse(cleanedText.slice(5));
+    assert.strictEqual(cleanedObj.contents.length, 1, 'richItemRenderer.content.adSlotRenderer must be pruned');
+    assert.strictEqual(cleanedObj.contents[0].richItemRenderer.content.videoRenderer.videoId, 'ok1');
+    assert.strictEqual(cleanedObj.engagementPanels.length, 1, 'engagement-panel-ads must be pruned');
+
+    // 7e. Fallback Ad-Skipper: mutes, jumps to end & clicks skip button when .ad-showing appears, then restores muted
+    moviePlayer.classList.add('ad-showing');
+    video.muted = false;
+    video.currentTime = 2;
+    video.dispatchEvent({ type: 'timeupdate' });
+    assert.strictEqual(video.muted, true, 'Fallback ad-skipper must mute active ad');
+    assert.ok(video.currentTime >= 29.8, 'Fallback ad-skipper must seek to end of ad');
+    assert.strictEqual(skipClicks, 1, 'Fallback ad-skipper must click skip button');
+    moviePlayer.classList.remove('ad-showing');
+    video.dispatchEvent({ type: 'timeupdate' });
+    assert.strictEqual(video.muted, false, 'Fallback ad-skipper must restore original muted state after ad ends');
+
+    // 7f. Lightweight safari/version.json updater: skips api.github.com and opens new tab without dismissing
+    await new Promise((r) => setTimeout(r, 40));
+    assert.ok(fetchedUrls.some((u) => u.includes('safari/version.json')), 'Updater must check lightweight safari/version.json first');
+    assert.strictEqual(fetchedUrls.some((u) => u.includes('api.github.com')), false, 'Lightweight version.json hit must NOT call api.github.com');
+    const updNowBtn = doc.getElementById('ytp-safari-update-now');
+    assert.ok(updNowBtn, 'Update popup must appear from lightweight version.json');
+    updNowBtn.click();
+    assert.ok(openedUrl && openedUrl.includes('youtube-premium-shield.user.js'), 'Update Now must open script URL in a new tab');
+    const savedUpdMeta = JSON.parse(localStore.__ytp_safari_update_meta_v1 || '{}');
+    assert.strictEqual(savedUpdMeta.dismissedVersion, undefined, 'Clicking Update Now must NOT mark version as dismissed');
+
+    // 7g. Resume recovery v2: video playing at lock -> paused mid-lock -> offline guard prevents reload
+    mockLocation.pathname = '/watch';
+    mockLocation.href = 'https://m.youtube.com/watch?v=vid_midlock';
+    video.webkitPresentationMode = 'inline';
+    video.paused = false;
+    video.readyState = 1;
+    video.currentTime = 50;
+    const origNow = Date.now;
+    let offset = 0;
+    Date.now = () => origNow() + offset;
+    try {
+      realHidden = true;
+      doc.dispatchEvent({ type: 'visibilitychange' });
+      // Video gets paused mid-lock (e.g. incoming call or sleep timer)
+      video.paused = true;
+      offset = 5 * 60 * 1000;
+      realHidden = false;
+      mockNav.onLine = false; // offline when waking up
+      doc.dispatchEvent({ type: 'visibilitychange' });
+      winEvents.dispatchEvent({ type: 'click', target: playBtn });
+      await new Promise((r) => setTimeout(r, 120));
+      assert.strictEqual(replacedUrl, null, 'Resume recovery must NOT force-reload watch page when offline');
+    } finally {
+      Date.now = origNow;
+    }
+    // 7h. Single-YouTube-Tab userscript coordinator + same-tab internal link guard
+    const ytAnchor = createMockElement('a');
+    ytAnchor.setAttribute('href', 'https://m.youtube.com/watch?v=next_vid');
+    ytAnchor.setAttribute('target', '_blank');
+    doc.body.appendChild(ytAnchor);
+    doc.dispatchEvent({ type: 'click', target: ytAnchor });
+    assert.strictEqual(ytAnchor.getAttribute('target'), null, 'Internal YouTube links must strip target="_blank" to stay in one tab');
+
+    const extAnchor = createMockElement('a');
+    extAnchor.setAttribute('href', 'https://example.com/article');
+    extAnchor.setAttribute('target', '_blank');
+    doc.body.appendChild(extAnchor);
+    doc.dispatchEvent({ type: 'click', target: extAnchor });
+    assert.strictEqual(extAnchor.getAttribute('target'), '_blank', 'External links must keep target="_blank"');
+
+    // Receiving a tab claim from another YouTube tab pauses active video, exits PiP & attempts window.close()
+    video.paused = false;
+    video.webkitPresentationMode = 'picture-in-picture';
+    let pausedByTabYield = false;
+    video.pause = () => { pausedByTabYield = true; video.paused = true; };
+    const closeBefore = closeCalls;
+    winEvents.dispatchEvent({
+      type: 'storage',
+      key: '__ytp_safari_active_tab_v1',
+      newValue: JSON.stringify({ type: 'CLAIM_YT_TAB', tabId: 'newer_other_tab_999', ts: Date.now() })
+    });
+    assert.strictEqual(pausedByTabYield, true, 'Older YouTube tab must pause when a newer YouTube tab becomes active');
+    assert.strictEqual(video.webkitPresentationMode, 'inline', 'Older YouTube tab must exit PiP when superseded');
+    assert.strictEqual(closeCalls, closeBefore + 1, 'Older YouTube tab must attempt window.close()');
   }
 
   console.log('[PASS] Runtime integration test: safari-bg-play.js');

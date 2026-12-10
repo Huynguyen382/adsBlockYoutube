@@ -2,6 +2,7 @@ const DEFAULT_SETTINGS = {
   adblockEnabled: true,
   hideAntiAdblock: true,
   safariBgPlay: true,
+  singleYoutubeTab: true,
   speed: 1.0,
   rememberSpeed: true,
   logoEnabled: true,
@@ -10,6 +11,95 @@ const DEFAULT_SETTINGS = {
   hideCountryCode: false,
   blockedCount: 0
 };
+
+const closingTabIds = new Set();
+
+function isYouTubeTabUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be' || host.endsWith('.youtu.be');
+  } catch (err) {
+    return /^https?:\/\/(?:[^/]+\.)?(?:youtube\.com|youtu\.be)(?:[/?#]|$)/i.test(rawUrl);
+  }
+}
+
+async function isSingleYouTubeTabEnabled() {
+  try {
+    const data = await chrome.storage.sync.get({ singleYoutubeTab: DEFAULT_SETTINGS.singleYoutubeTab });
+    return data.singleYoutubeTab !== false;
+  } catch (err) {
+    return true;
+  }
+}
+
+async function enforceSingleYouTubeTab(keepTabId, candidateUrl) {
+  if (typeof keepTabId !== 'number' || keepTabId < 0) return 0;
+  if (closingTabIds.has(keepTabId)) return 0;
+  if (candidateUrl !== undefined && !isYouTubeTabUrl(candidateUrl)) return 0;
+  if (!chrome.tabs || typeof chrome.tabs.query !== 'function' || typeof chrome.tabs.remove !== 'function') return 0;
+
+  const enabled = await isSingleYouTubeTabEnabled();
+  if (!enabled) return 0;
+
+  try {
+    const allTabs = await chrome.tabs.query({});
+    if (!Array.isArray(allTabs) || allTabs.length <= 1) return 0;
+
+    // Verify keepTab still exists and is on YouTube (if candidateUrl was not provided)
+    const keepTab = allTabs.find((t) => t && t.id === keepTabId);
+    const keepUrl = candidateUrl || (keepTab && (keepTab.url || keepTab.pendingUrl)) || '';
+    if (!isYouTubeTabUrl(keepUrl)) return 0;
+
+    const toClose = [];
+    for (const tab of allTabs) {
+      if (!tab || typeof tab.id !== 'number' || tab.id === keepTabId) continue;
+      if (closingTabIds.has(tab.id)) continue;
+      const tabUrl = tab.url || tab.pendingUrl || '';
+      if (isYouTubeTabUrl(tabUrl)) {
+        toClose.push(tab.id);
+      }
+    }
+
+    if (toClose.length === 0) return 0;
+
+    toClose.forEach((id) => closingTabIds.add(id));
+    try {
+      await chrome.tabs.remove(toClose);
+    } catch (bulkErr) {
+      // Fallback for Safari iOS versions that prefer removing one tab at a time
+      for (const id of toClose) {
+        try {
+          await chrome.tabs.remove(id);
+        } catch (singleErr) {
+          // Tab may already be closed
+        }
+      }
+    } finally {
+      toClose.forEach((id) => closingTabIds.delete(id));
+    }
+
+    return toClose.length;
+  } catch (err) {
+    return 0;
+  }
+}
+
+async function deduplicateYouTubeTabsOnStartup() {
+  if (!chrome.tabs || typeof chrome.tabs.query !== 'function') return;
+  try {
+    const allTabs = await chrome.tabs.query({});
+    if (!Array.isArray(allTabs)) return;
+    const ytTabs = allTabs.filter((t) => t && typeof t.id === 'number' && isYouTubeTabUrl(t.url || t.pendingUrl || ''));
+    if (ytTabs.length <= 1) return;
+    const keep = ytTabs.find((t) => t.active) || ytTabs[ytTabs.length - 1];
+    await enforceSingleYouTubeTab(keep.id, keep.url || keep.pendingUrl);
+  } catch (err) {
+    // Safe fallback
+  }
+}
 
 const RULESET_ID = 'youtube_ads_rules';
 const SESSION_TAB_COUNTS_KEY = 'tabCounts';
@@ -134,6 +224,7 @@ chrome.runtime.onStartup.addListener(async () => {
   try {
     const { adblockEnabled } = await chrome.storage.sync.get({ adblockEnabled: true });
     await syncRuleset(Boolean(adblockEnabled));
+    await deduplicateYouTubeTabsOnStartup();
   } catch (err) {
     // Safe fallback
   }
@@ -146,13 +237,49 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  closingTabIds.delete(tabId);
   deleteTabCount(tabId);
 });
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+if (chrome.tabs.onCreated && typeof chrome.tabs.onCreated.addListener === 'function') {
+  chrome.tabs.onCreated.addListener((tab) => {
+    if (!tab || typeof tab.id !== 'number') return;
+    const url = tab.pendingUrl || tab.url || '';
+    if (isYouTubeTabUrl(url)) {
+      enforceSingleYouTubeTab(tab.id, url);
+    }
+  });
+}
+
+if (chrome.tabs.onActivated && typeof chrome.tabs.onActivated.addListener === 'function') {
+  chrome.tabs.onActivated.addListener(async (activeInfo) => {
+    if (!activeInfo || typeof activeInfo.tabId !== 'number') return;
+    try {
+      let tab = null;
+      if (typeof chrome.tabs.get === 'function') {
+        tab = await chrome.tabs.get(activeInfo.tabId);
+      } else {
+        const list = await chrome.tabs.query({ active: true, windowId: activeInfo.windowId });
+        tab = Array.isArray(list) ? list[0] : null;
+      }
+      const url = tab && (tab.url || tab.pendingUrl);
+      if (tab && isYouTubeTabUrl(url)) {
+        enforceSingleYouTubeTab(tab.id, url);
+      }
+    } catch (err) {
+      // Tab may have been closed before activation resolved
+    }
+  });
+}
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === 'loading' && changeInfo.url) {
     setTabCount(tabId, 0);
     updateTabBadge(tabId, 0);
+  }
+  const nextUrl = changeInfo.url || (changeInfo.status === 'loading' && tab && (tab.url || tab.pendingUrl)) || '';
+  if (nextUrl && isYouTubeTabUrl(nextUrl)) {
+    enforceSingleYouTubeTab(tabId, nextUrl);
   }
 });
 
