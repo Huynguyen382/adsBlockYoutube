@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.3.3
+// @version      2.3.4
 // @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x, PiP & Hẹn giờ ngủ (15/30/60 phút hoặc tự nhập) ngay dưới video, vuốt video xuống hoặc bấm logo Premium để thu nhỏ PiP và về Trang chủ, phát tắt màn hình Safari và báo cập nhật tức thì từ GitHub.
 // @author       Huynguyen382
 // @match        https://youtube.com/*
@@ -18,7 +18,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '2.3.3';
+  const SCRIPT_VERSION = '2.3.4';
   const SLEEP_STORAGE_KEY = '__ytp_safari_sleep_end_v1';
   const ACTIVE_TAB_STORAGE_KEY = '__ytp_safari_active_tab_v1';
   const ACTIVE_TAB_CHANNEL_NAME = '__ytp_safari_single_tab_v1';
@@ -138,17 +138,28 @@
     !/Chrome|Chromium|CriOS|FxiOS|Edg|EdgiOS|EdgA|OPR|OPiOS|Brave|Firefox|SamsungBrowser|Vivaldi/i.test(ua) &&
     (/Safari/i.test(ua) || (isIosDevice && /AppleWebKit/i.test(ua)));
 
-  // Auto-scroll Safari mobile toolbar/banner hide & top-of-logo scroll lock
-  const BANNER_HIDE_OFFSET = 104;
+  // Safe non-destructive Safari mobile topbar/banner scroll helper (never shifts body or hides logo/search bar)
+  const BANNER_HIDE_OFFSET = 1;
   let bannerScrollLockBound = false;
-  let bannerScrollRafPending = false;
   let toolbarCollapseDoneForHref = '';
+
+  function isSearchUiOpen() {
+    try {
+      const ae = document.activeElement;
+      if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) return true;
+      if (document.querySelector('header[data-mode="searching"], ytm-mobile-topbar-renderer[data-mode="searching"], .mobile-topbar-header[data-mode="searching"]')) {
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
 
   function shouldLockTopScroll() {
     if (!isSafari || !isIosDevice || cfg.hideBannerScrollLock === false) return false;
     const path = (window.location && window.location.pathname) || '';
-    if (/^\/shorts/.test(path)) return false;
+    if (/^\/(?:shorts|watch|results)/.test(path)) return false;
     if (document.fullscreenElement || document.webkitFullscreenElement) return false;
+    if (isSearchUiOpen()) return false;
     return true;
   }
 
@@ -175,66 +186,20 @@
     }
   }
 
-  // Trigger a downward scroll impulse (>100px) so iOS Safari automatically collapses its mobile toolbar & app banner
   function triggerSafariToolbarCollapse(force) {
     syncBannerScrollLockClass();
     if (!shouldLockTopScroll() || getRealHiddenRef()) return;
     const href = (window.location && window.location.href) || '';
-    if (!force && toolbarCollapseDoneForHref === href && Number(window.scrollY || window.pageYOffset || 0) >= BANNER_HIDE_OFFSET) {
-      return;
-    }
+    if (!force && toolbarCollapseDoneForHref === href) return;
     toolbarCollapseDoneForHref = href;
-    try {
-      if (typeof window.scrollTo === 'function') {
-        const curY = Number(window.scrollY || window.pageYOffset || 0);
-        if (curY < BANNER_HIDE_OFFSET) {
-          window.scrollTo(0, BANNER_HIDE_OFFSET + 24);
-          setTimeout(() => {
-            if (!shouldLockTopScroll() || getRealHiddenRef()) return;
-            const yNow = Number(window.scrollY || window.pageYOffset || 0);
-            if (yNow <= BANNER_HIDE_OFFSET + 30) {
-              window.scrollTo(0, BANNER_HIDE_OFFSET);
-            }
-          }, 60);
-        }
-      }
-    } catch (e) {}
+    enforceTopScrollFloor(false);
   }
 
   function initBannerScrollLock() {
     syncBannerScrollLockClass();
     if (bannerScrollLockBound) return;
     bannerScrollLockBound = true;
-
-    const scheduleSnap = () => {
-      if (!shouldLockTopScroll() || getRealHiddenRef()) return;
-      const curY = Number(window.scrollY || window.pageYOffset || 0);
-      if (curY >= BANNER_HIDE_OFFSET) return;
-      if (typeof window.requestAnimationFrame === 'function') {
-        if (bannerScrollRafPending) return;
-        bannerScrollRafPending = true;
-        window.requestAnimationFrame(() => {
-          bannerScrollRafPending = false;
-          enforceTopScrollFloor(false);
-        });
-      } else {
-        enforceTopScrollFloor(false);
-      }
-    };
-
     try {
-      window.addEventListener('scroll', scheduleSnap, { passive: true });
-      window.addEventListener('touchend', () => {
-        if (!shouldLockTopScroll()) return;
-        setTimeout(() => enforceTopScrollFloor(false), 60);
-      }, { passive: true });
-      // First user touch on each page reinforces Safari toolbar collapse if WebKit deferred programmatic scroll at boot
-      window.addEventListener('touchstart', () => {
-        if (!shouldLockTopScroll()) return;
-        if (Number(window.scrollY || window.pageYOffset || 0) < BANNER_HIDE_OFFSET) {
-          triggerSafariToolbarCollapse(true);
-        }
-      }, { passive: true });
       document.addEventListener('fullscreenchange', syncBannerScrollLockClass, true);
       document.addEventListener('webkitfullscreenchange', syncBannerScrollLockClass, true);
     } catch (e) {}
@@ -1422,7 +1387,7 @@
       if (!cfg.bgPlayEnabled || !video || video.ended || !shouldBePlaying) return false;
       if (isUserIntentionalPause(now)) return false;
 
-      const recentlyBg = now - lastBackgroundTime < 1500;
+      const recentlyBg = now - lastBackgroundTime < 4000;
       const recentlyExitedFs = now - lastFullscreenExitTime < 1200;
       const recentlyEnteredPip = now - lastPipTransitionTime < 1200;
       const recentlyRestoredFromPip = now - lastPipExitRestoreTime < 1200;
@@ -1436,7 +1401,7 @@
       if (isUserIntentionalPause(now)) return false;
       if (isInPipMode(video)) return false;
 
-      const recentlyBg = now - lastBackgroundTime < 1500;
+      const recentlyBg = now - lastBackgroundTime < 4000;
       const recentlyExitedFs = now - lastFullscreenExitTime < 1200;
       const recentlyRestoredFromPip = now - lastPipExitRestoreTime < 1200;
       return recentlyBg || recentlyExitedFs || recentlyRestoredFromPip;
@@ -1629,8 +1594,13 @@
         lastBackgroundTime = Date.now();
         resumeAttempts = 0;
         ensurePlaybackAudioSession();
-        if (v && shouldBePlaying && !v.ended && v.paused) {
-          tryPlaySync(v);
+        try {
+          if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing';
+        } catch (e) {}
+        // Non-PiP background audio: iOS WebKit often fires native pause 100ms-2000ms AFTER visibilitychange!
+        // Schedule staggered resume checks even if v.paused is still false at t=0ms.
+        if (v && shouldBePlaying && !v.ended) {
+          safeResumeVideo(v, [80, 250, 600, 1200, 2200]);
         }
       }
       if (evt && typeof evt.stopImmediatePropagation === 'function') {
@@ -1910,6 +1880,7 @@
       addInternalListener(video, 'loadedmetadata', syncRate);
       addInternalListener(video, 'play', () => {
         resumeAttempts = 0;
+        intentionalMediaSessionPause = false;
         shouldBePlaying = true;
         ensurePlaybackAudioSession();
         syncRate();
@@ -1922,6 +1893,7 @@
       });
       addInternalListener(video, 'playing', () => {
         resumeAttempts = 0;
+        intentionalMediaSessionPause = false;
         shouldBePlaying = true;
         ensurePlaybackAudioSession();
       });
@@ -1989,12 +1961,12 @@
             shouldBePlaying = false;
             return;
           }
-          if (shouldAutoResumeNativePause(video, now) && resumeAttempts < 3) {
+          if (shouldAutoResumeNativePause(video, now) && resumeAttempts < 6) {
             resumeAttempts++;
             if (evt && typeof evt.stopImmediatePropagation === 'function') {
               evt.stopImmediatePropagation();
             }
-            safeResumeVideo(video, [40, 180]);
+            safeResumeVideo(video, [60, 220, 600, 1200]);
           } else {
             shouldBePlaying = false;
           }
@@ -2027,7 +1999,16 @@
         const v = getActiveVideo();
         if (v) {
           shouldBePlaying = true;
+          resumeAttempts = 0;
+          lastBackgroundTime = Date.now();
           ensurePlaybackAudioSession();
+          try {
+            if (ms) ms.playbackState = 'playing';
+          } catch (e) {}
+          const mp = getMoviePlayerApi();
+          try {
+            if (mp && typeof mp.playVideo === 'function') mp.playVideo();
+          } catch (e) {}
           const p = v.play();
           if (p && typeof p.catch === 'function') p.catch(() => {});
         }
@@ -3430,9 +3411,8 @@
       '.open-app-button, a[href^="vnd.youtube"], a[href^="intent://"], a[href*="applinks"],',
       '#player-ads, #masthead-ad, .ad-showing .ytp-ad-overlay-container { display: none !important; }',
 
-      // Auto-scroll Safari mobile toolbar/banner hide & top-of-logo scroll lock on iOS Safari
-      'html.ytp-safari-banner-lock, html.ytp-safari-banner-lock body { overscroll-behavior-y: none !important; }',
-      'html.ytp-safari-banner-lock body { padding-top: 104px !important; min-height: calc(100vh + 120px) !important; box-sizing: border-box !important; }',
+      // Non-destructive top scroll behavior (never shifts body or breaks mobile header/search bar)
+      'html.ytp-safari-banner-lock, html.ytp-safari-banner-lock body { overscroll-behavior-y: contain !important; }',
 
       // Keep active PiP <video> rendered (overrides #player[hidden] { display: none }) while browsing Home
       'html.ytp-safari-pip-home-active #player-container-id, html.ytp-safari-pip-home-active .player-container,',
@@ -3446,9 +3426,10 @@
       // 1-tap return-to-watch pill shown on Home while PiP is playing
       '#ytp-safari-return-watch-btn { position: fixed; left: 12px; bottom: 64px; z-index: 2147483641; background: #0A84FF !important; color: #FFFFFF !important; border: none !important; border-radius: 20px; padding: 9px 15px; font: 800 13px -apple-system, sans-serif; box-shadow: 0 4px 16px rgba(10,132,255,0.45); letter-spacing: 0.2px; }',
 
-      // Single crisp Premium logo (reliable touch target on iOS Safari)
+      // Single crisp Premium logo (reliable touch target on iOS Safari, hides cleanly in search mode)
       '.ytp-safari-orig-logo-hidden { display: none !important; }',
-      '.ytp-safari-logo-host { display: inline-flex !important; align-items: center !important; min-width: 97px !important; min-height: 36px !important; width: auto !important; max-width: none !important; overflow: visible !important; pointer-events: auto !important; cursor: pointer !important; touch-action: manipulation !important; }',
+      '.ytp-safari-logo-host { display: inline-flex !important; align-items: center !important; min-width: 97px !important; max-width: 112px !important; min-height: 36px !important; width: auto !important; flex-shrink: 0 !important; overflow: hidden !important; pointer-events: auto !important; cursor: pointer !important; touch-action: manipulation !important; }',
+      '.ytp-safari-logo-host[hidden], header[data-mode="searching"] .ytp-safari-logo-host, ytm-mobile-topbar-renderer[data-mode="searching"] .ytp-safari-logo-host, .mobile-topbar-header[data-mode="searching"] .ytp-safari-logo-host, ytm-mobile-topbar-renderer.in-search-mode .ytp-safari-logo-host { display: none !important; }',
 
       // Inline bar directly below the video player
       '#ytp-safari-watch-bar.ytp-safari-bar-inline { display: flex !important; align-items: center; gap: 10px; padding: 10px 14px 6px; width: 100%; box-sizing: border-box; position: relative; z-index: 20; }',
