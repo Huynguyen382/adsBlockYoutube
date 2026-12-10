@@ -2364,43 +2364,48 @@ async function testSafariBgPlayRuntime() {
     ctx.open('https://m.youtube.com/watch?v=same_tab_vid', '_blank');
     assert.strictEqual(assignedUrl, 'https://m.youtube.com/watch?v=same_tab_vid', 'window.open() on YouTube URL must redirect in same tab');
 
-    // 7i. Logo/Search bar safety & non-PiP delayed background pause recovery (v2.3.4)
-    const injectedCss = doc.getElementById('ytp-shield-safari-css-v21');
-    assert.ok(injectedCss, 'Safari CSS must be injected');
-    assert.strictEqual(
-      injectedCss.textContent.includes('padding-top: 104px'),
-      false,
-      'Must NOT inject body padding-top that breaks mobile header, Premium logo, and search bar'
-    );
+    // 7i. Auto-scroll Safari mobile toolbar/banner hide, pinned topbar & top-of-logo scroll lock (v2.3.4)
+    assert.ok(doc.documentElement.classList.contains('ytp-safari-banner-lock'), 'iOS Safari must enable top scroll-lock class');
+    const injectedCssEl = doc.getElementById('ytp-shield-safari-css-v21');
     assert.ok(
-      injectedCss.textContent.includes('[data-mode="searching"] .ytp-safari-logo-host'),
-      'Premium logo must hide cleanly when mobile search bar opens'
+      injectedCssEl && injectedCssEl.textContent.includes('ytm-mobile-topbar-renderer') && injectedCssEl.textContent.includes('translateY(0) !important'),
+      'Scroll-lock CSS must pin Premium logo & search topbar visible at top: 0'
     );
+    assert.ok(scrollToCalls.some((y) => y >= 104), 'Boot must auto-scroll down >=104px to collapse Safari mobile toolbar & banner');
+    // User scrolls up above logo floor (scrollY = 12) -> snaps back to 104
+    ctx.scrollY = 12;
+    const countBeforeSnap = scrollToCalls.length;
+    winEvents.dispatchEvent({ type: 'scroll' });
+    assert.strictEqual(ctx.scrollY, 104, 'Scrolling up past logo floor must lock back at 104px');
+    assert.ok(scrollToCalls.length > countBeforeSnap, 'Scroll lock must invoke window.scrollTo(0, 104)');
+    // User scrolls normally below floor (scrollY = 400) -> untouched
+    ctx.scrollY = 400;
+    const countBeforeNormal = scrollToCalls.length;
+    winEvents.dispatchEvent({ type: 'scroll' });
+    assert.strictEqual(ctx.scrollY, 400, 'Normal downward scrolling must not be interrupted');
+    assert.strictEqual(scrollToCalls.length, countBeforeNormal);
 
-    // Non-PiP background audio: delayed native pause (~1800ms after lock) MUST auto-resume via video.play()
+    // 7j. Non-PiP inline background audio watchdog resumes late native iOS pause (e.g. 2500ms after lock)
     mockLocation.pathname = '/watch';
-    mockLocation.href = 'https://m.youtube.com/watch?v=bg_non_pip';
+    mockLocation.href = 'https://m.youtube.com/watch?v=bg_nonpip';
     video.webkitPresentationMode = 'inline';
     video.paused = false;
     video.ended = false;
+    let nonPipResumeCount = 0;
+    video.play = () => { nonPipResumeCount++; video.paused = false; return Promise.resolve(); };
     video.dispatchEvent({ type: 'play' });
-    let bgResumePlayCalls = 0;
-    video.play = () => {
-      bgResumePlayCalls++;
-      video.paused = false;
-      return Promise.resolve();
-    };
     const origNowBg = Date.now;
     let bgOffset = 0;
     Date.now = () => origNowBg() + bgOffset;
     try {
       realHidden = true;
       doc.dispatchEvent({ type: 'visibilitychange' });
-      // iOS WebKit fires native pause 1800ms AFTER locking screen without PiP
-      bgOffset = 1800;
+      // Simulate iOS pausing inline video 2.5s after lock (outside old 1.5s window, inside new 4.5s window)
+      bgOffset = 2500;
       video.paused = true;
       video.dispatchEvent({ type: 'pause' });
-      assert.ok(bgResumePlayCalls >= 1, 'Delayed non-PiP iOS background pause (1800ms) must auto-resume audio');
+      await new Promise((r) => setTimeout(r, 40));
+      assert.ok(nonPipResumeCount >= 1, 'Non-PiP inline background pause at 2.5s must auto-resume');
       assert.strictEqual(video.paused, false, 'Video must resume playing in background without PiP');
     } finally {
       realHidden = false;

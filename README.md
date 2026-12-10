@@ -11,7 +11,7 @@ Phiên bản chuyên biệt dành cho **Safari trên iPhone, iPad và macOS** (n
 1. **Chặn quảng cáo kiểu Brave nâng cấp toàn diện & Ẩn gợi ý mở app YouTube trong trang**
    - Lọc trực tiếp `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams`, `richItemRenderer.content` (quảng cáo Feed mới), `engagement-panel-ads` và `player_response` qua `ytInitial*`, `JSON.parse`, `fetch` (`json`/`text`/`clone`) và `XMLHttpRequest`.
    - Bổ sung **Fallback Ad-Skipper** tự tắt tiếng, tua hết và bấm "Bỏ qua quảng cáo" nếu có quảng cáo SSAI lọt qua, sau đó khôi phục âm lượng và tốc độ gốc.
-   - Xóa thẻ `<meta name="apple-itunes-app">` từ `document-start` và ẩn các hộp thoại/nút mời mở app YouTube trong trang mà không làm lệch logo Premium hay thanh tìm kiếm.
+   - Xóa thẻ `<meta name="apple-itunes-app">` từ `document-start`, ẩn các hộp thoại/nút mời mở app YouTube trong trang, đồng thời **tự động cuộn kích hoạt ẩn thanh công cụ Safari mobile & khóa trần cuộn ngay sát phần logo (`104px`, `v2.3.3`)** (kèm `overscroll-behavior-y: none`) để thu gọn thanh công cụ & Universal Links **"MỞ trong ứng dụng YouTube"** (có nút bật/tắt **🔒 Cuộn ẩn banner mở app** trong bảng `⚡ 1x`).
 2. **Phát tắt màn hình & Cửa sổ nổi PiP mượt mà trên iOS Safari**
    - Bật `navigator.audioSession.type = 'playback'` (iOS 16.4+), chặn YouTube đăng ký listener `visibilitychange` / `blur` / `pagehide` / `freeze` ngay từ `document-start`, tự gắn lại điều khiển **MediaSession** (màn hình khóa / AirPods) mỗi khi chuyển video.
    - **Vuốt khung video đang phát từ trên xuống** (giữ nguyên độ mượt cuộn 60/120Hz và thao tác Pull-to-Refresh khi video đang dừng) hoặc **bấm vào logo YouTube `Premium`** để tự động thu nhỏ video sang cửa sổ nổi **PiP** và quay về **Trang chủ** mượt mà bằng SPA.
