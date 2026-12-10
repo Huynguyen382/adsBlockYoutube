@@ -46,15 +46,36 @@ async function enforceSingleYouTubeTab(keepTabId, candidateUrl) {
 
   try {
     const allTabs = await chrome.tabs.query({});
-    if (!Array.isArray(allTabs) || allTabs.length <= 1) return 0;
+    const mergedById = new Map();
+    if (Array.isArray(allTabs)) {
+      for (const t of allTabs) {
+        if (t && typeof t.id === 'number') mergedById.set(t.id, t);
+      }
+    }
+    try {
+      const ytQueried = await chrome.tabs.query({
+        url: ['*://*.youtube.com/*', '*://youtube.com/*', '*://*.youtu.be/*', '*://youtu.be/*']
+      });
+      if (Array.isArray(ytQueried)) {
+        for (const t of ytQueried) {
+          if (t && typeof t.id === 'number' && !mergedById.has(t.id)) {
+            mergedById.set(t.id, t);
+          }
+        }
+      }
+    } catch (qErr) {
+      // Ignore if mock or browser does not support URL pattern filter
+    }
+    const tabList = Array.from(mergedById.values());
+    if (tabList.length <= 1) return 0;
 
     // Verify keepTab still exists and is on YouTube (if candidateUrl was not provided)
-    const keepTab = allTabs.find((t) => t && t.id === keepTabId);
+    const keepTab = mergedById.get(keepTabId);
     const keepUrl = candidateUrl || (keepTab && (keepTab.url || keepTab.pendingUrl)) || '';
     if (!isYouTubeTabUrl(keepUrl)) return 0;
 
     const toClose = [];
-    for (const tab of allTabs) {
+    for (const tab of tabList) {
       if (!tab || typeof tab.id !== 'number' || tab.id === keepTabId) continue;
       if (closingTabIds.has(tab.id)) continue;
       const tabUrl = tab.url || tab.pendingUrl || '';
@@ -277,7 +298,10 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     setTabCount(tabId, 0);
     updateTabBadge(tabId, 0);
   }
-  const nextUrl = changeInfo.url || (changeInfo.status === 'loading' && tab && (tab.url || tab.pendingUrl)) || '';
+  const nextUrl =
+    changeInfo.url ||
+    ((changeInfo.status === 'loading' || changeInfo.status === 'complete') && tab && (tab.url || tab.pendingUrl)) ||
+    '';
   if (nextUrl && isYouTubeTabUrl(nextUrl)) {
     enforceSingleYouTubeTab(tabId, nextUrl);
   }
@@ -319,6 +343,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ tabBlocked, totalBlocked: blockedCount });
     })();
 
+    return true;
+  }
+
+  if (message.type === 'CLAIM_SINGLE_YOUTUBE_TAB') {
+    const tabId = sender?.tab?.id;
+    const url = message.url || sender?.tab?.url || '';
+    (async () => {
+      const closedCount = typeof tabId === 'number' ? await enforceSingleYouTubeTab(tabId, url || undefined) : 0;
+      sendResponse({ ok: true, closedCount });
+    })();
     return true;
   }
 

@@ -57,6 +57,27 @@
     }
   });
 
+  function notifyClaimSingleTab() {
+    if (window.top !== window) return;
+    if (document.hidden) return;
+    try {
+      chrome.runtime.sendMessage({ type: 'CLAIM_SINGLE_YOUTUBE_TAB', url: window.location.href }, () => {
+        void chrome.runtime.lastError;
+      });
+    } catch (err) {
+      // Ignore invalidated context
+    }
+  }
+
+  notifyClaimSingleTab();
+  window.addEventListener('pageshow', notifyClaimSingleTab);
+  window.addEventListener('yt-navigate-finish', notifyClaimSingleTab);
+  window.addEventListener('popstate', notifyClaimSingleTab);
+  window.addEventListener('ytp-ext-claim-single-tab', notifyClaimSingleTab);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) notifyClaimSingleTab();
+  });
+
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'sync') return;

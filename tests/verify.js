@@ -1109,19 +1109,38 @@ async function testBackgroundRuntime() {
   await syncStorage.set({ adblockEnabled: false });
   assert.deepStrictEqual(dnrState.enabled, []);
 
-  // 5. Single YouTube tab enforcement: opening a new YouTube tab closes older YouTube tabs ONLY (keeps Google/other tabs)
+  // 5. Single YouTube tab enforcement across ALL paths (/watch, /shorts, /results, /@handle, youtu.be)
+  mockTabs.push(
+    { id: 45, url: 'https://m.youtube.com/shorts/short123', active: false },
+    { id: 46, url: 'https://www.youtube.com/results?search_query=music', active: false },
+    { id: 47, url: 'https://youtu.be/shortlink1', active: false }
+  );
   const newYtTab = { id: 99, url: 'https://m.youtube.com/watch?v=new2', active: true };
   mockTabs.push(newYtTab);
+  // Trigger with status='complete' (without changeInfo.url) to verify Safari iOS fallback path
   for (const fn of lifecycle.onUpdated) {
-    await fn(99, { status: 'loading', url: newYtTab.url }, newYtTab);
+    await fn(99, { status: 'complete' }, newYtTab);
   }
-  await new Promise((r) => setTimeout(r, 10));
-  assert.deepStrictEqual(removedTabIds, [42], 'Older YouTube tab must be closed automatically');
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepStrictEqual(
+    removedTabIds.slice().sort((a, b) => a - b),
+    [42, 45, 46, 47],
+    'ALL older YouTube tabs across every path (/watch, /shorts, /results, youtu.be) must be closed automatically'
+  );
   assert.deepStrictEqual(
     mockTabs.map((t) => t.id),
     [43, 44, 99],
     'Non-YouTube tabs (Google, accounts.google.com) and the new YouTube tab must stay open'
   );
+
+  // 5b. CLAIM_SINGLE_YOUTUBE_TAB message from content-bridge closes other YouTube tabs on any path
+  mockTabs.push({ id: 48, url: 'https://m.youtube.com/@somechannel/videos', active: false });
+  const claimRes = await sendMessage(
+    { type: 'CLAIM_SINGLE_YOUTUBE_TAB', url: 'https://m.youtube.com/watch?v=new2' },
+    { tab: { id: 99, url: 'https://m.youtube.com/watch?v=new2' } }
+  );
+  assert.strictEqual(claimRes.closedCount, 1, 'CLAIM_SINGLE_YOUTUBE_TAB must close other YouTube channel/video tabs');
+  assert.deepStrictEqual(mockTabs.map((t) => t.id), [43, 44, 99]);
 
   // 6. Respect singleYoutubeTab = false
   await syncStorage.set({ singleYoutubeTab: false });
@@ -1131,7 +1150,7 @@ async function testBackgroundRuntime() {
     await fn(anotherYtTab);
   }
   await new Promise((r) => setTimeout(r, 10));
-  assert.deepStrictEqual(removedTabIds, [42], 'Must NOT close YouTube tabs when singleYoutubeTab is disabled');
+  assert.strictEqual(mockTabs.some((t) => t.id === 99), true, 'Must NOT close YouTube tabs when singleYoutubeTab is disabled');
 
   console.log('[PASS] Runtime integration test: background.js');
 }
@@ -2214,9 +2233,9 @@ async function testSafariBgPlayRuntime() {
 
     // 7a. Single-instance guard: running a second copy must not throw or overwrite version
     const activeVerBefore = ctx.__ytpSafariShieldActiveVersion;
-    assert.strictEqual(activeVerBefore, '2.3.2', 'Active version marker must be set to 2.3.2');
+    assert.strictEqual(activeVerBefore, '2.3.3', 'Active version marker must be set to 2.3.3');
     vm.runInNewContext(userScriptCode, ctx);
-    assert.strictEqual(ctx.__ytpSafariShieldActiveVersion, '2.3.2');
+    assert.strictEqual(ctx.__ytpSafariShieldActiveVersion, '2.3.3');
 
     // 7b. Paused swipe-down must NOT prevent Pull-to-Refresh or navigate Home
     video.paused = true;
@@ -2348,15 +2367,15 @@ async function testSafariBgPlayRuntime() {
     assert.strictEqual(video.webkitPresentationMode, 'inline', 'Older YouTube tab must exit PiP when superseded');
     assert.strictEqual(closeCalls, closeBefore + 1, 'Older YouTube tab must attempt window.close()');
 
-    // 7i. Auto-scroll banner cover & top-of-logo scroll lock (v2.3.2)
+    // 7i. Auto-scroll Safari toolbar + banner cover & top-of-logo scroll lock (v2.3.3)
     assert.ok(doc.documentElement.classList.contains('ytp-safari-banner-lock'), 'iOS Safari must enable top scroll-lock class');
-    assert.ok(scrollToCalls.includes(68), 'Boot must auto-scroll down 68px to collapse iOS Universal Links banner');
-    // User scrolls up above logo floor (scrollY = 12) -> snaps back to 68
+    assert.ok(scrollToCalls.includes(112), 'Boot must auto-scroll down 112px to collapse iOS Safari toolbar & banner');
+    // User scrolls up above logo floor (scrollY = 12) -> snaps back to 112
     ctx.scrollY = 12;
     const countBeforeSnap = scrollToCalls.length;
     winEvents.dispatchEvent({ type: 'scroll' });
-    assert.strictEqual(ctx.scrollY, 68, 'Scrolling up past logo floor must lock back at 68px');
-    assert.ok(scrollToCalls.length > countBeforeSnap, 'Scroll lock must invoke window.scrollTo(0, 68)');
+    assert.strictEqual(ctx.scrollY, 112, 'Scrolling up past logo floor must lock back at 112px');
+    assert.ok(scrollToCalls.length > countBeforeSnap, 'Scroll lock must invoke window.scrollTo(0, 112)');
     // User scrolls normally below floor (scrollY = 400) -> untouched
     ctx.scrollY = 400;
     const countBeforeNormal = scrollToCalls.length;
