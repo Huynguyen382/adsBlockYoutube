@@ -6,7 +6,7 @@ Phiên bản chuyên biệt dành cho **Safari trên iPhone, iPad và macOS** (n
 
 ---
 
-## Tính năng nổi bật (`v2.3.4`)
+## Tính năng nổi bật (`v2.3.5`)
 
 1. **Chặn quảng cáo kiểu Brave nâng cấp toàn diện & Ẩn gợi ý mở app YouTube trong trang**
    - Lọc trực tiếp `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams`, `richItemRenderer.content` (quảng cáo Feed mới), `engagement-panel-ads` và `player_response` qua `ytInitial*`, `JSON.parse`, `fetch` (`json`/`text`/`clone`) và `XMLHttpRequest`.

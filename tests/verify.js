@@ -2225,9 +2225,9 @@ async function testSafariBgPlayRuntime() {
 
     // 7a. Single-instance guard: running a second copy must not throw or overwrite version
     const activeVerBefore = ctx.__ytpSafariShieldActiveVersion;
-    assert.strictEqual(activeVerBefore, '2.3.4', 'Active version marker must be set to 2.3.4');
+    assert.strictEqual(activeVerBefore, '2.3.5', 'Active version marker must be set to 2.3.5');
     vm.runInNewContext(userScriptCode, ctx);
-    assert.strictEqual(ctx.__ytpSafariShieldActiveVersion, '2.3.4');
+    assert.strictEqual(ctx.__ytpSafariShieldActiveVersion, '2.3.5');
 
     // 7b. Paused swipe-down must NOT prevent Pull-to-Refresh or navigate Home
     video.paused = true;
