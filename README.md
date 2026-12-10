@@ -6,13 +6,12 @@ Phiên bản chuyên biệt dành cho **Safari trên iPhone, iPad và macOS** (n
 
 ---
 
-## Tính năng nổi bật (`v2.3.1`)
+## Tính năng nổi bật (`v2.3.2`)
 
 1. **Chặn quảng cáo kiểu Brave nâng cấp toàn diện & Ẩn gợi ý mở app YouTube trong trang**
    - Lọc trực tiếp `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams`, `richItemRenderer.content` (quảng cáo Feed mới), `engagement-panel-ads` và `player_response` qua `ytInitial*`, `JSON.parse`, `fetch` (`json`/`text`/`clone`) và `XMLHttpRequest`.
    - Bổ sung **Fallback Ad-Skipper** tự tắt tiếng, tua hết và bấm "Bỏ qua quảng cáo" nếu có quảng cáo SSAI lọt qua, sau đó khôi phục âm lượng và tốc độ gốc.
-   - Xóa thẻ `<meta name="apple-itunes-app">` từ `document-start` và ẩn các hộp thoại/nút mời mở app YouTube nằm bên trong trang web.
-   - *(Lưu ý: Thanh màu đen có nút **`MỞ`** xanh dương nằm ở trên cùng Safari khi iPhone có cài sẵn ứng dụng YouTube gốc là **Universal Links Banner do chính hệ điều hành iOS vẽ ngoài trang web**, nên không một extension Safari nào ẩn được — chỉ mất hẳn khi gỡ ứng dụng YouTube gốc hoặc dùng chế độ Trang web cho máy tính).*
+   - Xóa thẻ `<meta name="apple-itunes-app">` từ `document-start`, ẩn các hộp thoại/nút mời mở app YouTube trong trang, đồng thời **tự động cuộn xuống `68px` và khóa trần cuộn ngay sát phần logo (`v2.3.2`)** (kèm `overscroll-behavior-y: none`) để thu gọn thanh Universal Links **"MỞ trong ứng dụng YouTube"** của iOS Safari (có nút bật/tắt **🔒 Cuộn ẩn banner mở app** trong bảng `⚡ 1x`).
 2. **Phát tắt màn hình & Cửa sổ nổi PiP mượt mà trên iOS Safari**
    - Bật `navigator.audioSession.type = 'playback'` (iOS 16.4+), chặn YouTube đăng ký listener `visibilitychange` / `blur` / `pagehide` / `freeze` ngay từ `document-start`, tự gắn lại điều khiển **MediaSession** (màn hình khóa / AirPods) mỗi khi chuyển video.
    - **Vuốt khung video đang phát từ trên xuống** (giữ nguyên độ mượt cuộn 60/120Hz và thao tác Pull-to-Refresh khi video đang dừng) hoặc **bấm vào logo YouTube `Premium`** để tự động thu nhỏ video sang cửa sổ nổi **PiP** và quay về **Trang chủ** mượt mà bằng SPA.

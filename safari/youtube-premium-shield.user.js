@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.3.1
+// @version      2.3.2
 // @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x, PiP & Hẹn giờ ngủ (15/30/60 phút hoặc tự nhập) ngay dưới video, vuốt video xuống hoặc bấm logo Premium để thu nhỏ PiP và về Trang chủ, phát tắt màn hình Safari và báo cập nhật tức thì từ GitHub.
 // @author       Huynguyen382
 // @match        https://www.youtube.com/*
@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '2.3.1';
+  const SCRIPT_VERSION = '2.3.2';
   const SLEEP_STORAGE_KEY = '__ytp_safari_sleep_end_v1';
   const ACTIVE_TAB_STORAGE_KEY = '__ytp_safari_active_tab_v1';
   const ACTIVE_TAB_CHANNEL_NAME = '__ytp_safari_single_tab_v1';
@@ -55,6 +55,7 @@
   const DEFAULT_CFG = {
     adblockEnabled: true,
     bgPlayEnabled: true,
+    hideBannerScrollLock: true,
     speed: 1.0,
     logoEnabled: true
   };
@@ -130,9 +131,78 @@
   cfg.speed = clampSpeed(cfg.speed);
 
   const ua = String(navigator.userAgent || '');
+  const isIosDevice = /(?:iPhone|iPad|iPod)/i.test(ua);
   const isSafari =
     !/Chrome|Chromium|CriOS|FxiOS|Edg|EdgiOS|EdgA|OPR|OPiOS|Brave|Firefox|SamsungBrowser|Vivaldi/i.test(ua) &&
-    (/Safari/i.test(ua) || (/(?:iPhone|iPad|iPod)/i.test(ua) && /AppleWebKit/i.test(ua)));
+    (/Safari/i.test(ua) || (isIosDevice && /AppleWebKit/i.test(ua)));
+
+  // Auto-scroll banner hide & top-of-logo scroll lock (iOS Safari Universal Links Banner)
+  const BANNER_HIDE_OFFSET = 68;
+  let bannerScrollLockBound = false;
+  let bannerScrollRafPending = false;
+
+  function shouldLockTopScroll() {
+    if (!isSafari || !isIosDevice || cfg.hideBannerScrollLock === false) return false;
+    const path = (window.location && window.location.pathname) || '';
+    if (/^\/shorts/.test(path)) return false;
+    if (document.fullscreenElement || document.webkitFullscreenElement) return false;
+    return true;
+  }
+
+  function getTopScrollFloor() {
+    return shouldLockTopScroll() ? BANNER_HIDE_OFFSET : 0;
+  }
+
+  function syncBannerScrollLockClass() {
+    const html = document.documentElement;
+    if (!html || !html.classList) return;
+    html.classList.toggle('ytp-safari-banner-lock', shouldLockTopScroll());
+  }
+
+  function enforceTopScrollFloor(force) {
+    syncBannerScrollLockClass();
+    if (!shouldLockTopScroll() || getRealHiddenRef()) return;
+    const curY = Number(window.scrollY || window.pageYOffset || 0);
+    if (force || curY < BANNER_HIDE_OFFSET) {
+      try {
+        if (typeof window.scrollTo === 'function') {
+          window.scrollTo(0, BANNER_HIDE_OFFSET);
+        }
+      } catch (e) {}
+    }
+  }
+
+  function initBannerScrollLock() {
+    syncBannerScrollLockClass();
+    if (bannerScrollLockBound) return;
+    bannerScrollLockBound = true;
+
+    const scheduleSnap = () => {
+      if (!shouldLockTopScroll() || getRealHiddenRef()) return;
+      const curY = Number(window.scrollY || window.pageYOffset || 0);
+      if (curY >= BANNER_HIDE_OFFSET) return;
+      if (typeof window.requestAnimationFrame === 'function') {
+        if (bannerScrollRafPending) return;
+        bannerScrollRafPending = true;
+        window.requestAnimationFrame(() => {
+          bannerScrollRafPending = false;
+          enforceTopScrollFloor(false);
+        });
+      } else {
+        enforceTopScrollFloor(false);
+      }
+    };
+
+    try {
+      window.addEventListener('scroll', scheduleSnap, { passive: true });
+      window.addEventListener('touchend', () => {
+        if (!shouldLockTopScroll()) return;
+        setTimeout(() => enforceTopScrollFloor(false), 60);
+      }, { passive: true });
+      document.addEventListener('fullscreenchange', syncBannerScrollLockClass, true);
+      document.addEventListener('webkitfullscreenchange', syncBannerScrollLockClass, true);
+    } catch (e) {}
+  }
 
   function getActiveVideo() {
     try {
@@ -2787,7 +2857,7 @@
 
       if (isDraggingDown) {
         // Prevent iOS Safari Pull-to-Refresh reload while swiping down on a playing video
-        if ((window.scrollY || 0) <= 5 && evt.cancelable) {
+        if ((window.scrollY || 0) <= getTopScrollFloor() + 8 && evt.cancelable) {
           evt.preventDefault();
         }
         const hint = getSwipeHintEl();
@@ -3129,6 +3199,30 @@
 
     sheet.appendChild(actions);
 
+    const bannerLockBtn = document.createElement('button');
+    bannerLockBtn.id = 'ytp-safari-banner-lock-btn';
+    bannerLockBtn.type = 'button';
+    bannerLockBtn.className = 'ytp-ss-action';
+    bannerLockBtn.style.width = '100%';
+    bannerLockBtn.style.marginBottom = '10px';
+    const updateBannerLockBtn = () => {
+      const on = cfg.hideBannerScrollLock !== false;
+      bannerLockBtn.textContent = on ? '🔒 Cuộn ẩn banner mở app: BẬT' : '🔒 Cuộn ẩn banner mở app: TẮT';
+      bannerLockBtn.classList.toggle('active', on);
+    };
+    updateBannerLockBtn();
+    bannerLockBtn.addEventListener('click', () => {
+      cfg.hideBannerScrollLock = cfg.hideBannerScrollLock === false;
+      saveCfg(cfg);
+      updateBannerLockBtn();
+      if (cfg.hideBannerScrollLock) {
+        enforceTopScrollFloor(true);
+      } else {
+        syncBannerScrollLockClass();
+      }
+    });
+    sheet.appendChild(bannerLockBtn);
+
     const ctrlSleepBtn = document.createElement('button');
     ctrlSleepBtn.id = 'ytp-safari-ctrl-sleep-btn';
     ctrlSleepBtn.type = 'button';
@@ -3274,6 +3368,10 @@
       '.open-app-button, a[href^="vnd.youtube"], a[href^="intent://"], a[href*="applinks"],',
       '#player-ads, #masthead-ad, .ad-showing .ytp-ad-overlay-container { display: none !important; }',
 
+      // Auto-scroll banner hide & top-of-logo scroll lock on iOS Safari
+      'html.ytp-safari-banner-lock, html.ytp-safari-banner-lock body { overscroll-behavior-y: none !important; }',
+      'html.ytp-safari-banner-lock body { padding-top: 68px !important; min-height: calc(100vh + 72px) !important; box-sizing: border-box !important; }',
+
       // Keep active PiP <video> rendered (overrides #player[hidden] { display: none }) while browsing Home
       'html.ytp-safari-pip-home-active #player-container-id, html.ytp-safari-pip-home-active .player-container,',
       'html.ytp-safari-pip-home-active #player, html.ytp-safari-pip-home-active #player[hidden],',
@@ -3348,13 +3446,16 @@
     removeSmartAppBannerMeta();
     hideInPageOpenAppPrompts();
     injectStyle();
+    initBannerScrollLock();
+    enforceTopScrollFloor(true);
     applyPremiumLogo();
     ensureInlineControls();
     initVideoSwipeDownToPipHome();
-    [300, 1000, 2500].forEach((ms) => {
+    [120, 450, 1000, 2500].forEach((ms) => {
       setTimeout(() => {
         removeSmartAppBannerMeta();
         hideInPageOpenAppPrompts();
+        enforceTopScrollFloor(false);
         applyPremiumLogo();
         ensureInlineControls();
       }, ms);
@@ -3390,6 +3491,7 @@
         }
         if (typeof setupMediaSessionRef === 'function') setupMediaSessionRef();
         hideInPageOpenAppPrompts();
+        enforceTopScrollFloor(false);
         ensureInlineControls();
         applyPremiumLogo(true);
       } else {

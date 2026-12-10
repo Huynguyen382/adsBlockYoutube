@@ -1437,6 +1437,7 @@ async function testSafariBgPlayRuntime() {
       innerWidth: 390,
       innerHeight: 844,
       scrollY: 0,
+      scrollTo(x, y) { this.scrollY = y; scrollToCalls.push(y); },
       history: mockHistory,
       location: mockLocation,
       navigator: {
@@ -1742,6 +1743,7 @@ async function testSafariBgPlayRuntime() {
       innerWidth: 390,
       innerHeight: 844,
       scrollY: 0,
+      scrollTo(x, y) { this.scrollY = y; scrollToCalls.push(y); },
       history: { length: 1, pushState() {}, replaceState() {}, back() {} },
       location: { href: 'https://m.youtube.com/watch?v=abc123', pathname: '/watch', assign() {} },
       navigator: {
@@ -1866,6 +1868,7 @@ async function testSafariBgPlayRuntime() {
       innerWidth: 390,
       innerHeight: 844,
       scrollY: 0,
+      scrollTo(x, y) { this.scrollY = y; scrollToCalls.push(y); },
       history: { length: 1, pushState() {}, replaceState() {}, back() {} },
       location: mockLocation,
       navigator: {
@@ -1998,6 +2001,7 @@ async function testSafariBgPlayRuntime() {
       innerWidth: 390,
       innerHeight: 844,
       scrollY: 0,
+      scrollTo(x, y) { this.scrollY = y; scrollToCalls.push(y); },
       history: { length: 1, pushState() {}, replaceState() {}, back() {} },
       location: {
         href: 'https://m.youtube.com/watch?v=abc123',
@@ -2135,6 +2139,7 @@ async function testSafariBgPlayRuntime() {
     });
 
     const localStore = {};
+    const scrollToCalls = [];
     let closeCalls = 0;
     const ctx = {
       console,
@@ -2152,6 +2157,7 @@ async function testSafariBgPlayRuntime() {
       innerWidth: 390,
       innerHeight: 844,
       scrollY: 0,
+      scrollTo(x, y) { this.scrollY = y; scrollToCalls.push(y); },
       history: { length: 1, pushState() {}, replaceState() {}, back() {} },
       location: mockLocation,
       navigator: mockNav,
@@ -2208,9 +2214,9 @@ async function testSafariBgPlayRuntime() {
 
     // 7a. Single-instance guard: running a second copy must not throw or overwrite version
     const activeVerBefore = ctx.__ytpSafariShieldActiveVersion;
-    assert.strictEqual(activeVerBefore, '2.3.1', 'Active version marker must be set to 2.3.1');
+    assert.strictEqual(activeVerBefore, '2.3.2', 'Active version marker must be set to 2.3.2');
     vm.runInNewContext(userScriptCode, ctx);
-    assert.strictEqual(ctx.__ytpSafariShieldActiveVersion, '2.3.1');
+    assert.strictEqual(ctx.__ytpSafariShieldActiveVersion, '2.3.2');
 
     // 7b. Paused swipe-down must NOT prevent Pull-to-Refresh or navigate Home
     video.paused = true;
@@ -2341,6 +2347,22 @@ async function testSafariBgPlayRuntime() {
     assert.strictEqual(pausedByTabYield, true, 'Older YouTube tab must pause when a newer YouTube tab becomes active');
     assert.strictEqual(video.webkitPresentationMode, 'inline', 'Older YouTube tab must exit PiP when superseded');
     assert.strictEqual(closeCalls, closeBefore + 1, 'Older YouTube tab must attempt window.close()');
+
+    // 7i. Auto-scroll banner cover & top-of-logo scroll lock (v2.3.2)
+    assert.ok(doc.documentElement.classList.contains('ytp-safari-banner-lock'), 'iOS Safari must enable top scroll-lock class');
+    assert.ok(scrollToCalls.includes(68), 'Boot must auto-scroll down 68px to collapse iOS Universal Links banner');
+    // User scrolls up above logo floor (scrollY = 12) -> snaps back to 68
+    ctx.scrollY = 12;
+    const countBeforeSnap = scrollToCalls.length;
+    winEvents.dispatchEvent({ type: 'scroll' });
+    assert.strictEqual(ctx.scrollY, 68, 'Scrolling up past logo floor must lock back at 68px');
+    assert.ok(scrollToCalls.length > countBeforeSnap, 'Scroll lock must invoke window.scrollTo(0, 68)');
+    // User scrolls normally below floor (scrollY = 400) -> untouched
+    ctx.scrollY = 400;
+    const countBeforeNormal = scrollToCalls.length;
+    winEvents.dispatchEvent({ type: 'scroll' });
+    assert.strictEqual(ctx.scrollY, 400, 'Normal downward scrolling must not be interrupted');
+    assert.strictEqual(scrollToCalls.length, countBeforeNormal);
   }
 
   console.log('[PASS] Runtime integration test: safari-bg-play.js');
