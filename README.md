@@ -6,7 +6,7 @@ Phiên bản chuyên biệt dành cho **Safari trên iPhone, iPad và macOS** (n
 
 ---
 
-## Tính năng nổi bật (`v2.3.6`)
+## Tính năng nổi bật (`v2.3.7`)
 
 1. **Chặn quảng cáo kiểu Brave nâng cấp toàn diện & Ẩn gợi ý mở app YouTube trong trang**
    - Lọc trực tiếp `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams`, `richItemRenderer.content` (quảng cáo Feed mới), `engagement-panel-ads` và `player_response` qua `ytInitial*`, `JSON.parse`, `fetch` (`json`/`text`/`clone`) và `XMLHttpRequest`.
@@ -19,8 +19,9 @@ Phiên bản chuyên biệt dành cho **Safari trên iPhone, iPad và macOS** (n
    - Tôn trọng hoàn toàn thao tác bấm **Pause** chủ động trên cửa sổ nổi PiP, màn hình khóa hoặc tai nghe.
    - **Khôi phục phát nhanh sau khi khóa màn hình lâu (`v2.3.0`):** Phủ cả trường hợp dừng trước khi khóa lẫn bị dừng giữa chừng (cuộc gọi / hẹn giờ ngủ), phản hồi nhanh từ `600ms` và có lớp bảo vệ không tải lại trang oan khi mất mạng hoặc 4G đang buffer chậm.
    - **Không đơ web sau khi mở khóa (`v2.1.2`):** Dừng video rồi khóa màn hình lâu, khi mở lại trang vẫn thao tác bình thường — sự kiện “mở khóa” luôn được chuyển tới YouTube, không còn tích tụ listener cũ và không truy vấn DOM nặng mỗi lần YouTube đọc `document.hidden`.
-3. **Thanh điều khiển nổi bật ngay dưới khung video (`⚡ 1x`, `⧉ PiP`, `🌙 Hẹn giờ`)**
+3. **Thanh điều khiển nổi bật ngay dưới khung video (`⚡ 1x`, `⧉ PiP`, `🌙 Hẹn giờ`) & Tối ưu YouTube Shorts (`v2.3.7`)**
    - Đặt cố định ngay dưới video (phía trên tiêu đề) với màu tương phản cao (**Đỏ** cho tốc độ `0.25x – 8x`, **Xanh dương** cho `PiP`, **Tím** cho `Hẹn giờ ngủ`) — dễ nhìn và không bao giờ bấm nhầm sang video đề xuất bên dưới.
+   - **Tối ưu YouTube Shorts:** Tự chọn đúng thẻ `<video>` đang hiển thị trong khung nhìn (không nhầm với Short trước/sau), lọc quảng cáo `adSlotRenderer` trong Shorts, thanh điều khiển nổi nhỏ gọn góc trên trái (không che nút Tìm kiếm/Menu/Like), nhận diện đúng ID `/shorts/<id>` cho PiP & khôi phục sau khóa máy, tự gắn tốc độ khi vuốt chuyển Short.
    - **Hẹn giờ dừng video khi ngủ quên (`🌙 Hẹn giờ`):** Chọn nhanh **15 / 30 / 60 phút** hoặc **tự nhập số phút** tùy ý (`1–720 phút`). Hoạt động chính xác cả khi **tắt màn hình hoặc đang phát PiP** (kiểm tra theo đồng hồ thực qua sự kiện `timeupdate`), tự dừng phát hoàn toàn và không tự phát lại.
    - Thanh trượt đơn mượt mà `0.25x – 8x` kèm 8 mức chọn nhanh (`0.5x`, `1x`, `1.5x`, `2x`, `2.5x`, `3x`, `4x`, `8x`), giữ nguyên cao độ giọng nói (`preservesPitch`) và tự ghi nhớ tốc độ giữa các video.
 4. **Logo YouTube `Premium` chính chủ (Tự thích ứng Sáng / Tối)**

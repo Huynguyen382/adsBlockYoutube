@@ -2225,9 +2225,9 @@ async function testSafariBgPlayRuntime() {
 
     // 7a. Single-instance guard: running a second copy must not throw or overwrite version
     const activeVerBefore = ctx.__ytpSafariShieldActiveVersion;
-    assert.strictEqual(activeVerBefore, '2.3.6', 'Active version marker must be set to 2.3.6');
+    assert.strictEqual(activeVerBefore, '2.3.7', 'Active version marker must be set to 2.3.7');
     vm.runInNewContext(userScriptCode, ctx);
-    assert.strictEqual(ctx.__ytpSafariShieldActiveVersion, '2.3.6');
+    assert.strictEqual(ctx.__ytpSafariShieldActiveVersion, '2.3.7');
 
     // 7b. Paused swipe-down must NOT prevent Pull-to-Refresh or navigate Home
     video.paused = true;
@@ -2411,6 +2411,53 @@ async function testSafariBgPlayRuntime() {
       realHidden = false;
       Date.now = origNowBg;
     }
+
+    // 7k. v2.3.7 bug fixes: native PiP within 4s of releasing old PiP still protects PiP + Space/K pause works on /watch PiP
+    video.webkitPresentationMode = 'picture-in-picture';
+    video.dispatchEvent({ type: 'webkitpresentationmodechanged' });
+    // Even immediately after prior releasePipProtection(true), entering PiP natively resets pipReleasedAt -> Home overlay activates on '/'
+    mockLocation.pathname = '/';
+    ctx.history.pushState({}, '', '/');
+    assert.ok(doc.documentElement.classList.contains('ytp-safari-pip-home-active'), 'Native PiP entry must reset pipReleasedAt immediately');
+    // Back on /watch in PiP: Space key pause must NOT be blocked
+    mockLocation.pathname = '/watch';
+    ctx.history.pushState({}, '', '/watch?v=space_pause');
+    let pausedOnWatchPip = false;
+    video.pause = () => { pausedOnWatchPip = true; video.paused = true; };
+    winEvents.dispatchEvent({ type: 'keydown', key: ' ', target: doc.body });
+    video.pause();
+    assert.strictEqual(pausedOnWatchPip, true, 'Space key pause during /watch PiP must be allowed');
+
+    // 7l. YouTube Shorts optimization: pick visible viewport <video>, disable scroll lock, no false Home PiP overlay
+    video.webkitPresentationMode = 'inline';
+    video.paused = true;
+    video.getBoundingClientRect = () => ({ top: -900, bottom: -100, width: 390, height: 800 });
+    const shortVideo = createMockElement('video');
+    shortVideo.className = 'video-stream';
+    shortVideo.paused = false;
+    shortVideo.ended = false;
+    shortVideo.isConnected = true;
+    shortVideo.playbackRate = 1;
+    shortVideo.webkitPresentationMode = 'inline';
+    shortVideo.getBoundingClientRect = () => ({ top: 0, bottom: 800, width: 390, height: 800 });
+    doc.body.appendChild(shortVideo);
+
+    mockLocation.pathname = '/shorts/short_vis_2';
+    mockLocation.href = 'https://m.youtube.com/shorts/short_vis_2';
+    ctx.history.replaceState({}, '', '/shorts/short_vis_2');
+    assert.strictEqual(doc.documentElement.classList.contains('ytp-safari-banner-lock'), false, 'Shorts must NOT activate banner scroll lock');
+    const shortsBar = doc.getElementById('ytp-safari-watch-bar');
+    assert.ok(shortsBar && shortsBar.classList.contains('ytp-safari-bar-floating'), 'Shorts must show compact floating control bar');
+    // Tap speed pill -> pick 2x -> must apply to the visible Shorts <video>, not the offscreen first <video>
+    doc.getElementById('ytp-safari-speed-btn').click();
+    const chip2x = Array.from(doc.querySelectorAll('.ytp-ss-chip')).find((b) => b.textContent === '2x');
+    assert.ok(chip2x, '2x speed chip must exist');
+    chip2x.click();
+    assert.strictEqual(shortVideo.playbackRate, 2, 'Speed change on Shorts must target the currently visible Short <video>');
+    // Entering PiP on Shorts must NOT falsely enable Home PiP overlay
+    shortVideo.webkitPresentationMode = 'picture-in-picture';
+    shortVideo.dispatchEvent({ type: 'webkitpresentationmodechanged' });
+    assert.strictEqual(doc.documentElement.classList.contains('ytp-safari-pip-home-active'), false, 'PiP on /shorts must NOT activate Home PiP overlay');
   }
 
   console.log('[PASS] Runtime integration test: safari-bg-play.js');
