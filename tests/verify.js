@@ -2198,6 +2198,14 @@ async function testSafariBgPlayRuntime() {
             })
           };
         }
+        if (sUrl.includes('suggestqueries-clients6.youtube.com/complete/search')) {
+          const payload = ')]}\'\n["nhac",[["nhac remix 2026",0],["nhac chill nhe nhang",0]]]';
+          return {
+            ok: true,
+            url: sUrl,
+            text: async () => payload
+          };
+        }
         if (sUrl.includes('/youtubei/v1/browse')) {
           const payload = {
             contents: [
@@ -2225,9 +2233,9 @@ async function testSafariBgPlayRuntime() {
 
     // 7a. Single-instance guard: running a second copy must not throw or overwrite version
     const activeVerBefore = ctx.__ytpSafariShieldActiveVersion;
-    assert.strictEqual(activeVerBefore, '2.3.7', 'Active version marker must be set to 2.3.7');
+    assert.strictEqual(activeVerBefore, '2.3.8', 'Active version marker must be set to 2.3.8');
     vm.runInNewContext(userScriptCode, ctx);
-    assert.strictEqual(ctx.__ytpSafariShieldActiveVersion, '2.3.7');
+    assert.strictEqual(ctx.__ytpSafariShieldActiveVersion, '2.3.8');
 
     // 7b. Paused swipe-down must NOT prevent Pull-to-Refresh or navigate Home
     video.paused = true;
@@ -2458,6 +2466,65 @@ async function testSafariBgPlayRuntime() {
     shortVideo.webkitPresentationMode = 'picture-in-picture';
     shortVideo.dispatchEvent({ type: 'webkitpresentationmodechanged' });
     assert.strictEqual(doc.documentElement.classList.contains('ytp-safari-pip-home-active'), false, 'PiP on /shorts must NOT activate Home PiP overlay');
+
+    // 7m. v2.3.8: Mid-scroll topbar search button stays clickable (.out cleared) & opens App-style Search Overlay with SPA nav
+    const cssText = doc.getElementById('ytp-shield-safari-css-v21').textContent;
+    assert.ok(cssText.includes('pointer-events:auto!important') && cssText.includes('#ytp-safari-search-overlay'), 'Topbar pointer-events fix and search overlay styles must be injected');
+    mockLocation.pathname = '/';
+    mockLocation.href = 'https://m.youtube.com/';
+    ctx.history.pushState({}, '', '/');
+    ctx.scrollY = 480;
+    const topbar = createMockElement('ytm-mobile-topbar-renderer');
+    topbar.className = 'mobile-topbar-header out';
+    const searchBtn = createMockElement('button');
+    searchBtn.className = 'icon-button topbar-menu-button-search';
+    searchBtn.setAttribute('aria-label', 'Tìm kiếm trên YouTube');
+    topbar.appendChild(searchBtn);
+    doc.body.appendChild(topbar);
+    doc.dispatchEvent({ type: 'click', target: searchBtn, preventDefault() {}, stopPropagation() {} });
+    assert.strictEqual(topbar.classList.contains('out'), false, 'Clicking search mid-scroll must clear .out on topbar');
+    const searchOverlay = doc.getElementById('ytp-safari-search-overlay');
+    const searchInput = doc.getElementById('ytp-safari-search-input');
+    assert.ok(searchOverlay && searchInput, 'Clicking topbar search button must open App-style Search Overlay');
+    assert.strictEqual(doc.documentElement.classList.contains('ytp-safari-banner-lock'), false, 'Banner scroll lock must suspend while Search Overlay is open');
+    const scrollCountWhileOpen = scrollToCalls.length;
+    ctx.scrollY = 0;
+    winEvents.dispatchEvent({ type: 'touchstart', target: searchInput });
+    assert.strictEqual(scrollToCalls.length, scrollCountWhileOpen, 'Scroll/touch lock must not fire scrollTo while Search Overlay is open');
+    searchInput.value = 'nhac';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    await new Promise((r) => setTimeout(r, 220));
+    const rows = Array.from(doc.querySelectorAll('.ytp-search-row'));
+    assert.strictEqual(rows.length, 2, 'Live YouTube suggestions must render as App-style rows');
+    const boldSpans = Array.from(doc.querySelectorAll('.ytp-search-bold'));
+    assert.ok(boldSpans.some((s) => s.textContent === ' remix 2026'), 'Suggestion suffix must be highlighted bold like YouTube iOS App');
+    const fillBtns = Array.from(doc.querySelectorAll('.ytp-search-fill'));
+    assert.strictEqual(fillBtns.length, 2, 'Each suggestion row must expose ↖ fill button');
+    fillBtns[1].dispatchEvent({ type: 'click', target: fillBtns[1], stopPropagation() {} });
+    assert.strictEqual(searchInput.value, 'nhac chill nhe nhang ', 'Clicking ↖ must populate search input for refinement');
+    rows[0].dispatchEvent({ type: 'click', target: rows[0] });
+    assert.strictEqual(doc.getElementById('ytp-safari-search-overlay'), null, 'Submitting a suggestion must close search overlay');
+    assert.strictEqual(doc.documentElement.classList.contains('ytp-safari-banner-lock'), true, 'Closing Search Overlay must restore banner scroll lock');
+    assert.strictEqual(mockLocation.pathname, '/results', 'Search must navigate via SPA to /results');
+    assert.ok(mockLocation.href.includes('search_query=nhac%20remix%202026'), 'SPA URL must carry encoded search_query');
+    const savedHist = JSON.parse(ctx.localStorage.getItem('__ytp_safari_search_hist_v1') || '[]');
+    assert.strictEqual(savedHist[0], 'nhac remix 2026', 'Submitted query must be persisted in recent search history');
+
+    // Second search on /results when SPA nav ignores navigate must fall back to location.assign
+    const prevHrefBefore2nd = mockLocation.href;
+    mockLocation.pathname = '/results';
+    mockLocation.href = 'https://m.youtube.com/results?search_query=old_kw';
+    const origWinDispatch = ctx.dispatchEvent;
+    ctx.dispatchEvent = (ev) => { if (ev && ev.type === 'navigate') return true; return origWinDispatch(ev); };
+    assignedUrl = null;
+    doc.dispatchEvent({ type: 'click', target: searchBtn, preventDefault() {}, stopPropagation() {} });
+    const input2 = doc.getElementById('ytp-safari-search-input');
+    input2.value = 'new_kw';
+    input2.dispatchEvent({ type: 'keydown', key: 'Enter', preventDefault() {} });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.strictEqual(assignedUrl, '/results?search_query=new_kw', '2nd search on /results must fallback to location.assign if SPA nav does not change URL');
+    ctx.dispatchEvent = origWinDispatch;
+    mockLocation.href = prevHrefBefore2nd;
   }
 
   console.log('[PASS] Runtime integration test: safari-bg-play.js');

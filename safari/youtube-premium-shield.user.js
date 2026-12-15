@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (Safari iOS / macOS)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.3.7
+// @version      2.3.8
 // @description  Chặn quảng cáo YouTube kiểu Brave, thanh 1x, PiP & Hẹn giờ ngủ (15/30/60 phút hoặc tự nhập) ngay dưới video, vuốt video xuống hoặc bấm logo Premium để thu nhỏ PiP và về Trang chủ, phát tắt màn hình Safari và báo cập nhật tức thì từ GitHub.
 // @author       Huynguyen382
 // @match        https://youtube.com/*
@@ -26,8 +26,9 @@
     return;
   }
 
-  const SCRIPT_VERSION = '2.3.7';
+  const SCRIPT_VERSION = '2.3.8';
   const STORAGE_KEY = '__ytp_safari_shield_v1';
+  const SEARCH_HIST_KEY = '__ytp_safari_search_hist_v1';
   const SLEEP_STORAGE_KEY = '__ytp_safari_sleep_end_v1';
   const ACTIVE_TAB_KEY = '__ytp_safari_active_tab_v1';
   const ACTIVE_TAB_CH = '__ytp_safari_single_tab_v1';
@@ -140,6 +141,7 @@
     lastLogoTapAt: 0,
     globalLogoBound: false,
     swipeBound: false,
+    searchOverlayBound: false,
     fallbackAdActive: false,
     fallbackSavedMuted: false,
     fallbackSavedLoop: false,
@@ -243,7 +245,8 @@
   const shouldLockTopScroll = () => Boolean(
     isSafari && isIosDevice && cfg.hideBannerScrollLock !== false &&
     !/^\/shorts/.test((window.location && window.location.pathname) || '') &&
-    !(document.fullscreenElement || document.webkitFullscreenElement)
+    !(document.fullscreenElement || document.webkitFullscreenElement) &&
+    !document.getElementById('ytp-safari-search-overlay')
   );
   const getTopScrollFloor = () => (shouldLockTopScroll() ? BANNER_OFFSET : 0);
   const syncBannerLockClass = () => safe(() => { if (document.documentElement) document.documentElement.classList.toggle('ytp-safari-banner-lock', shouldLockTopScroll()); });
@@ -252,6 +255,11 @@
     const docH = document.documentElement && document.documentElement.scrollHeight;
     return !(docH > 0 && docH - (window.innerHeight || 0) < BANNER_OFFSET);
   };
+
+  const unlockTopbar = () => safe(() => document.querySelectorAll('ytm-mobile-topbar-renderer, header.mobile-topbar-header, #header-bar').forEach((h) => {
+    if (h.classList && h.classList.contains('out')) h.classList.remove('out');
+    if (h.hasAttribute && h.hasAttribute('inert')) h.removeAttribute('inert');
+  }));
 
   function enforceTopScrollFloor(force) {
     syncBannerLockClass();
@@ -300,7 +308,7 @@
     };
     safe(() => {
       window.addEventListener('scroll', snap, { passive: true });
-      window.addEventListener('touchend', () => { if (shouldLockTopScroll()) setTimeout(() => enforceTopScrollFloor(false), 60); }, { passive: true });
+      window.addEventListener('touchend', () => { if (shouldLockTopScroll()) setTimeout(() => { unlockTopbar(); enforceTopScrollFloor(false); }, 60); }, { passive: true });
       window.addEventListener('touchstart', () => { if (shouldLockTopScroll() && Number(window.scrollY || window.pageYOffset || 0) < BANNER_OFFSET) triggerSafariToolbarCollapse(true); }, { passive: true });
     });
   }
@@ -1556,6 +1564,245 @@
     if (body && bar.parentNode !== body) body.appendChild(bar);
   }
 
+  // --- 3b. Native App-Style Search Overlay (fixes mid-scroll dead search & web suggestion UI) ---
+  const suggestCache = new Map();
+  function mkUiSvg(d, size = 20) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    [['viewBox', '0 0 24 24'], ['width', String(size)], ['height', String(size)], ['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', '2'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round']].forEach(([k, v]) => svg.setAttribute(k, v));
+    const p = document.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', d);
+    svg.appendChild(p);
+    return svg;
+  }
+
+  function loadSearchHistory() {
+    return safe(() => {
+      const raw = window.localStorage && window.localStorage.getItem(SEARCH_HIST_KEY);
+      const arr = raw ? origParse.call(JSON, raw) : [];
+      return Array.isArray(arr) ? arr.filter((s) => typeof s === 'string' && s.trim()).slice(0, 15) : [];
+    }, []);
+  }
+
+  function saveSearchHistory(q) {
+    const term = String(q || '').trim();
+    if (!term) return;
+    safe(() => {
+      const next = [term, ...loadSearchHistory().filter((s) => s.toLowerCase() !== term.toLowerCase())].slice(0, 15);
+      if (window.localStorage) window.localStorage.setItem(SEARCH_HIST_KEY, JSON.stringify(next));
+    });
+  }
+
+  function parseSuggestPayload(raw) {
+    if (typeof raw !== 'string' || !raw.trim()) return [];
+    let body = raw.trim();
+    if (body.startsWith(")]}'")) { const nl = body.indexOf('\n'); if (nl !== -1) body = body.slice(nl + 1).trim(); }
+    if (!body.startsWith('[')) {
+      const s = body.indexOf('['), e = body.lastIndexOf(']');
+      if (s === -1 || e <= s) return [];
+      body = body.slice(s, e + 1);
+    }
+    const parsed = safe(() => origParse.call(JSON, body), null);
+    if (!Array.isArray(parsed) || !Array.isArray(parsed[1])) return [];
+    const seen = new Set(), out = [];
+    for (const item of parsed[1]) {
+      const txt = typeof item === 'string' ? item : (Array.isArray(item) && typeof item[0] === 'string' ? item[0] : '');
+      const clean = txt.trim();
+      if (clean && !seen.has(clean.toLowerCase())) { seen.add(clean.toLowerCase()); out.push(clean); }
+      if (out.length >= 12) break;
+    }
+    return out;
+  }
+
+  async function fetchSearchSuggestions(query) {
+    const q = String(query || '').trim();
+    if (!q) return [];
+    const cacheKey = q.toLowerCase();
+    if (suggestCache.has(cacheKey)) return suggestCache.get(cacheKey);
+    const fn = origFetch || (typeof window.fetch === 'function' ? window.fetch.bind(window) : null);
+    if (!fn) return [];
+    const hl = encodeURIComponent(String((document.documentElement && document.documentElement.lang) || 'vi').slice(0, 5));
+    const url = `https://suggestqueries-clients6.youtube.com/complete/search?client=youtube&ds=yt&xhr=t&hl=${hl}&q=${encodeURIComponent(q)}`;
+    const list = await safe(async () => {
+      const res = await fn(url, { credentials: 'omit' });
+      if (!res || res.ok === false || typeof res.text !== 'function') return [];
+      return parseSuggestPayload(await res.text());
+    }, []);
+    if (list.length) {
+      if (suggestCache.size >= 40) suggestCache.clear();
+      suggestCache.set(cacheKey, list);
+    }
+    return list;
+  }
+
+  function closeAppSearchOverlay() {
+    const ov = document.getElementById('ytp-safari-search-overlay');
+    if (ov) ov.remove();
+    syncBannerLockClass();
+  }
+
+  function submitAppSearch(rawQuery) {
+    const q = String(rawQuery || '').trim();
+    if (!q) return false;
+    saveSearchHistory(q);
+    closeAppSearchOverlay();
+    unlockTopbar();
+    const targetUrl = `/results?search_query=${encodeURIComponent(q)}`;
+    const beforeHref = window.location.href;
+    const targetAbs = safe(() => new URL(targetUrl, beforeHref).href, targetUrl);
+    dispatchSpaNav(targetUrl, { searchEndpoint: { query: q }, commandMetadata: { webCommandMetadata: { url: targetUrl, webPageType: 'WEB_PAGE_TYPE_SEARCH', rootVe: 4724 } } });
+    setTimeout(() => {
+      if (window.location.href === beforeHref && beforeHref !== targetAbs) window.location.assign(targetUrl);
+    }, 700);
+    return true;
+  }
+
+  function readCurrentSearchQuery() {
+    return safe(() => {
+      if ((window.location.pathname || '') !== '/results') return '';
+      const m = String((window.location && window.location.search) || window.location.href || '').match(/[?&]search_query=([^&#]+)/);
+      return m ? decodeURIComponent(m[1].replace(/\+/g, ' ')) : '';
+    }, '');
+  }
+
+  function findSearchTrigger(t) {
+    if (!t || typeof t.closest !== 'function') return null;
+    if (t.closest('#ytp-safari-search-overlay, #ytp-safari-watch-bar, #ytp-safari-sheet-backdrop, #ytp-safari-sleep-backdrop, .ytp-safari-logo-host, ytm-home-logo')) return null;
+    const btn = t.closest('button, a, ytm-icon-button, [role="button"], ytm-searchbox, #search-icon-legacy');
+    if (!btn || !btn.closest('ytm-mobile-topbar-renderer, header.mobile-topbar-header, #header-bar, ytm-searchbox')) return null;
+    const lbl = `${btn.getAttribute('aria-label') || ''} ${btn.getAttribute('title') || ''}`.toLowerCase();
+    if (/giọng nói|voice|micr|microphone|tài khoản|account|avatar|menu|trình đơn|settings|cài đặt|create|tạo|notifications|thông báo|home|trang chủ|quay lại|back/.test(lbl)) return null;
+    if (btn.tagName === 'YTM-SEARCHBOX' || btn.id === 'search-icon-legacy' || /search|tìm/.test(lbl)) return btn;
+    if (btn.classList && (btn.classList.contains('topbar-menu-button-search') || btn.classList.contains('mobile-topbar-header-search'))) return btn;
+    const key = String(btn.getAttribute('key') || btn.id || '').toLowerCase();
+    if (key.includes('search')) return btn;
+    return btn.querySelector && btn.querySelector('svg path[d*="20.87"], svg path[d*="16.296"], svg path[d*="15.5 14"]') ? btn : null;
+  }
+
+  function openAppSearchOverlay(prefill) {
+    closeAppSearchOverlay();
+    unlockTopbar();
+    const dark = isDarkPage(document.body);
+    let seq = 0, debounceT = null;
+
+    const input = el('input', {
+      id: 'ytp-safari-search-input',
+      type: 'search',
+      placeholder: 'Tìm kiếm trên YouTube',
+      value: prefill || '',
+      autocomplete: 'off',
+      autocapitalize: 'off',
+      spellcheck: false
+    });
+    input.setAttribute('enterkeyhint', 'search');
+    const clearBtn = el('button', { id: 'ytp-safari-search-clear', type: 'button', 'aria-label': 'Xóa từ khóa' }, [mkUiSvg('M18 6L6 18M6 6l12 12', 18)]);
+    const listEl = el('div', { id: 'ytp-safari-search-list' });
+    const syncClear = () => { clearBtn.style.display = input.value ? 'flex' : 'none'; };
+    const focusInput = () => safe(() => { if (typeof input.focus === 'function') input.focus(); });
+
+    const buildMatchSpan = (text, typed) => {
+      const span = el('span', { className: 'ytp-search-text' });
+      const q = String(typed || '').trim().toLowerCase();
+      if (!q) { span.textContent = text; return span; }
+      const lower = text.toLowerCase();
+      if (lower.startsWith(q) && q.length < text.length) {
+        span.appendChild(el('span', { textContent: text.slice(0, q.length) }));
+        span.appendChild(el('span', { className: 'ytp-search-bold', textContent: text.slice(q.length) }));
+      } else {
+        span.appendChild(el('span', { className: 'ytp-search-bold', textContent: text }));
+      }
+      return span;
+    };
+
+    const renderRows = (items, typed) => {
+      while (listEl.firstChild) listEl.firstChild.remove();
+      const trimmed = String(typed || '').trim();
+      if (!trimmed && items.length) {
+        listEl.appendChild(el('div', { className: 'ytp-search-sec-hdr' }, [
+          el('span', { textContent: 'Tìm kiếm gần đây' }),
+          el('button', { type: 'button', className: 'ytp-search-clear-hist', textContent: 'Xóa tất cả', on: { click: () => { safe(() => window.localStorage && (window.localStorage.removeItem ? window.localStorage.removeItem(SEARCH_HIST_KEY) : window.localStorage.setItem(SEARCH_HIST_KEY, '[]'))); renderRows([], ''); focusInput(); } } })
+        ]));
+      }
+      if (!items.length) {
+        listEl.appendChild(el('div', { className: 'ytp-search-empty', textContent: trimmed ? `Nhấn Tìm để tìm "${trimmed}"` : 'Nhập từ khóa để tìm video trên YouTube' }));
+        return;
+      }
+      items.forEach(({ text, isHistory }) => {
+        const row = el('div', { className: 'ytp-search-row', role: 'button', tabIndex: 0 }, [
+          el('span', { className: 'ytp-search-ico', 'aria-hidden': 'true' }, [
+            mkUiSvg(isHistory ? 'M12 6v6l4 2M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z' : 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4.35-4.35', 20)
+          ]),
+          buildMatchSpan(text, trimmed),
+          el('button', {
+            type: 'button',
+            className: 'ytp-search-fill',
+            'aria-label': 'Điền vào ô tìm kiếm',
+            on: { click: (e) => { e.stopPropagation(); input.value = `${text} `; syncClear(); focusInput(); refreshList(); } }
+          }, [mkUiSvg('M17 17L7 7M7 7v9M7 7h9', 18)])
+        ]);
+        row.addEventListener('click', () => submitAppSearch(text));
+        listEl.appendChild(row);
+      });
+    };
+
+    const refreshList = async () => {
+      const q = input.value.trim(), mySeq = ++seq, hist = loadSearchHistory();
+      if (!q) { renderRows(hist.map((t) => ({ text: t, isHistory: true })), ''); return; }
+      const lower = q.toLowerCase();
+      const matchedHist = hist.filter((h) => h.toLowerCase().includes(lower)).slice(0, 4).map((t) => ({ text: t, isHistory: true }));
+      renderRows(matchedHist, q);
+      const remote = await fetchSearchSuggestions(q);
+      if (mySeq !== seq || !document.getElementById('ytp-safari-search-overlay')) return;
+      const seen = new Set(matchedHist.map((h) => h.text.toLowerCase()));
+      const merged = [...matchedHist];
+      for (const r of remote) { if (!seen.has(r.toLowerCase())) { seen.add(r.toLowerCase()); merged.push({ text: r, isHistory: false }); } }
+      renderRows(merged.slice(0, 12), q);
+    };
+
+    clearBtn.addEventListener('click', () => { input.value = ''; syncClear(); refreshList(); focusInput(); });
+    input.addEventListener('input', () => { syncClear(); if (debounceT) clearTimeout(debounceT); debounceT = setTimeout(refreshList, 130); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); submitAppSearch(input.value); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeAppSearchOverlay(); }
+    });
+
+    const form = el('form', { className: 'ytp-search-pill', on: { submit: (e) => { e.preventDefault(); submitAppSearch(input.value); } } }, [
+      input,
+      clearBtn,
+      el('button', { type: 'submit', className: 'ytp-search-go', 'aria-label': 'Tìm kiếm' }, [mkUiSvg('M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4.35-4.35', 19)])
+    ]);
+
+    const overlay = el('div', { id: 'ytp-safari-search-overlay', className: dark ? 'ytp-search-dark' : 'ytp-search-light' }, [
+      el('div', { className: 'ytp-search-hdr' }, [
+        el('button', { type: 'button', className: 'ytp-search-back', 'aria-label': 'Quay lại', on: { click: closeAppSearchOverlay } }, [mkUiSvg('M19 12H5M12 19l-7-7 7-7', 22)]),
+        form
+      ]),
+      listEl
+    ]);
+
+    (document.body || document.documentElement).appendChild(overlay);
+    syncBannerLockClass();
+    syncClear();
+    focusInput();
+    refreshList();
+  }
+
+  function initAppSearchOverlay() {
+    if (st.searchOverlayBound) return;
+    st.searchOverlayBound = true;
+    document.addEventListener('touchstart', (e) => {
+      const t = e && e.target;
+      if (t && typeof t.closest === 'function' && t.closest('ytm-mobile-topbar-renderer, header.mobile-topbar-header, #header-bar')) unlockTopbar();
+    }, { passive: true, capture: true });
+    document.addEventListener('click', (e) => {
+      const btn = findSearchTrigger(e && e.target);
+      if (!btn) return;
+      unlockTopbar();
+      e.preventDefault(); e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+      openAppSearchOverlay(readCurrentSearchQuery());
+    }, true);
+  }
+
   function injectStyle() {
     ['ytp-shield-safari-css', 'ytp-shield-safari-css-v18', 'ytp-shield-safari-css-v19', 'ytp-shield-safari-css-v20'].forEach((id) => { const n = document.getElementById(id); if (n) n.remove(); });
     if (document.getElementById('ytp-shield-safari-css-v21')) return;
@@ -1565,7 +1812,8 @@
         'ytd-ad-slot-renderer,ytm-promoted-sparkles-web-renderer,ytm-promoted-video-renderer,ytm-companion-ad-renderer,ytm-mealbar-promo-renderer,ytd-mealbar-promo-renderer,ytd-banner-promo-renderer,ytm-open-app-banner-renderer,ytm-app-banner,ytm-upsell-dialog-renderer,yt-mealbar-promo-renderer,.mobile-topbar-header-open-app-button,.open-app-button,a[href^="vnd.youtube"],a[href^="intent://"],a[href*="applinks"],#player-ads,#masthead-ad,.ad-showing .ytp-ad-overlay-container{display:none!important}',
         'html.ytp-safari-banner-lock,html.ytp-safari-banner-lock body{overscroll-behavior-y:none!important}',
         'html.ytp-safari-banner-lock body{padding-top:104px!important;min-height:calc(100vh + 120px)!important;box-sizing:border-box!important}',
-        'html.ytp-safari-banner-lock ytm-mobile-topbar-renderer,html.ytp-safari-banner-lock header.mobile-topbar-header,html.ytp-safari-banner-lock ytm-mobile-topbar-renderer.out,html.ytp-safari-banner-lock header.mobile-topbar-header.out,html.ytp-safari-banner-lock #header-bar{position:fixed!important;top:0!important;left:0!important;right:0!important;transform:translateY(0) !important;-webkit-transform:translateY(0) !important;opacity:1!important;visibility:visible!important;z-index:2020!important;transition:none!important}',
+        'html.ytp-safari-banner-lock ytm-mobile-topbar-renderer,html.ytp-safari-banner-lock header.mobile-topbar-header,html.ytp-safari-banner-lock ytm-mobile-topbar-renderer.out,html.ytp-safari-banner-lock header.mobile-topbar-header.out,html.ytp-safari-banner-lock #header-bar{position:fixed!important;top:0!important;left:0!important;right:0!important;transform:translateY(0) !important;-webkit-transform:translateY(0) !important;opacity:1!important;visibility:visible!important;pointer-events:auto!important;z-index:2020!important;transition:none!important}',
+        'html.ytp-safari-banner-lock ytm-mobile-topbar-renderer button,html.ytp-safari-banner-lock header.mobile-topbar-header button,html.ytp-safari-banner-lock ytm-mobile-topbar-renderer a,html.ytp-safari-banner-lock header.mobile-topbar-header a,html.ytp-safari-banner-lock #header-bar button,html.ytp-safari-banner-lock #header-bar ytm-icon-button{pointer-events:auto!important;cursor:pointer!important}',
         'html.ytp-safari-pip-home-active #player-container-id,html.ytp-safari-pip-home-active .player-container,html.ytp-safari-pip-home-active #player,html.ytp-safari-pip-home-active #player[hidden],html.ytp-safari-pip-home-active #movie_player,html.ytp-safari-pip-home-active #shorts-container,html.ytp-safari-pip-home-active #shorts-player,html.ytp-safari-pip-home-active ytm-shorts-player,html.ytp-safari-pip-home-active ytd-shorts,html.ytp-safari-pip-home-active .html5-video-container,html.ytp-safari-pip-home-active video.ytp-safari-pip-video{display:block!important;visibility:visible!important}',
         'html.ytp-safari-pip-home-active #player-container-id,html.ytp-safari-pip-home-active #shorts-container,html.ytp-safari-pip-home-active ytm-shorts-player,html.ytp-safari-pip-home-active #shorts-player,html.ytp-safari-pip-home-active ytd-shorts{position:fixed!important;top:0!important;left:0!important;width:2px!important;height:2px!important;opacity:.01!important;pointer-events:none!important;overflow:hidden!important;z-index:-1!important}',
         '#ytp-safari-swipe-hint{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:2147483645;display:none;opacity:0;background:rgba(10,132,255,.94);color:#fff;border-radius:20px;padding:8px 16px;font:800 13px -apple-system,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.45);pointer-events:none;white-space:nowrap}',
@@ -1607,7 +1855,28 @@
         '.ytp-ss-action{background:#2a2a2a;color:#fff;border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:10px 8px;font-size:12px;font-weight:700}',
         '.ytp-ss-action-pip{background:#0A84FF;border-color:#0A84FF}.ytp-ss-action.active{border-color:#22c55e;color:#86efac}',
         '.ytp-ss-update-btn{width:100%;background:#262626;color:#93C5FD;border:1px solid rgba(147,197,253,.3);border-radius:10px;padding:10px;font-size:13px;font-weight:700;margin-bottom:10px}',
-        '.ytp-ss-close{width:100%;background:#333;color:#fff;border:none;border-radius:10px;padding:11px;font-size:14px;font-weight:700}'
+        '.ytp-ss-close{width:100%;background:#333;color:#fff;border:none;border-radius:10px;padding:11px;font-size:14px;font-weight:700}',
+        '#ytp-safari-search-overlay{position:fixed;inset:0;z-index:2147483644;display:flex;flex-direction:column;background:#0F0F0F;color:#F1F1F1;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,sans-serif}',
+        '#ytp-safari-search-overlay.ytp-search-light{background:#FFFFFF;color:#0F0F0F}',
+        '.ytp-search-hdr{display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top,0px)) 10px 8px;border-bottom:1px solid rgba(255,255,255,.08)}',
+        '#ytp-safari-search-overlay.ytp-search-light .ytp-search-hdr{border-bottom-color:rgba(0,0,0,.08)}',
+        '.ytp-search-back,.ytp-search-fill,#ytp-safari-search-clear,.ytp-search-go{width:38px;height:38px;border:none;background:transparent;color:inherit;display:flex;align-items:center;justify-content:center;padding:0;flex-shrink:0;border-radius:50%;-webkit-tap-highlight-color:transparent}',
+        '.ytp-search-pill{flex:1;min-width:0;height:40px;border-radius:20px;background:#272727;display:flex;align-items:center;padding:0 4px 0 14px;gap:2px}',
+        '#ytp-safari-search-overlay.ytp-search-light .ytp-search-pill{background:#F2F2F2}',
+        '#ytp-safari-search-input{flex:1;min-width:0;height:100%;border:none;background:transparent;color:inherit;font-size:16px;outline:none;-webkit-appearance:none;appearance:none}',
+        '#ytp-safari-search-input::-webkit-search-cancel-button{display:none}',
+        '#ytp-safari-search-list{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:4px 0 calc(20px + env(safe-area-inset-bottom,0px))}',
+        '.ytp-search-sec-hdr{display:flex;align-items:center;justify-content:space-between;padding:8px 14px 4px;font-size:12px;font-weight:700;color:#AAAAAA}',
+        '#ytp-safari-search-overlay.ytp-search-light .ytp-search-sec-hdr{color:#606060}',
+        '.ytp-search-clear-hist{border:none;background:transparent;color:#3EA6FF;font-size:12px;font-weight:600;padding:4px 6px}',
+        '.ytp-search-row{min-height:48px;padding:0 6px 0 14px;display:flex;align-items:center;gap:14px;cursor:pointer;-webkit-tap-highlight-color:transparent}',
+        '.ytp-search-row:active{background:rgba(255,255,255,.08)}',
+        '#ytp-safari-search-overlay.ytp-search-light .ytp-search-row:active{background:rgba(0,0,0,.06)}',
+        '.ytp-search-ico,.ytp-search-fill{color:#AAAAAA}',
+        '#ytp-safari-search-overlay.ytp-search-light .ytp-search-ico,#ytp-safari-search-overlay.ytp-search-light .ytp-search-fill{color:#606060}',
+        '.ytp-search-text{flex:1;min-width:0;font-size:16px;line-height:22px;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+        '.ytp-search-bold{font-weight:700}',
+        '.ytp-search-empty{padding:24px 16px;text-align:center;font-size:14px;color:#AAAAAA}'
       ].join('\n')
     }));
   }
@@ -1620,7 +1889,7 @@
     if (st.hookVideo) st.hookVideo(getActiveVideo());
     guardMoviePlayerForPip();
     if (st.setupMediaSession) st.setupMediaSession();
-    applyPremiumLogo(); ensureInlineControls(); initSwipeDownToPip();
+    applyPremiumLogo(); ensureInlineControls(); initSwipeDownToPip(); initAppSearchOverlay();
 
     [120, 450, 1000, 2500].forEach((ms) => setTimeout(() => { enforceTopScrollFloor(false); applyPremiumLogo(); ensureInlineControls(); }, ms));
     setTimeout(() => checkForGitHubUpdate(false), 3000);
@@ -1654,6 +1923,7 @@
       const curKey = `${window.location.href}|${window.location.pathname || ''}`;
       if (curKey === lastRouteKey) return;
       lastRouteKey = curKey;
+      closeAppSearchOverlay();
       const curHref = window.location.href;
       if (st.fallbackAdActive && st.fallbackSavedVideo) {
         safe(() => { st.fallbackSavedVideo.muted = st.fallbackSavedMuted; });
@@ -1669,7 +1939,7 @@
       } else syncPipHomeOverlayClass();
       if (st.setupMediaSession) st.setupMediaSession();
       if (isWatchOrShortsPath()) claimActiveYouTubeTab('route');
-      hideOpenAppPrompts(); triggerSafariToolbarCollapse(true);
+      hideOpenAppPrompts(); unlockTopbar(); triggerSafariToolbarCollapse(true);
       ensureInlineControls(); applyPremiumLogo(true);
     };
     st.onRouteChange = handleRouteChange;
