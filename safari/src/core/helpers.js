@@ -1,0 +1,84 @@
+// --- Core Helpers ---
+const safe = (fn, fb) => { try { return fn(); } catch (e) { return fb; } };
+const safeAsync = async (fn, fb) => { try { return await fn(); } catch (e) { return fb; } };
+const compareVersions = (a, b) => {
+  const pa = String(a || '0').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0) ? 1 : -1;
+  }
+  return 0;
+};
+
+const origFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
+const origParse = JSON.parse;
+
+const readJson = (k, fb) => safe(() => {
+  const r = window.localStorage && window.localStorage.getItem(k);
+  const p = r ? origParse.call(JSON, r) : null;
+  return p && typeof p === 'object' ? p : fb;
+}, fb);
+const writeJson = (k, v) => safe(() => { if (window.localStorage) window.localStorage.setItem(k, JSON.stringify(v)); });
+const clampSpeed = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.min(8, Math.max(0.25, n)) * 100) / 100 : 1; };
+const formatSpeed = (v) => { const c = clampSpeed(v); return Number.isInteger(c) ? `${c}x` : `${c.toFixed(2).replace(/\.?0+$/, '')}x`; };
+const extractRemoteVersion = (s) => { const m = typeof s === 'string' && s.slice(0, 1200).match(/\/\/\s*@version\s+([0-9]+(?:\.[0-9]+)*)/); return m ? m[1] : null; };
+const isSafeUpdateUrl = (u) => typeof u === 'string' && u.startsWith(ALLOWED_UPDATE_PREFIX);
+
+function findDescriptor(obj, prop) {
+  let cur = obj;
+  while (cur) {
+    const desc = safe(() => Object.getOwnPropertyDescriptor(cur, prop), null);
+    if (desc) return desc;
+    cur = safe(() => Object.getPrototypeOf(cur), null);
+  }
+  return null;
+}
+
+function el(tag, props, children) {
+  const node = document.createElement(tag);
+  if (props) {
+    for (const k of Object.keys(props)) {
+      const v = props[k];
+      if (k === 'on') Object.keys(v).forEach((ev) => node.addEventListener(ev, v[ev]));
+      else if (k === 'dataset') Object.assign(node.dataset, v);
+      else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
+      else if (k in node) node[k] = v;
+      else node.setAttribute(k, v);
+    }
+  }
+  if (children) children.forEach((c) => c && node.appendChild(c));
+  return node;
+}
+
+function patchProp(proto, prop, handlers) {
+  return safe(() => {
+    if (!proto) return null;
+    const desc = findDescriptor(proto, prop);
+    if (!desc) return null;
+    Object.defineProperty(proto, prop, {
+      configurable: true,
+      enumerable: Boolean(desc.enumerable),
+      get() { return handlers.get ? handlers.get.call(this, desc.get) : (desc.get && desc.get.call(this)); },
+      set(val) { return handlers.set ? handlers.set.call(this, val, desc.set, desc.get) : (desc.set && desc.set.call(this, val)); }
+    });
+    return desc;
+  }, null);
+}
+
+function patchMethod(obj, prop, wrap) {
+  return safe(() => {
+    if (!obj || typeof obj[prop] !== 'function') return null;
+    const orig = obj[prop];
+    obj[prop] = wrap(orig);
+    return orig;
+  }, null);
+}
+
+const cfg = Object.assign({}, DEFAULT_CFG, readJson(STORAGE_KEY, null));
+cfg.speed = clampSpeed(cfg.speed);
+const saveCfg = () => writeJson(STORAGE_KEY, cfg);
+
+const ua = String(navigator.userAgent || '');
+const isIosDevice = /(?:iPhone|iPad|iPod)/i.test(ua) || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints) > 1);
+const isSafari = !/Chrome|Chromium|CriOS|FxiOS|Edg|EdgiOS|EdgA|OPR|OPiOS|Brave|Firefox|SamsungBrowser|Vivaldi/i.test(ua) &&
+  (/Safari/i.test(ua) || (isIosDevice && /AppleWebKit/i.test(ua)));
