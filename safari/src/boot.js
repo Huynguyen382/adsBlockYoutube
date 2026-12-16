@@ -1,3 +1,14 @@
+let themeObs = null;
+const observedThemeNodes = new WeakSet();
+function bindThemeObserver(node) {
+  if (!node || node.nodeType !== 1 || observedThemeNodes.has(node) || typeof MutationObserver !== 'function') return;
+  observedThemeNodes.add(node);
+  if (!themeObs) {
+    themeObs = new MutationObserver(() => { if (!st.getRealHidden()) applyPremiumLogo(true); });
+  }
+  safe(() => themeObs.observe(node, { attributes: true, attributeFilter: ['dark', 'class', 'style'] }));
+}
+
 // --- 4. Unified Boot & Windowed Event-Driven Route Watcher ---
 function boot() {
   if (!st.getRealHidden() && isWatchOrShortsPath()) claimActiveYouTubeTab('boot');
@@ -7,6 +18,8 @@ function boot() {
   guardMoviePlayerForPip();
   bindAdPlayerObserver();
   setupMediaSession();
+  bindThemeObserver(document.documentElement);
+  bindThemeObserver(document.body);
   applyPremiumLogo(); ensureInlineControls(); initSwipeDownToPip(); initAppSearchOverlay();
 
   [200, 900].forEach((ms) => setTimeout(() => { enforceTopScrollFloor(false); bindAdPlayerObserver(); applyPremiumLogo(false); ensureInlineControls(); }, ms));

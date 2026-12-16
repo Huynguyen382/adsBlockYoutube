@@ -12,26 +12,45 @@ const PREMIUM_PATHS = [
   'M96.1901 9.09893V18.5557H93.3726V9.30825C93.3726 8.28755 93.1068 7.7772 92.493 7.7772C92.0015 7.7772 91.5523 8.06177 91.2465 8.59329C91.263 8.76027 91.2701 8.9296 91.2677 9.09893V18.5557H88.4502V9.30825C88.4502 8.28755 88.1845 7.7772 87.5706 7.7772C87.0791 7.7772 86.6487 8.06177 86.3453 8.57447V18.5627H83.5278V6.0392H85.7527L85.9973 7.63139H86.0372C86.6699 6.42725 87.6929 5.77344 88.8971 5.77344C90.0824 5.77344 90.755 6.3661 91.0631 7.42913C91.7169 6.34729 92.6976 5.77344 93.8194 5.77344C95.541 5.77579 96.1901 7.0011 96.1901 9.09893Z'
 ];
 
-const parseLum = (c) => {
-  const m = typeof c === 'string' && c.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
-  if (!m || (m[4] !== undefined && (!Number.isFinite(Number(m[4])) || Number(m[4]) === 0))) return null;
+const parseLum = (c, minAlpha = 0.5) => {
+  const m = typeof c === 'string' && c.match(/rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+)(%)?)?\s*\)/i);
+  if (!m) return null;
+  let a = 1;
+  if (m[4] !== undefined) {
+    a = Number(m[4]);
+    if (!Number.isFinite(a)) return null;
+    if (m[5] === '%') a /= 100;
+  }
+  if (a < minAlpha) return null;
   return 0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3]);
+};
+
+const hasDarkFlag = (el) => {
+  if (!el || el.nodeType !== 1) return false;
+  if (el.classList && el.classList.contains('dark')) return true;
+  if (el.hasAttribute && el.hasAttribute('dark')) {
+    const v = String(el.getAttribute('dark') || '').trim().toLowerCase();
+    if (v !== 'false' && v !== '0' && v !== 'no' && v !== 'light') return true;
+  }
+  return false;
 };
 
 function isDarkPage(host) {
   const h = document.documentElement, b = document.body;
-  if ((h && (h.hasAttribute('dark') || h.classList.contains('dark'))) || (b && (b.hasAttribute('dark') || b.classList.contains('dark')))) return true;
-  for (const n of [host, host && host.closest && host.closest('header, ytm-mobile-topbar-renderer'), b]) {
-    const lum = n && safe(() => parseLum(window.getComputedStyle(n).color), null);
-    if (lum !== null && lum > 150) return true;
-  }
+  if (hasDarkFlag(h) || hasDarkFlag(b)) return true;
   for (let cur = host; cur && cur.nodeType === 1; cur = cur.parentElement) {
-    if (cur.hasAttribute && cur.hasAttribute('dark')) return true;
-    const bg = safe(() => parseLum(window.getComputedStyle(cur).backgroundColor), null);
+    if (hasDarkFlag(cur)) return true;
+    const bg = safe(() => parseLum(window.getComputedStyle(cur).backgroundColor, 0.5), null);
     if (bg !== null) return bg < 128;
   }
-  const hBg = h && safe(() => parseLum(window.getComputedStyle(h).backgroundColor), null);
+  for (const n of [host, host && host.closest && host.closest('header, ytm-mobile-topbar-renderer')]) {
+    const lum = n && safe(() => parseLum(window.getComputedStyle(n).color, 0.2), null);
+    if (lum !== null && lum > 150) return true;
+  }
+  const hBg = h && safe(() => parseLum(window.getComputedStyle(h).backgroundColor, 0.5), null);
   if (hBg !== null) return hBg < 128;
+  const bLum = b && safe(() => parseLum(window.getComputedStyle(b).color, 0.2), null);
+  if (bLum !== null && bLum > 150) return true;
   return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
 }
 
@@ -219,8 +238,9 @@ function applyPremiumLogo(forceRefresh) {
     const host = hdr.querySelector('ytm-home-logo button, ytm-home-logo a') || hdr.querySelector('button.mobile-topbar-header-endpoint, a.mobile-topbar-header-endpoint') || hdr.querySelector('ytm-home-logo') || hdr.querySelector('#home-icon');
     if (!host) return;
     const svgs = Array.from(hdr.querySelectorAll('.ytp-safari-premium-svg'));
-    if (!forceRefresh && svgs.length === 1 && svgs[0].parentNode === host) return;
     const fill = isDarkPage(host) ? '#FFFFFF' : '#212121';
+    if (hdr !== document && typeof bindThemeObserver === 'function') bindThemeObserver(hdr);
+    if (!forceRefresh && svgs.length === 1 && svgs[0].parentNode === host) { styleSvgWordmark(svgs[0], fill); return; }
     for (let i = 1; i < svgs.length; i++) svgs[i].remove();
     host.querySelectorAll('c3-icon, yt-icon, svg:not(.ytp-safari-premium-svg), .yt-icon-shape, yt-icon-shape').forEach((n) => n.classList.add('ytp-safari-orig-logo-hidden'));
     host.classList.add('ytp-safari-logo-host');

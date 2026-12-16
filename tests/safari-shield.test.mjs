@@ -2684,6 +2684,110 @@ test('44. Unlocked floating PiP respects native pause while screen is visible', 
   assert.equal(video.paused, true, 'native pause in PiP while screen is unlocked must NOT auto-resume');
 });
 
+// ----------------------------------------------------------------------------
+// 45. Premium logo light/dark detection: low-alpha rgba, dark="false", header bg priority
+// ----------------------------------------------------------------------------
+test('45. Premium logo ignores low-alpha rgba tints and dark="false", and respects header bg', () => {
+  // Light mode: dark="false" on <html>, subtle rgba(0,0,0,0.05) on logo button, white header, light text on body
+  const envLight = createMockEnv({ url: 'https://m.youtube.com/', darkMode: false });
+  envLight.doc.documentElement.setAttribute('dark', 'false');
+  const hdrL = envLight.doc.createElement('ytm-mobile-topbar-renderer');
+  hdrL.style.backgroundColor = 'rgb(255, 255, 255)';
+  const logoWrapL = envLight.doc.createElement('ytm-home-logo');
+  const logoBtnL = envLight.doc.createElement('button');
+  logoBtnL.style.backgroundColor = 'rgba(0, 0, 0, 0.05)';
+  logoWrapL.appendChild(logoBtnL);
+  hdrL.appendChild(logoWrapL);
+  envLight.doc.body.appendChild(hdrL);
+  envLight.win.getComputedStyle = (el) => ({
+    color: el === envLight.doc.body ? 'rgb(255, 255, 255)' : 'rgb(15, 15, 15)',
+    backgroundColor: (el && el.style && el.style.backgroundColor) || 'rgba(0, 0, 0, 0)',
+  });
+
+  envLight.loadScript(scriptCode);
+  const svgL = hdrL.querySelector('.ytp-safari-premium-svg');
+  assert.ok(svgL, 'Premium SVG must be mounted in light mode');
+  assert.equal(svgL.dataset.ytpFill, '#212121', 'light mode with dark="false", rgba(0,0,0,0.05) tint & white header MUST use #212121');
+
+  // Dark mode: subtle rgba(255,255,255,0.08) on logo button, translucent dark header rgba(15,15,15,0.95)
+  const envDark = createMockEnv({ url: 'https://m.youtube.com/', darkMode: false });
+  const hdrD = envDark.doc.createElement('ytm-mobile-topbar-renderer');
+  hdrD.style.backgroundColor = 'rgba(15, 15, 15, 0.95)';
+  const logoWrapD = envDark.doc.createElement('ytm-home-logo');
+  const logoBtnD = envDark.doc.createElement('button');
+  logoBtnD.style.backgroundColor = 'rgba(255, 255, 255, 0.08)';
+  logoWrapD.appendChild(logoBtnD);
+  hdrD.appendChild(logoWrapD);
+  envDark.doc.body.appendChild(hdrD);
+  envDark.win.getComputedStyle = (el) => ({
+    color: 'rgb(15, 15, 15)',
+    backgroundColor: (el && el.style && el.style.backgroundColor) || 'rgba(0, 0, 0, 0)',
+  });
+
+  envDark.loadScript(scriptCode);
+  const svgD = hdrD.querySelector('.ytp-safari-premium-svg');
+  assert.ok(svgD, 'Premium SVG must be mounted in dark mode');
+  assert.equal(svgD.dataset.ytpFill, '#FFFFFF', 'dark translucent header with rgba(255,255,255,0.08) button tint MUST use #FFFFFF');
+});
+
+// ----------------------------------------------------------------------------
+// 46. Premium logo reacts immediately to YouTube in-app Light <-> Dark theme toggle
+// ----------------------------------------------------------------------------
+test('46. Premium logo updates fill on YouTube in-app Light <-> Dark toggle even after 4.5s idle', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/', darkMode: false });
+  const hdr = env.doc.createElement('ytm-mobile-topbar-renderer');
+  const logoWrap = env.doc.createElement('ytm-home-logo');
+  const logoBtn = env.doc.createElement('button');
+  logoWrap.appendChild(logoBtn);
+  hdr.appendChild(logoWrap);
+  env.doc.body.appendChild(hdr);
+
+  env.loadScript(scriptCode);
+  const svg = hdr.querySelector('.ytp-safari-premium-svg');
+  assert.ok(svg, 'Premium SVG must exist');
+  assert.equal(svg.dataset.ytpFill, '#212121', 'initial light mode fill must be #212121');
+
+  // Advance past 4.5s windowed DOM observer disconnect
+  env.advanceTime(5000);
+
+  const themeObs = env.activeObservers.find((o) =>
+    o._targets.some((t) => t.target === env.doc.documentElement && t.options.attributes === true && t.options.subtree !== true)
+  );
+  assert.ok(themeObs, 'lightweight non-subtree theme attribute observer must remain active on documentElement');
+
+  // User switches YouTube in-app theme to Dark
+  env.doc.documentElement.setAttribute('dark', '');
+  themeObs._trigger([{ type: 'attributes', attributeName: 'dark', target: env.doc.documentElement }]);
+  assert.equal(svg.dataset.ytpFill, '#FFFFFF', 'wordmark fill MUST switch to #FFFFFF when dark attr is added');
+
+  // User switches back to Light
+  env.doc.documentElement.removeAttribute('dark');
+  themeObs._trigger([{ type: 'attributes', attributeName: 'dark', target: env.doc.documentElement }]);
+  assert.equal(svg.dataset.ytpFill, '#212121', 'wordmark fill MUST switch back to #212121 when dark attr is removed');
+});
+
+// ----------------------------------------------------------------------------
+// 47. Premium logo corrects stale initial fill on post-boot 200ms pass (forceRefresh=false)
+// ----------------------------------------------------------------------------
+test('47. Premium logo syncs stale initial fill on post-boot 200ms timer without forceRefresh', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/', darkMode: false });
+  const hdr = env.doc.createElement('ytm-mobile-topbar-renderer');
+  const logoWrap = env.doc.createElement('ytm-home-logo');
+  const logoBtn = env.doc.createElement('button');
+  logoWrap.appendChild(logoBtn);
+  hdr.appendChild(logoWrap);
+  env.doc.body.appendChild(hdr);
+
+  env.loadScript(scriptCode);
+  const svg = hdr.querySelector('.ytp-safari-premium-svg');
+  assert.equal(svg.dataset.ytpFill, '#212121', 'initial fill before theme settles is #212121');
+
+  // Simulate delayed dark theme settling before 200ms timer fires
+  env.doc.documentElement.setAttribute('dark', '');
+  env.advanceTime(250);
+  assert.equal(svg.dataset.ytpFill, '#FFFFFF', 'post-boot 200ms applyPremiumLogo(false) MUST update stale fill to #FFFFFF');
+});
+
 // ============================================================================
 // Execute All Tests
 // ============================================================================
