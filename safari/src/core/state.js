@@ -27,6 +27,7 @@ export const st = {
   origMediaPause: null,
   markIntentionalStop: null,
   onRouteChange: null,
+  flushHiddenRouteUi: null,
   resetRecovery: null,
   releasePipProtection: null,
   syncLogoFromCfg: null,

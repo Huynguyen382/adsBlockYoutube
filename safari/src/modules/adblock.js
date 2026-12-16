@@ -297,11 +297,14 @@ export function initAdblock() {
         xUrls.set(this, u);
         xCache.delete(this);
         xAborted.delete(this);
+        const wasBlocked = xBlocked.has(this);
+        if (wasBlocked) {
+          XHR_MOCK_PROPS.forEach((k) => safe(() => { delete this[k]; }));
+        }
         if (AD_BLOCK_URL_REGEX.test(u)) {
           xBlocked.add(this);
-        } else if (xBlocked.has(this)) {
+        } else if (wasBlocked) {
           xBlocked.delete(this);
-          XHR_MOCK_PROPS.forEach((k) => safe(() => { delete this[k]; }));
         }
       });
       return orig.apply(this, arguments);
@@ -315,15 +318,22 @@ export function initAdblock() {
       if (xBlocked.has(this)) {
         const xhr = this;
         const u = xUrls.get(xhr) || '';
-        const isJsonType = safe(() => xhr.responseType === 'json', false);
+        const respType = safe(() => String(xhr.responseType || ''), '');
         const isInitPlaybackAd = AD_INITPLAYBACK_REGEX.test(u);
+        const mockResp = respType === 'arraybuffer'
+          ? (typeof ArrayBuffer === 'function' ? new ArrayBuffer(0) : '')
+          : respType === 'blob'
+            ? (typeof Blob === 'function' ? new Blob([]) : '')
+            : respType === 'json'
+              ? (isInitPlaybackAd ? null : {})
+              : (isInitPlaybackAd ? '' : '{}');
         const def = (k, v) => safe(() => Object.defineProperty(xhr, k, { configurable: true, get: () => v }));
         def('readyState', 4);
         def('status', isInitPlaybackAd ? 204 : 200);
         def('statusText', isInitPlaybackAd ? 'No Content' : 'OK');
         def('responseURL', u);
         def('responseText', isInitPlaybackAd ? '' : '{}');
-        def('response', isInitPlaybackAd ? (isJsonType ? null : '') : (isJsonType ? {} : '{}'));
+        def('response', mockResp);
         safe(() => Object.defineProperty(xhr, 'getResponseHeader', {
           configurable: true,
           value: isInitPlaybackAd ? () => null : (name) => String(name || '').toLowerCase() === 'content-type' ? 'application/json' : null
@@ -436,7 +446,8 @@ export function skipSponsoredShort() {
     });
   }
 
-  const nextBtn = document.querySelector('#navigation-button-down button, button[aria-label*="Next"], button[aria-label*="Tiếp"]');
+  let nextBtn = document.querySelector('#navigation-button-down button, ytm-shorts button[aria-label*="Next"], ytm-shorts button[aria-label*="Tiếp"], #shorts-container button[aria-label*="Next"], #shorts-container button[aria-label*="Tiếp"]');
+  if (nextBtn && typeof nextBtn.closest === 'function' && nextBtn.closest('#movie_player')) nextBtn = null;
   if (nextBtn && typeof nextBtn.click === 'function') {
     safe(() => nextBtn.click());
   } else {
@@ -505,13 +516,17 @@ export function runFallbackAdSkipper() {
     const savedV = st.fallbackSavedVideo;
     st.fallbackAdActive = false;
     st.fallbackSavedVideo = null;
-    if (savedV) safe(() => { savedV.muted = st.fallbackSavedMuted; });
-    if (v && v === savedV) safe(() => {
-      v.loop = st.fallbackSavedLoop;
-      if (Math.abs(v.playbackRate - cfg.speed) > 0.01) {
+    const restoreRate = (vid) => {
+      if (Math.abs(vid.playbackRate - cfg.speed) > 0.01) {
         st.lastScriptRateSetAt = Date.now();
-        v.preservesPitch = true; v.webkitPreservesPitch = true; v.playbackRate = cfg.speed;
+        vid.preservesPitch = true; vid.webkitPreservesPitch = true; vid.playbackRate = cfg.speed;
       }
+    };
+    if (savedV) safe(() => {
+      savedV.muted = st.fallbackSavedMuted;
+      savedV.loop = st.fallbackSavedLoop;
+      restoreRate(savedV);
     });
+    if (v && v !== savedV) safe(() => { restoreRate(v); });
   }
 }

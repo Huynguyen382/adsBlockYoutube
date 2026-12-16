@@ -53,12 +53,12 @@ Xem hướng dẫn chi tiết từng bước tại [safari/INSTALL-IPHONE.md](sa
 
 ## Kiến trúc mã nguồn & Lệnh phát triển (Dành cho lập trình viên)
 
-Mã nguồn được tách thành **19 ES Modules (`import`/`export`) không vòng lặp (strict DAG)** dưới `safari/src/` với nguồn phiên bản duy nhất tại `safari/version.json` và bundler `esbuild` (`scripts/build-safari-userscript.js`) nén gọn còn **~90.6 KB** (target `safari15`):
+Mã nguồn được tách thành **19 ES Modules (`import`/`export`) không vòng lặp (strict DAG)** dưới `safari/src/` với nguồn phiên bản duy nhất tại `safari/version.json` và bundler `esbuild` (`scripts/build-safari-userscript.js`) nén gọn còn **~91.9 KB** (target `safari15`):
 
 ```text
 safari/
 ├── version.json                      # Nguồn phiên bản duy nhất (Single Source of Truth — v2.4.2)
-├── youtube-premium-shield.user.js    # File build đầu ra (esbuild IIFE minified, ~90.6 KB)
+├── youtube-premium-shield.user.js    # File build đầu ra (esbuild IIFE minified, ~91.9 KB)
 ├── INSTALL-IPHONE.md                 # Hướng dẫn cài đặt chi tiết cho iPhone
 └── src/
     ├── package.json                  # { "type": "module" } cho Node & esbuild
@@ -87,7 +87,7 @@ scripts/
 ├── build-safari-userscript.js        # esbuild bundler + syntax check + phát hiện orphan & vòng lặp DAG
 └── build-safari.js                   # Xuất bản phát hành ra release/safari/
 tests/
-└── safari-shield.test.mjs            # Bộ 66 kiểm thử tự động mô phỏng iPhone Safari WebKit
+└── safari-shield.test.mjs            # Bộ 72 kiểm thử tự động mô phỏng iPhone Safari WebKit
 ```
 
 ### Các lệnh thường dùng
@@ -96,7 +96,7 @@ tests/
 # 0. Cài đặt devDependency (esbuild) lần đầu (trên Windows PowerShell dùng npm.cmd)
 npm install
 
-# 1. Build safari/youtube-premium-shield.user.js (minified ~90.6 KB, kiểm tra cú pháp, orphan & DAG)
+# 1. Build safari/youtube-premium-shield.user.js (minified ~91.9 KB, kiểm tra cú pháp, orphan & DAG)
 npm run build
 
 # 2. Build chế độ dễ đọc (không minify để debug)

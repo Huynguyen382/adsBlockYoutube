@@ -168,7 +168,7 @@ function handleLogoTap(e) {
   if (now - lastLogoTapAt < 300) return;
   lastLogoTapAt = now;
   const v = getActiveVideo(true);
-  if (isWatchOrShortsPath() && v && !v.ended && (!v.paused || st.shouldBePlaying)) {
+  if (cfg.bgPlayEnabled && isWatchOrShortsPath() && v && !v.ended && (!v.paused || st.shouldBePlaying)) {
     if (typeof e.preventDefault === 'function') e.preventDefault();
     if (typeof e.stopPropagation === 'function') e.stopPropagation();
     if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
@@ -243,7 +243,6 @@ export function applyPremiumLogo(forceRefresh) {
     host.classList.add('ytp-safari-logo-host');
     if (svgs.length) { if (svgs[0].parentNode !== host) host.appendChild(svgs[0]); styleSvgWordmark(svgs[0], fill); }
     else host.appendChild(createPremiumSvg(fill));
-    host.style.cursor = 'pointer';
   });
 }
 

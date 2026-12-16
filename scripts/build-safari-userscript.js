@@ -140,7 +140,7 @@ function buildSafariUserscript(options = {}) {
     if (!fs.existsSync(OUTPUT_FILE)) {
       throw new Error('Built userscript safari/youtube-premium-shield.user.js is missing. Run: node scripts/build-safari-userscript.js');
     }
-    const existing = fs.readFileSync(OUTPUT_FILE, 'utf8');
+    const existing = fs.readFileSync(OUTPUT_FILE, 'utf8').replace(/\r\n/g, '\n');
     if (existing !== bundle) {
       throw new Error('safari/youtube-premium-shield.user.js is out of sync with safari/src/. Run: node scripts/build-safari-userscript.js');
     }

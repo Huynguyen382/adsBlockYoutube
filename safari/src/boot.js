@@ -65,14 +65,25 @@ function boot() {
   setInterval(() => { if (!cfg.bgPlayEnabled) return; const v = getActiveVideo(true); if (v && !v.paused) window._lact = Date.now(); }, 4 * 60 * 1000);
 
   let lastRouteKey = `${window.location.href}|${window.location.pathname || ''}`;
+  let pendingHiddenUiSync = false;
+  const syncRouteUi = () => {
+    pendingHiddenUiSync = false;
+    closeAppSearchOverlay();
+    syncPipHomeOverlayClass();
+    armDomObserver(4500);
+    if (isWatchOrShortsPath()) claimActiveYouTubeTab('route');
+    hideOpenAppPrompts(); unlockTopbar(); triggerSafariToolbarCollapse(false);
+    ensureInlineControls(); applyPremiumLogo(true);
+  };
+  st.flushHiddenRouteUi = () => {
+    if (pendingHiddenUiSync && !st.getRealHidden()) syncRouteUi();
+  };
   const handleRouteChange = () => {
-    if (st.getRealHidden()) return;
     const curKey = `${window.location.href}|${window.location.pathname || ''}`;
     if (curKey === lastRouteKey) return;
     lastRouteKey = curKey;
     st.lastVideoLoadAt = Date.now();
     if (st.resetRecovery) st.resetRecovery();
-    closeAppSearchOverlay();
     const curHref = window.location.href;
     if (st.fallbackAdActive && st.fallbackSavedVideo) {
       const sv = st.fallbackSavedVideo;
@@ -91,19 +102,17 @@ function boot() {
     if (isWatchOrShortsPath()) {
       const nextVid = getWatchVideoId(curHref);
       if (st.protectedWatchVideoId && nextVid && nextVid !== st.protectedWatchVideoId) releasePipProtection(true);
-      else syncPipHomeOverlayClass();
       const curV = getActiveVideo(true);
       if (curV) hookVideo(curV);
-    } else {
-      syncPipHomeOverlayClass();
     }
     bindAdPlayerObserver();
     skipSponsoredShort();
-    armDomObserver(4500);
     setupMediaSession();
-    if (isWatchOrShortsPath()) claimActiveYouTubeTab('route');
-    hideOpenAppPrompts(); unlockTopbar(); triggerSafariToolbarCollapse(false);
-    ensureInlineControls(); applyPremiumLogo(true);
+    if (st.getRealHidden()) {
+      pendingHiddenUiSync = true;
+      return;
+    }
+    syncRouteUi();
   };
   st.onRouteChange = handleRouteChange;
   safe(() => window.addEventListener('popstate', () => { st.lastPopstateAt = Date.now(); handleRouteChange(); }));

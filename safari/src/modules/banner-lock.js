@@ -30,6 +30,9 @@ let bannerRafPending = false;
 let lastSnapAt = 0;
 let toolbarHref = '';
 let lastBannerScrollY = 0;
+let lastScrollAt = 0;
+let inertialFromTouch = false;
+let touchendTimerId = null;
 let statusBarTopUntil = 0;
 let lastTouchActiveAt = 0;
 
@@ -69,9 +72,13 @@ export function initBannerScrollLock() {
   const snap = () => {
     const curY = Number(window.scrollY || window.pageYOffset || 0);
     const now = Date.now();
-    // Allow smooth iPhone status-bar tap-to-top (abrupt jump OR animated scroll with NO recent touch)
-    const isAbruptTopJump = curY <= 2 && lastBannerScrollY > 300;
-    const isAnimatedStatusBarTop = curY < lastBannerScrollY && curY < BANNER_OFFSET &&
+    if (inertialFromTouch && now - lastScrollAt > 350 && now - lastTouchActiveAt > 500) {
+      inertialFromTouch = false;
+    }
+    lastScrollAt = now;
+    // Allow smooth iPhone status-bar tap-to-top (abrupt jump OR animated scroll with NO touch/inertia)
+    const isAbruptTopJump = !inertialFromTouch && curY <= 2 && lastBannerScrollY > 300 && (now - lastTouchActiveAt > 300);
+    const isAnimatedStatusBarTop = !inertialFromTouch && curY < lastBannerScrollY && curY < BANNER_OFFSET &&
       (now - lastSnapAt > 150) && (now - lastTouchActiveAt > 500) &&
       (lastBannerScrollY > 180 || now - lastTouchActiveAt > 750);
     if (isAbruptTopJump || isAnimatedStatusBarTop) {
@@ -93,14 +100,18 @@ export function initBannerScrollLock() {
     } else enforceTopScrollFloor(false);
   };
   safe(() => {
-    const markTouch = () => { lastTouchActiveAt = Date.now(); };
+    const markTouch = () => { lastTouchActiveAt = Date.now(); inertialFromTouch = true; };
     window.addEventListener('touchstart', markTouch, { passive: true });
     window.addEventListener('touchmove', markTouch, { passive: true });
     window.addEventListener('scroll', snap, { passive: true });
     // Never scrollTo on touchstart (causes mis-taps on iPhone); only settle after touchend
     window.addEventListener('touchend', () => {
       lastTouchActiveAt = Date.now();
-      if (shouldLockTopScroll()) setTimeout(() => { unlockTopbar(); enforceTopScrollFloor(false); }, 80);
+      inertialFromTouch = true;
+      if (touchendTimerId) clearTimeout(touchendTimerId);
+      if (shouldLockTopScroll()) {
+        touchendTimerId = setTimeout(() => { touchendTimerId = null; unlockTopbar(); enforceTopScrollFloor(false); }, 80);
+      }
     }, { passive: true });
   });
 }

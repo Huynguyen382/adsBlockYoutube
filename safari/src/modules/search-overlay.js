@@ -1,7 +1,7 @@
 import { SEARCH_HIST_KEY } from '../core/constants.js';
 import { el, origFetch, origParse, safe, safeAsync } from '../core/helpers.js';
 import { dispatchSpaNav } from '../core/navigation.js';
-import { syncBannerLockClass, unlockTopbar } from './banner-lock.js';
+import { enforceTopScrollFloor, syncBannerLockClass, unlockTopbar } from './banner-lock.js';
 import { isDarkPage, SVG_NS } from './ui-controls.js';
 
 const suggestCache = new Map();
@@ -95,13 +95,17 @@ export function closeAppSearchOverlay() {
     suggestAbortCtrl = null;
   }
   const ov = document.getElementById('ytp-safari-search-overlay');
-  if (ov) ov.remove();
-  syncBannerLockClass();
+  if (ov) {
+    ov.remove();
+    syncBannerLockClass();
+    enforceTopScrollFloor(false);
+  }
 }
 
 function submitAppSearch(rawQuery) {
   const q = String(rawQuery || '').trim();
   if (!q) return false;
+  const alreadySameQuery = readCurrentSearchQuery() === q;
   saveSearchHistory(q);
   closeAppSearchOverlay();
   unlockTopbar();
@@ -110,7 +114,7 @@ function submitAppSearch(rawQuery) {
   const targetAbs = safe(() => new URL(targetUrl, beforeHref).href, targetUrl);
   dispatchSpaNav(targetUrl, { searchEndpoint: { query: q }, commandMetadata: { webCommandMetadata: { url: targetUrl, webPageType: 'WEB_PAGE_TYPE_SEARCH', rootVe: 4724 } } });
   setTimeout(() => {
-    if (window.location.href === beforeHref && beforeHref !== targetAbs) window.location.assign(targetUrl);
+    if (!alreadySameQuery && window.location.href === beforeHref && beforeHref !== targetAbs) window.location.assign(targetUrl);
   }, 700);
   return true;
 }
@@ -195,7 +199,7 @@ function openAppSearchOverlay(prefill) {
           type: 'button',
           className: 'ytp-search-fill',
           'aria-label': 'Điền vào ô tìm kiếm',
-          on: { click: (e) => { e.stopPropagation(); input.value = `${text} `; syncClear(); focusInput(); refreshList(); } }
+          on: { click: (e) => { e.stopPropagation(); if (searchDebounceId) { clearTimeout(searchDebounceId); searchDebounceId = null; } input.value = `${text} `; syncClear(); focusInput(); refreshList(); } }
         }, [mkUiSvg('M17 17L7 7M7 7v9M7 7h9', 18)])
       ]);
       row.addEventListener('click', () => submitAppSearch(text));
@@ -218,7 +222,7 @@ function openAppSearchOverlay(prefill) {
     renderRows(merged.slice(0, 12), q);
   };
 
-  clearBtn.addEventListener('click', () => { input.value = ''; syncClear(); refreshList(); focusInput(); });
+  clearBtn.addEventListener('click', () => { if (searchDebounceId) { clearTimeout(searchDebounceId); searchDebounceId = null; } input.value = ''; syncClear(); refreshList(); focusInput(); });
   input.addEventListener('input', () => {
     syncClear();
     if (searchDebounceId) clearTimeout(searchDebounceId);

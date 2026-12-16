@@ -3096,9 +3096,241 @@ test('56. Version consistency across package.json, safari/version.json, README.m
   assert.equal(readme.includes('2.4.1'), false, 'README.md must not have stale 2.4.1');
   assert.ok(installDoc.includes('2.4.2'), 'safari/INSTALL-IPHONE.md must reference 2.4.2');
   assert.equal(installDoc.includes('2.4.1'), false, 'safari/INSTALL-IPHONE.md must not have stale 2.4.1');
-  const kb = (Buffer.byteLength(scriptCode, 'utf8') / 1024).toFixed(1);
+  const kb = (Buffer.byteLength(scriptCode.replace(/\r\n/g, '\n'), 'utf8') / 1024).toFixed(1);
   assert.ok(readme.includes(`${kb} KB`), `README.md must reference accurate bundle size (${kb} KB)`);
   assert.ok(installDoc.includes(`${kb} KB`), `safari/INSTALL-IPHONE.md must reference accurate bundle size (${kb} KB)`);
+});
+
+// ----------------------------------------------------------------------------
+// 57. isSafeUpdateUrl rejects path traversal (..) and non-.user.js URLs
+// ----------------------------------------------------------------------------
+test('57. checkForGitHubUpdate rejects path-traversal and non-.user.js rawUrl', async () => {
+  const badUrls = [
+    'https://raw.githubusercontent.com/Huynguyen382/adsBlockYoutube/../../attacker/evil/x.user.js',
+    'https://raw.githubusercontent.com/Huynguyen382/adsBlockYoutube/feat/safari-background-play/README.md',
+  ];
+  for (const badUrl of badUrls) {
+    const env = createMockEnv({
+      url: 'https://m.youtube.com/watch?v=trav1',
+      fetchHandler: async (u) => {
+        if (u.includes('version.json')) {
+          return {
+            ok: true,
+            status: 200,
+            url: u,
+            headers: { get: () => 'application/json' },
+            async json() { return { version: '9.9.9', rawUrl: badUrl }; },
+            async text() { return JSON.stringify({ version: '9.9.9', rawUrl: badUrl }); },
+            clone() { return this; },
+          };
+        }
+        return { ok: false, status: 404, url: u, headers: { get: () => '' }, async text() { return ''; }, async json() { return {}; }, clone() { return this; } };
+      },
+    });
+    env.loadScript(scriptCode);
+    env.advanceTime(3100);
+    await env.flushMicrotasks(15);
+
+    const nowBtn = env.doc.getElementById('ytp-safari-update-now');
+    assert.ok(nowBtn, `update popup should render for ${badUrl}`);
+    nowBtn.click();
+    const openedTarget = env.openCalls[0]?.[0] || env.locationCalls.assign[0] || '';
+    assert.equal(
+      openedTarget.includes('attacker') || openedTarget.includes('README.md'),
+      false,
+      `unsafe rawUrl ${badUrl} MUST NOT be opened (got ${openedTarget})`
+    );
+    assert.ok(
+      openedTarget.endsWith('.user.js') || openedTarget.includes('.user.js?'),
+      `fallback update URL must point to .user.js (got ${openedTarget})`
+    );
+  }
+});
+
+// ----------------------------------------------------------------------------
+// 58. skipSponsoredShort ignores hidden #movie_player Next button
+// ----------------------------------------------------------------------------
+test('58. skipSponsoredShort ignores hidden #movie_player Next/Tiếp button and falls back cleanly', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/shorts/adscope1' });
+
+  // Hidden #movie_player left over from /watch SPA with Next/Tiếp theo button
+  const mp = env.doc.createElement('div');
+  mp.id = 'movie_player';
+  const watchNextBtn = env.doc.createElement('button');
+  watchNextBtn.setAttribute('aria-label', 'Tiếp theo (SHIFT+n)');
+  let watchNextClicks = 0;
+  watchNextBtn.addEventListener('click', () => { watchNextClicks++; });
+  mp.appendChild(watchNextBtn);
+  env.doc.body.appendChild(mp);
+
+  // Active sponsored Short without #navigation-button-down
+  const reel = env.doc.createElement('ytm-reel-video-renderer');
+  reel.setAttribute('is-active', '');
+  const adBadge = env.doc.createElement('ad-badge-view-model');
+  const video = env.doc.createElement('video');
+  video.duration = 15;
+  video.currentTime = 1;
+  video.muted = false;
+  reel.appendChild(adBadge);
+  reel.appendChild(video);
+  env.doc.body.appendChild(reel);
+
+  let scrollByCalls = 0;
+  env.win.scrollBy = () => { scrollByCalls++; };
+
+  env.loadScript(scriptCode);
+  video.play();
+  video.dispatchEvent(new env.MockEvent('timeupdate'));
+
+  assert.equal(watchNextClicks, 0, 'skipSponsoredShort MUST NOT click hidden #movie_player Next/Tiếp button');
+  assert.equal(video.muted, true, 'sponsored Short video must still be muted');
+  assert.ok(scrollByCalls >= 1, 'should fall back to scrollBy when no Shorts next button exists');
+});
+
+// ----------------------------------------------------------------------------
+// 59. Hidden SPA route change (background playlist auto-advance) resets state & syncs UI on wake
+// ----------------------------------------------------------------------------
+test('59. Hidden SPA route change resets ad/mute state and flushes UI controls on wake', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=bglist1' });
+  const mp = env.doc.createElement('div');
+  mp.id = 'movie_player';
+  const video = env.doc.createElement('video');
+  video.classList.add('html5-main-video');
+  video.duration = 20;
+  video.currentTime = 1;
+  video.muted = false;
+  mp.appendChild(video);
+  env.doc.body.appendChild(mp);
+
+  env.loadScript(scriptCode);
+  video.play();
+
+  // Trigger fallback ad state on video 1
+  mp.classList.add('ad-showing', 'ad-interrupting');
+  video.dispatchEvent(new env.MockEvent('timeupdate'));
+  assert.equal(video.muted, true, 'ad should mute video during ad-showing');
+
+  // Lock screen (page hidden) and auto-advance to video 2 via SPA pushState
+  env.setRealHidden(true);
+  env.doc.dispatchEvent(new env.MockEvent('visibilitychange', { bubbles: true }));
+  mp.classList.remove('ad-showing', 'ad-interrupting');
+
+  // Remove watch bar to verify wake flushes deferred UI sync
+  const oldBar = env.doc.getElementById('ytp-safari-watch-bar');
+  if (oldBar) oldBar.remove();
+
+  env.win.history.pushState({}, '', '/watch?v=bglist2');
+  assert.equal(video.muted, false, 'hidden route change MUST restore fallback ad mute immediately');
+  assert.equal(env.doc.getElementById('ytp-safari-watch-bar'), null, 'UI DOM work stays deferred while screen is locked');
+
+  // Unlock screen -> deferred UI sync must restore watch bar
+  env.setRealHidden(false);
+  env.doc.dispatchEvent(new env.MockEvent('visibilitychange', { bubbles: true }));
+  assert.ok(env.doc.getElementById('ytp-safari-watch-bar'), 'unlock wake MUST flush deferred route UI sync');
+});
+
+// ----------------------------------------------------------------------------
+// 60. Blocked XHR reuse across two blocked URLs clears stale props & supports arraybuffer
+// ----------------------------------------------------------------------------
+test('60. Blocked XHR reuse clears stale mocked props between blocked URLs and returns ArrayBuffer(0) for arraybuffer', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=xhrreuse1' });
+  env.loadScript(scriptCode);
+
+  const xhr = new env.MockXMLHttpRequest();
+  xhr.open('GET', 'https://googleads.g.doubleclick.net/pagead/first');
+  xhr.send();
+  assert.equal(xhr.status, 200);
+  assert.equal(xhr.responseURL, 'https://googleads.g.doubleclick.net/pagead/first');
+
+  // Reuse same XHR for a second blocked URL (initplayback?oad= with responseType='arraybuffer')
+  xhr.open('GET', 'https://rr1---sn.googlevideo.com/initplayback?source=youtube&oad=1');
+  assert.equal(xhr.readyState, 1, 'stale mocked readyState=4 must be cleared on open()');
+  assert.equal(xhr.responseURL, 'https://rr1---sn.googlevideo.com/initplayback?source=youtube&oad=1', 'stale mocked responseURL must be cleared on open()');
+  xhr.responseType = 'arraybuffer';
+  xhr.send();
+  assert.equal(xhr.status, 204);
+  assert.equal(xhr.response instanceof ArrayBuffer || (xhr.response && xhr.response.byteLength === 0), true, 'arraybuffer blocked XHR must return empty ArrayBuffer');
+});
+
+// ----------------------------------------------------------------------------
+// 61. EventTarget re-registering same fn with different once flag does not double-fire + fallbackAd restores swapped video
+// ----------------------------------------------------------------------------
+test('61. EventTarget once override does not double-fire, and runFallbackAdSkipper restores savedV even if active video swaps', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=evonce3' });
+  const mp = env.doc.createElement('div');
+  mp.id = 'movie_player';
+  const v1 = env.doc.createElement('video');
+  v1.classList.add('html5-main-video');
+  v1.duration = 20;
+  v1.currentTime = 1;
+  v1.muted = false;
+  v1.loop = true;
+  mp.appendChild(v1);
+  env.doc.body.appendChild(mp);
+
+  env.loadScript(scriptCode);
+
+  // Part A: Register same fn with once:false, then once:true WITHOUT removing first -> must fire ONCE, not twice
+  let calls = 0;
+  const fn = () => { calls++; };
+  env.doc.addEventListener('visibilitychange', fn, { once: false });
+  env.doc.addEventListener('visibilitychange', fn, { once: true });
+  env.doc.dispatchEvent(new env.MockEvent('visibilitychange', { bubbles: true }));
+  assert.equal(calls, 1, 're-registering same fn with once:true must replace prior wrapper instead of double-firing');
+
+  // Part B: Ad starts on v1 (rate -> 8, loop -> false), then v2 becomes active before ad ends
+  v1.play();
+  mp.classList.add('ad-showing', 'ad-interrupting');
+  v1.dispatchEvent(new env.MockEvent('timeupdate'));
+  assert.equal(v1.playbackRate, 8);
+  assert.equal(v1.loop, false);
+
+  const v2 = env.doc.createElement('video');
+  v2.classList.add('html5-main-video');
+  v2.playbackRate = 8;
+  v1.pause();
+  mp.appendChild(v2);
+  v2.play();
+
+  mp.classList.remove('ad-showing', 'ad-interrupting');
+  v2.dispatchEvent(new env.MockEvent('timeupdate'));
+  assert.equal(v1.playbackRate, 1, 'savedV playbackRate MUST be restored even when active video swapped');
+  assert.equal(v1.loop, true, 'savedV loop MUST be restored even when active video swapped');
+  assert.equal(v2.playbackRate, 1, 'swapped active video playbackRate MUST also sync back to cfg.speed');
+});
+
+// ----------------------------------------------------------------------------
+// 62. Fast iOS inertial fling up (>500ms after touchend) still enforces Banner Scroll Lock
+// ----------------------------------------------------------------------------
+test('62. Continuous inertial fling upward (>500ms after touchend) still enforces Banner Scroll Lock', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=inertia1' });
+  env.loadScript(scriptCode);
+
+  env.advanceTime(3500);
+  env.win.scrollY = 900;
+  env.win.pageYOffset = 900;
+  env.win.dispatchEvent(new env.MockEvent('scroll'));
+  env.advanceTime(100);
+  env.scrollToCalls.length = 0;
+
+  // User flicks up and lifts finger (touchend), then momentum scroll events continue for 800ms
+  env.win.dispatchEvent(new env.MockEvent('touchstart', { bubbles: true }));
+  env.win.dispatchEvent(new env.MockEvent('touchmove', { bubbles: true }));
+  env.win.dispatchEvent(new env.MockEvent('touchend', { bubbles: true }));
+
+  const frames = [750, 600, 450, 320, 210, 140, 85];
+  for (const y of frames) {
+    env.advanceTime(120); // 7 * 120ms = 840ms (> 750ms after touchend!), continuous scroll
+    env.win.scrollY = y;
+    env.win.pageYOffset = y;
+    env.win.dispatchEvent(new env.MockEvent('scroll'));
+  }
+  env.advanceTime(50);
+
+  assert.ok(
+    env.scrollToCalls.some((c) => c.y === 104),
+    'inertial momentum scroll from a finger flick MUST NOT trigger status-bar tap-to-top bypass'
+  );
 });
 
 // ============================================================================

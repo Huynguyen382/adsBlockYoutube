@@ -23,6 +23,8 @@ const ensureAudioSession = () => safe(() => {
 
 let lastBgAt = 0, lastFsExitAt = 0, lastPauseTapAt = 0, resumeAttempts = 0, intentionalMsPause = false, lastMode = 'inline';
 let lastPauseIntentAt = 0;
+let safeResumeIds = [];
+const clearSafeResume = () => { safeResumeIds.forEach((id) => clearTimeout(id)); safeResumeIds = []; };
 let tryPlaySync = () => {};
 let safeResumeVideo = () => {};
 let shouldResumeNativePause = () => false;
@@ -39,6 +41,7 @@ export function setupMediaSession() {
     if (v) { st.shouldBePlaying = true; intentionalMsPause = false; ensureAudioSession(); const p = v.play(); if (p && p.catch) p.catch(() => {}); }
   });
   setH('pause', () => {
+    clearSafeResume();
     intentionalMsPause = true; st.shouldBePlaying = false; lastPauseIntentAt = Date.now();
     forcePauseVideo(getActiveVideo(true));
   });
@@ -166,10 +169,10 @@ export function hookVideo(v) {
     addInt(v, 'webkitendfullscreen', () => { lastFsExitAt = Date.now(); if (st.shouldBePlaying) safeResumeVideo(v, [60, 220, 480]); }, true);
     addInt(v, 'pause', (e) => {
       st.lastVideoPauseAt = Date.now();
-      if (!cfg.bgPlayEnabled || v.ended) { st.shouldBePlaying = false; return; }
-      if (intentionalMsPause) { intentionalMsPause = false; st.shouldBePlaying = false; return; }
+      if (!cfg.bgPlayEnabled || v.ended) { clearSafeResume(); st.shouldBePlaying = false; return; }
+      if (intentionalMsPause) { clearSafeResume(); intentionalMsPause = false; st.shouldBePlaying = false; return; }
       const now = Date.now();
-      if (isUserPause(now)) { st.shouldBePlaying = false; return; }
+      if (isUserPause(now)) { clearSafeResume(); st.shouldBePlaying = false; return; }
       if (shouldResumeNativePause(v, now) && resumeAttempts < 6) {
         resumeAttempts++;
         if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
@@ -181,7 +184,7 @@ export function hookVideo(v) {
 }
 
 export function initBgPlay() {
-  st.markIntentionalStop = () => { intentionalMsPause = true; st.shouldBePlaying = false; lastPauseIntentAt = Date.now(); };
+  st.markIntentionalStop = () => { clearSafeResume(); intentionalMsPause = true; st.shouldBePlaying = false; lastPauseIntentAt = Date.now(); };
   st.resetRecovery = resetRecovery;
 
   // Wrap navigator.mediaSession.setActionHandler symmetrically for pause & play
@@ -193,12 +196,14 @@ export function initBgPlay() {
       if (action === 'pause') {
         if (typeof handler === 'function') {
           return orig.call(this, action, function () {
+            clearSafeResume();
             intentionalMsPause = true; st.shouldBePlaying = false; lastPauseIntentAt = Date.now();
             return handler.apply(this, arguments);
           });
         }
         if (cfg.bgPlayEnabled) {
           return orig.call(this, action, function () {
+            clearSafeResume();
             intentionalMsPause = true; st.shouldBePlaying = false; lastPauseIntentAt = Date.now();
             forcePauseVideo(getActiveVideo(true));
           });
@@ -320,6 +325,7 @@ export function initBgPlay() {
 
     tryPlaySync = (v) => {
       if (!cfg.bgPlayEnabled || !v || !v.paused || v.ended || !st.shouldBePlaying || isUserPause(Date.now())) return;
+      if (v !== getActiveVideo(true) && !isInPipMode(v)) return;
       ensureAudioSession();
       safe(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'; });
       safe(() => {
@@ -328,9 +334,10 @@ export function initBgPlay() {
       });
     };
     safeResumeVideo = (v, delays) => {
+      clearSafeResume();
       if (!v || v.ended || !st.shouldBePlaying) return;
       tryPlaySync(v);
-      delays.forEach((ms) => setTimeout(() => tryPlaySync(v), ms));
+      safeResumeIds = delays.map((ms) => setTimeout(() => tryPlaySync(v), ms));
     };
 
     onSafariDocPlay = (t) => {
@@ -360,6 +367,8 @@ export function initBgPlay() {
         if (now - lastWakeHandledAt < 80) return;
         lastWakeHandledAt = now;
         clearBgWatchdog();
+        clearSafeResume();
+        if (typeof st.flushHiddenRouteUi === 'function') st.flushHiddenRouteUi();
         if (st.protectedPipVideo && !isInPipMode(st.protectedPipVideo) && now - st.lastHomePipNavTime > 5000) releasePipProtection(false);
         if (v && v.paused && !isInPipMode(v) && now - st.lastVideoPauseAt > BG_GRACE_MS) { st.shouldBePlaying = false; resumeAttempts = 0; intentionalMsPause = false; }
         const h = document.getElementById('ytp-safari-swipe-hint');

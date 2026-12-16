@@ -87,6 +87,16 @@ export function checkSleepTick(v) {
   return false;
 }
 
+function armSleepTimeout() {
+  if (sleepTimeoutId) { clearTimeout(sleepTimeoutId); sleepTimeoutId = null; }
+  if (st.sleepEndAt <= 0) return;
+  const rem = Math.max(0, st.sleepEndAt - Date.now());
+  sleepTimeoutId = setTimeout(() => {
+    sleepTimeoutId = null;
+    if (!checkSleepTick() && st.sleepEndAt > Date.now()) armSleepTimeout();
+  }, rem + 50);
+}
+
 export function setSleepMinutes(mins) {
   const m = Number(mins);
   if (!Number.isFinite(m) || m <= 0 || m > 720) return false;
@@ -95,7 +105,7 @@ export function setSleepMinutes(mins) {
   clearSleepTimers();
   const rem = Math.max(0, st.sleepEndAt - Date.now());
   if (rem === 0) { triggerSleepStop(getActiveVideo(true)); return true; }
-  sleepTimeoutId = setTimeout(() => checkSleepTick(), rem + 50);
+  armSleepTimeout();
   ensureSleepUiInterval();
   refreshSleepUi();
   return true;
@@ -104,8 +114,7 @@ export function setSleepMinutes(mins) {
 export function initSleepTimer() {
   st.sleepEndAt = loadSleepEnd();
   if (st.sleepEndAt > 0) {
-    const rem = Math.max(0, st.sleepEndAt - Date.now());
-    sleepTimeoutId = setTimeout(() => checkSleepTick(), rem + 50);
+    armSleepTimeout();
     ensureSleepUiInterval();
   }
 }

@@ -132,6 +132,9 @@ export function initSafariPatches({ getInternalDepth, shouldBlockJsPause, getFlo
         const passOpts = isOnce ? Object.assign({}, opts, { once: false }) : opts;
 
         if ((this === document || this === window) && (BLOCKED_WIN_DOC.has(type) || (this === window && type === 'blur'))) {
+          const map = wrappedStore.get(fn);
+          const altW = map && map.get(lKey(type, opts, !isOnce));
+          if (altW && origRemove) origRemove.call(this, type, altW, passOpts);
           const w = getWrapper(fn, type, opts, isOnce, () => function wrappedVis(e) {
             if (isHideDir(type) && isBgPlayActiveNow()) return;
             if (isOnce && origRemove) origRemove.call(this, type, wrappedVis, passOpts);
@@ -140,6 +143,9 @@ export function initSafariPatches({ getInternalDepth, shouldBlockJsPause, getFlo
           return orig.call(this, type, w, passOpts);
         }
         if (BLOCKED_PIP.has(type)) {
+          const map = wrappedStore.get(fn);
+          const altW = map && map.get(lKey(type, opts, !isOnce));
+          if (altW && origRemove) origRemove.call(this, type, altW, passOpts);
           const w = getWrapper(fn, type, opts, isOnce, () => function wrappedPip(e) {
             const t = (e && e.target) || this;
             const suppress = cfg.bgPlayEnabled && (type !== 'webkitpresentationmodechanged' || (t && (t.webkitPresentationMode === 'picture-in-picture' || isPipProtectedNow(t))));
@@ -168,14 +174,16 @@ export function initSafariPatches({ getInternalDepth, shouldBlockJsPause, getFlo
   [[document, 'onvisibilitychange'], [document, 'onwebkitvisibilitychange'], [window, 'onpagehide'], [window, 'onblur'], [window, 'onfreeze']].forEach(([obj, prop]) => safe(() => {
     const desc = findDescriptor(obj, prop);
     if (!desc || !desc.set) return;
-    let stored = null;
+    let stored = desc.get ? safe(() => desc.get.call(obj), null) : null;
+    const applyWrapped = (fn) => {
+      stored = typeof fn === 'function' ? fn : null;
+      desc.set.call(obj, stored ? function (e) { if (!(isHideDir((e && e.type) || prop.slice(2)) && isBgPlayActiveNow())) return stored.call(this, e); } : null);
+    };
+    if (typeof stored === 'function') applyWrapped(stored);
     Object.defineProperty(obj, prop, {
       configurable: true,
       get: () => stored,
-      set: (fn) => {
-        stored = typeof fn === 'function' ? fn : null;
-        desc.set.call(obj, stored ? function (e) { if (!(isHideDir((e && e.type) || prop.slice(2)) && isBgPlayActiveNow())) return stored.call(this, e); } : null);
-      }
+      set: applyWrapped
     });
   }));
 

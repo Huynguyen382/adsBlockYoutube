@@ -1,6 +1,6 @@
 # Hướng dẫn Cài đặt & Sử dụng YouTube Premium Shield trên iPhone Safari
 
-Phiên bản **`v2.4.2`** (nhánh hiện tại `feat/safari-esm-v2.4.0`, mục tiêu merge về `feat/safari-background-play`) được xây dựng **thuần túy và tối ưu riêng cho Safari trên iPhone** dưới dạng Userscript (19 ES modules không vòng lặp, đóng gói & minify bằng `esbuild` chỉ **~90.6 KB**). Bạn chỉ cần mất **2 phút cài trực tiếp trên iPhone** — **miễn phí, dùng vĩnh viễn, không cần máy Mac hay Xcode**.
+Phiên bản **`v2.4.2`** (nhánh hiện tại `feat/safari-esm-v2.4.0`, mục tiêu merge về `feat/safari-background-play`) được xây dựng **thuần túy và tối ưu riêng cho Safari trên iPhone** dưới dạng Userscript (19 ES modules không vòng lặp, đóng gói & minify bằng `esbuild` chỉ **~91.9 KB**). Bạn chỉ cần mất **2 phút cài trực tiếp trên iPhone** — **miễn phí, dùng vĩnh viễn, không cần máy Mac hay Xcode**.
 
 ---
 

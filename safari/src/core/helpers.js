@@ -40,7 +40,14 @@ export const extractRemoteVersion = (s) => {
   return m ? m[1] : null;
 };
 
-export const isSafeUpdateUrl = (u) => typeof u === 'string' && u.startsWith(ALLOWED_UPDATE_PREFIX);
+export const isSafeUpdateUrl = (u) => {
+  if (typeof u !== 'string' || !u.startsWith(ALLOWED_UPDATE_PREFIX)) return false;
+  return safe(() => {
+    const parsed = new URL(u);
+    const allowed = new URL(ALLOWED_UPDATE_PREFIX);
+    return parsed.origin === allowed.origin && parsed.pathname.startsWith(allowed.pathname) && parsed.pathname.endsWith('.user.js');
+  }, false);
+};
 
 export function findDescriptor(obj, prop) {
   let cur = obj;

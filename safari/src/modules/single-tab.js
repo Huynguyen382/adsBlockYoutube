@@ -65,9 +65,10 @@ export function initSingleTab() {
   }));
 
   patchMethod(window, 'open', (orig) => function (url) {
+    const href = (typeof URL !== 'undefined' && url instanceof URL) ? url.href : url;
     const activeV = getActiveVideo(true);
-    if (cfg.singleTabEnabled !== false && typeof url === 'string' && url.trim() !== '' && isYouTubeHref(url) && !(activeV && isInPipMode(activeV))) {
-      safe(() => window.location.assign(url));
+    if (cfg.singleTabEnabled !== false && typeof href === 'string' && href.trim() !== '' && isYouTubeHref(href) && !(activeV && isInPipMode(activeV))) {
+      safe(() => window.location.assign(href));
       return window;
     }
     return orig.apply(this, arguments);
@@ -87,9 +88,10 @@ export function initSingleTab() {
   if (window.history) {
     ['pushState', 'replaceState'].forEach((m) => patchMethod(window.history, m, (orig) => function (s, t, url) {
       const before = window.location.pathname || '';
+      const beforeHref = window.location.href;
       const res = orig.apply(window.history, arguments);
       safe(() => {
-        const after = url != null ? new URL(String(url), window.location.href).pathname : (window.location.pathname || '');
+        const after = url != null ? new URL(String(url), beforeHref).pathname : (window.location.pathname || '');
         if (after === '/' && before !== '/') st.lastSpaHomeNavTime = Date.now();
       });
       syncPipHomeOverlayClass();
