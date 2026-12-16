@@ -1,6 +1,6 @@
 # Hướng dẫn Cài đặt & Sử dụng YouTube Premium Shield trên iPhone Safari
 
-Nhánh `feat/safari-background-play` được xây dựng **thuần túy và tối ưu riêng cho Safari trên iPhone** dưới dạng Userscript (`v2.4.0`, đóng gói & minify bằng `esbuild` chỉ ~94 KB). Bạn chỉ cần mất **2 phút cài trực tiếp trên iPhone** — **miễn phí, dùng vĩnh viễn, không cần máy Mac hay Xcode**.
+Phiên bản **`v2.4.2`** (nhánh hiện tại `feat/safari-esm-v2.4.0`, mục tiêu merge về `feat/safari-background-play`) được xây dựng **thuần túy và tối ưu riêng cho Safari trên iPhone** dưới dạng Userscript (19 ES modules không vòng lặp, đóng gói & minify bằng `esbuild` chỉ **~90.6 KB**). Bạn chỉ cần mất **2 phút cài trực tiếp trên iPhone** — **miễn phí, dùng vĩnh viễn, không cần máy Mac hay Xcode**.
 
 ---
 
@@ -26,9 +26,14 @@ Nhánh `feat/safari-background-play` được xây dựng **thuần túy và t�
 
 ### Cách A — Cài 1 chạm trực tiếp trên Safari (Khuyên dùng)
 1. Mở **Safari** trên iPhone và truy cập link Raw mới nhất:
-   ```text
-   https://raw.githubusercontent.com/Huynguyen382/adsBlockYoutube/feat/safari-background-play/safari/youtube-premium-shield.user.js
-   ```
+   - **Bản `v2.4.2` (nhánh `feat/safari-esm-v2.4.0`):**
+     ```text
+     https://raw.githubusercontent.com/Huynguyen382/adsBlockYoutube/feat/safari-esm-v2.4.0/safari/youtube-premium-shield.user.js
+     ```
+   - **Nhánh chính sau khi merge (`feat/safari-background-play`):**
+     ```text
+     https://raw.githubusercontent.com/Huynguyen382/adsBlockYoutube/feat/safari-background-play/safari/youtube-premium-shield.user.js
+     ```
 2. Chạm biểu tượng cài đặt trang / mảnh ghép ở **góc trái thanh địa chỉ Safari** → chọn **Userscripts**.
 3. Khi hiện thông báo **Userscript Detected — Tap to install**, chạm vào đó → nhấn **Install** là xong!
 
@@ -53,13 +58,13 @@ Nhánh `feat/safari-background-play` được xây dựng **thuần túy và t�
 
 | Tính năng | Thao tác trên iPhone |
 | --- | --- |
-| **Chặn quảng cáo đa tầng** | **Luôn tự động bật** (chặn tầng mạng `fetch`/`XHR`/`sendBeacon` với HTTP `204` cho `initplayback`, lọc JSON Innertube/Feed/Shorts/Anti-Adblock, ẩn CSS mobile, bỏ qua 0ms cho quảng cáo SSAI và tự chuyển qua Shorts tài trợ). |
+| **Chặn quảng cáo đa tầng** | **Luôn tự động bật** (chặn tầng mạng `fetch`/`XHR`/`sendBeacon` kể cả URL `//...` với HTTP `204` cho `initplayback`, lọc JSON Innertube/Feed/Shorts/Anti-Adblock bằng `AD_REGEX` động, chèn CSS ẩn quảng cáo ngay từ `0ms` lúc mở trang, bỏ qua 0ms cho quảng cáo SSAI và tự chuyển qua Shorts tài trợ kèm khôi phục âm thanh). |
 | **Đổi tốc độ `0.25x – 8x`** | Bấm nút màu đỏ **`⚡ 1x`** ngay dưới khung video để mở thanh trượt + 8 mức chọn nhanh (`0.5x` đến `8x`). |
-| **Cửa sổ nổi (PiP) & tắt màn hình** | Bấm nút màu xanh **`⧉ PiP`** ngay dưới video rồi vuốt thoát Safari hoặc khóa màn hình — video vẫn phát mượt, nút Pause/Play trên AirPods & màn hình khóa hoạt động đầy đủ. |
-| **Hẹn giờ ngủ (tự dừng video)** | Bấm nút **`🌙 Hẹn giờ`** ngay dưới video → chọn **15 / 30 / 60 phút** hoặc tự nhập số phút (`1–720`). Hoạt động chính xác cả khi đã khóa màn hình. |
+| **Cửa sổ nổi (PiP) & tắt màn hình** | Bấm nút màu xanh **`⧉ PiP`** ngay dưới video rồi vuốt thoát Safari hoặc khóa màn hình — video vẫn phát mượt, nút Pause/Play trên AirPods & màn hình khóa hoạt động đầy đủ, khôi phục phát nhanh cả video thường lẫn livestream `/live/`. |
+| **Hẹn giờ ngủ (tự dừng video)** | Bấm nút **`🌙 Hẹn giờ`** ngay dưới video → chọn **15 / 30 / 60 phút** hoặc tự nhập số phút (`1–720`). Hoạt động chính xác khi khóa màn hình và tự tạm dừng vòng lặp UI 1 giây để tiết kiệm pin. |
 | **Thu nhỏ PiP & về Trang chủ** | Khi video đang phát, **vuốt khung video từ trên xuống** (khi ở đầu trang) hoặc **chạm vào logo YouTube `Premium`** ở góc trên trái. |
-| **Tìm kiếm kiểu App** | Chạm vào biểu tượng kính lúp trên thanh đầu trang để mở giao diện tìm kiếm toàn màn hình có lịch sử gần đây & gợi ý trực tiếp mà không làm tắt PiP. |
-| **Kiểm tra cập nhật** | Bấm **`⚡ 1x`** → **`🔄 Kiểm tra cập nhật từ GitHub`** (script cũng tự kiểm tra nhẹ qua `safari/version.json` mỗi 6 giờ). |
+| **Tìm kiếm kiểu App** | Chạm vào biểu tượng kính lúp trên thanh đầu trang để mở giao diện tìm kiếm toàn màn hình có lịch sử gần đây & gợi ý trực tiếp (tự hủy request cũ khi gõ nhanh) mà không làm tắt PiP. |
+| **Kiểm tra cập nhật** | Bấm **`⚡ 1x`** → **`🔄 Kiểm tra cập nhật từ GitHub`** (script cũng tự kiểm tra nhẹ qua `safari/version.json` mỗi 6 giờ và mở tab cập nhật không làm mất tab YouTube đang xem). |
 
 > **Mẹo dùng mượt nhất trên iPhone:**
 > - Vào **Cài đặt iPhone → Cài đặt chung → Hình trong hình (Picture in Picture)** → bật **Bắt đầu Hình trong hình tự động**.

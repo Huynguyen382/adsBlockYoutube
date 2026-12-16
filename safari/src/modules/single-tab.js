@@ -4,9 +4,8 @@ import { isInPipMode, isWatchOrShortsPath, isYouTubeHref, st } from '../core/sta
 import { exitVideoPip, forcePauseVideo, getActiveVideo } from '../core/video.js';
 import { syncBannerLockClass } from './banner-lock.js';
 import { releasePipProtection, syncPipHomeOverlayClass } from './pip-guard.js';
-import { applyPremiumLogo, restoreOriginalLogo } from './ui-controls.js';
 
-let tabCh = null;
+let tabCh = null, lastClaimAt = 0, lastYieldClaimKey = '';
 
 function yieldToNewerTab() {
   st.shouldBePlaying = false;
@@ -20,16 +19,16 @@ function yieldToNewerTab() {
 const onTabClaim = (p) => {
   if (cfg.singleTabEnabled === false || !p || p.type !== 'CLAIM_YT_TAB' || !p.tabId || p.tabId === TAB_ID) return;
   const key = `${p.tabId}|${p.ts || 0}`;
-  if (st.lastYieldClaimKey === key) return;
-  st.lastYieldClaimKey = key;
+  if (lastYieldClaimKey === key) return;
+  lastYieldClaimKey = key;
   yieldToNewerTab();
 };
 
 export function claimActiveYouTubeTab(reason) {
   if (cfg.singleTabEnabled === false) return;
   const now = Date.now();
-  if (now - st.lastClaimAt < 250 && reason !== 'boot') return;
-  st.lastClaimAt = now;
+  if (now - lastClaimAt < 250 && reason !== 'boot') return;
+  lastClaimAt = now;
   const payload = { type: 'CLAIM_YT_TAB', tabId: TAB_ID, ts: now, reason: reason || 'active' };
   safe(() => { if (tabCh) tabCh.postMessage(payload); });
   writeJson(ACTIVE_TAB_KEY, payload);
@@ -57,9 +56,8 @@ export function initSingleTab() {
           }
           const pill = document.getElementById('ytp-safari-speed-btn');
           if (pill) pill.textContent = `⚡ ${formatSpeed(cfg.speed)}`;
-          if (prevLogo !== cfg.logoEnabled) {
-            if (cfg.logoEnabled) applyPremiumLogo(true);
-            else restoreOriginalLogo();
+          if (prevLogo !== cfg.logoEnabled && typeof st.syncLogoFromCfg === 'function') {
+            st.syncLogoFromCfg();
           }
         }
       });
@@ -96,7 +94,7 @@ export function initSingleTab() {
       });
       syncPipHomeOverlayClass();
       syncBannerLockClass();
-      if (st.onRouteChange) { st.onRouteChange(); setTimeout(st.onRouteChange, 0); }
+      if (st.onRouteChange) st.onRouteChange();
       return res;
     }));
   }

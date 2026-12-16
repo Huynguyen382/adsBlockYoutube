@@ -1,6 +1,8 @@
 import { SCRIPT_VERSION } from './core/constants.js';
 import { initHelpers } from './core/helpers.js';
 import { initBannerMetaObserver } from './modules/banner-lock.js';
+import { initStyles } from './modules/styles.js';
+import { initPipGuard } from './modules/pip-guard.js';
 import { initSleepTimer } from './modules/sleep-timer.js';
 import { initSingleTab } from './modules/single-tab.js';
 import { initBgPlay } from './modules/bg-play-core.js';
@@ -20,6 +22,8 @@ function main() {
 
   initHelpers();
   initBannerMetaObserver();
+  initStyles();
+  initPipGuard();
   initSleepTimer();
   initSingleTab();
   initBgPlay();

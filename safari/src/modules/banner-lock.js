@@ -25,6 +25,10 @@ export const unlockTopbar = () => safe(() => document.querySelectorAll('ytm-mobi
   if (h.hasAttribute && h.hasAttribute('inert')) h.removeAttribute('inert');
 }));
 
+let bannerLockBound = false;
+let bannerRafPending = false;
+let lastSnapAt = 0;
+let toolbarHref = '';
 let lastBannerScrollY = 0;
 let statusBarTopUntil = 0;
 let lastTouchActiveAt = 0;
@@ -36,8 +40,8 @@ export function enforceTopScrollFloor(force) {
   if (!force && (now - st.lastPopstateAt < 800 || now < statusBarTopUntil)) return;
   const curY = Number(window.scrollY || window.pageYOffset || 0);
   if ((force || curY < BANNER_OFFSET) && typeof window.scrollTo === 'function') {
-    if (!force && now - st.lastSnapAt < 100) return;
-    st.lastSnapAt = now;
+    if (!force && now - lastSnapAt < 100) return;
+    lastSnapAt = now;
     safe(() => window.scrollTo(0, BANNER_OFFSET));
   }
 }
@@ -48,11 +52,11 @@ export function triggerSafariToolbarCollapse(force) {
   if (Date.now() - st.lastPopstateAt < 800) return;
   const href = (window.location && window.location.href) || '';
   const curY = Number(window.scrollY || window.pageYOffset || 0);
-  if (!force && st.toolbarHref === href && curY >= BANNER_OFFSET) return;
-  st.toolbarHref = href;
+  if (!force && toolbarHref === href && curY >= BANNER_OFFSET) return;
+  toolbarHref = href;
   safe(() => {
     if (curY < BANNER_OFFSET) {
-      st.lastSnapAt = Date.now();
+      lastSnapAt = Date.now();
       window.scrollTo(0, BANNER_OFFSET);
     }
   });
@@ -60,15 +64,16 @@ export function triggerSafariToolbarCollapse(force) {
 
 export function initBannerScrollLock() {
   syncBannerLockClass();
-  if (st.bannerLockBound) return;
-  st.bannerLockBound = true;
+  if (bannerLockBound) return;
+  bannerLockBound = true;
   const snap = () => {
     const curY = Number(window.scrollY || window.pageYOffset || 0);
     const now = Date.now();
-    // Allow smooth iPhone status-bar tap-to-top (abrupt jump OR animated scroll with no recent touch)
+    // Allow smooth iPhone status-bar tap-to-top (abrupt jump OR animated scroll with NO recent touch)
     const isAbruptTopJump = curY <= 2 && lastBannerScrollY > 300;
     const isAnimatedStatusBarTop = curY < lastBannerScrollY && curY < BANNER_OFFSET &&
-      (now - lastTouchActiveAt > 400) && (now - st.lastSnapAt > 150);
+      (now - lastSnapAt > 150) && (now - lastTouchActiveAt > 500) &&
+      (lastBannerScrollY > 180 || now - lastTouchActiveAt > 750);
     if (isAbruptTopJump || isAnimatedStatusBarTop) {
       statusBarTopUntil = now + 2000;
       lastBannerScrollY = curY;
@@ -82,9 +87,9 @@ export function initBannerScrollLock() {
     lastBannerScrollY = curY;
     if (!shouldLockTopScroll() || st.getRealHidden() || now < statusBarTopUntil) return;
     if (typeof window.requestAnimationFrame === 'function') {
-      if (st.bannerRafPending) return;
-      st.bannerRafPending = true;
-      window.requestAnimationFrame(() => { st.bannerRafPending = false; enforceTopScrollFloor(false); });
+      if (bannerRafPending) return;
+      bannerRafPending = true;
+      window.requestAnimationFrame(() => { bannerRafPending = false; enforceTopScrollFloor(false); });
     } else enforceTopScrollFloor(false);
   };
   safe(() => {

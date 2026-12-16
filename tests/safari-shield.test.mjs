@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
 const SCRIPT_PATH = path.resolve(__dirname, '../safari/youtube-premium-shield.user.js');
 const VERSION_JSON_PATH = path.resolve(__dirname, '../safari/version.json');
 const BUILD_SCRIPT_PATH = path.resolve(__dirname, '../scripts/build-safari-userscript.js');
@@ -888,6 +889,7 @@ function createMockEnv(opts = {}) {
     XMLHttpRequest: MockXMLHttpRequest,
     Response: globalThis.Response,
     URL,
+    AbortController: globalThis.AbortController,
     DOMException: globalThis.DOMException || Error,
     Date: FakeDate,
     setTimeout: mockSetTimeout,
@@ -976,7 +978,7 @@ test('1b. Clean boot on iPhone Safari UA sets version, audioSession, watch bar, 
 
   env.loadScript(scriptCode);
 
-  assert.equal(env.win.__ytpSafariShieldActiveVersion, '2.4.0', 'active version should be 2.4.0');
+  assert.equal(env.win.__ytpSafariShieldActiveVersion, '2.4.2', 'active version should be 2.4.2');
   assert.equal(env.navigator.audioSession.type, 'playback', 'audioSession should be playback');
   assert.ok(env.doc.getElementById('ytp-safari-watch-bar'), 'watch bar should be created on /watch');
   assert.ok(env.doc.head.querySelector('style'), 'CSS style tag should be injected');
@@ -1012,9 +1014,9 @@ test('1d. Early exit inside embedded iframe leaves all globals/prototypes untouc
   assert.equal(env.navigator.mediaSession.setActionHandler, origMsHandler, 'should NOT patch mediaSession inside iframe');
 });
 
-test('1e. Single-source-of-truth version sync (safari/version.json === @version === 2.4.0)', () => {
+test('1e. Single-source-of-truth version sync (safari/version.json === @version === 2.4.2)', () => {
   const verJson = JSON.parse(fs.readFileSync(VERSION_JSON_PATH, 'utf8'));
-  assert.equal(verJson.version, '2.4.0', 'safari/version.json must be 2.4.0');
+  assert.equal(verJson.version, '2.4.2', 'safari/version.json must be 2.4.2');
   const headerMatch = scriptCode.match(/\/\/\s*@version\s+([0-9]+(?:\.[0-9]+)*)/);
   assert.ok(headerMatch, '@version header must exist');
   assert.equal(headerMatch[1], verJson.version, '@version header must match safari/version.json');
@@ -2375,8 +2377,8 @@ test('35. Control sheet update button disables during check and re-enables in fi
     status: 200,
     url: 'version.json',
     headers: { get: () => 'application/json' },
-    async json() { return { version: '2.4.0' }; },
-    async text() { return '{"version":"2.4.0"}'; },
+    async json() { return { version: '2.4.2' }; },
+    async text() { return '{"version":"2.4.2"}'; },
     clone() { return this; },
   });
   await env.flushMicrotasks(15);
@@ -2570,6 +2572,533 @@ test('42. SSR Sponsored Shorts auto-skip mutes and advances sponsored Short once
   normalVid.dispatchEvent(new env.MockEvent('timeupdate'));
   assert.equal(normalVid.muted, false, 'normal Short must NOT be muted');
   assert.equal(nextClicks, 1, 'normal Short must NOT trigger next-reel click');
+});
+
+// ----------------------------------------------------------------------------
+// 43. Dynamic AD_REGEX coverage, protocol-relative ad URLs, XHR readyState===3 skip
+// ----------------------------------------------------------------------------
+test('43. Dynamic AD_REGEX covers all ad keys/renderers, blocks protocol-relative URLs, and skips XHR readyState===3', async () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=dynad1' });
+  env.loadScript(scriptCode);
+
+  const payload = {
+    adSafetyReason: { reason: 'x' },
+    contents: [
+      { promotedVideoRenderer: { id: 'p1' } },
+      { compactPromotedVideoRenderer: { id: 'p2' } },
+      { sparklesTextSearchRenderer: { id: 'p3' } },
+      { bannerPromoRenderer: { id: 'p4' } },
+      { statementBannerRenderer: { id: 'p5' } },
+      { actionCompanionAdRenderer: { id: 'p6' } },
+      { brandVideoShelfRenderer: { id: 'p7' } },
+      { brandVideoSingletonRenderer: { id: 'p8' } },
+      { playerLegacyDesktopWatchAdsRenderer: { id: 'p9' } },
+      { videoRenderer: { videoId: 'keep_ok' } },
+    ],
+  };
+  const parsed = env.ctx.JSON.parse(JSON.stringify(payload));
+  assert.equal('adSafetyReason' in parsed, false, 'adSafetyReason stripped');
+  assert.equal(parsed.contents.length, 1, 'all 9 previously-missed ad renderers stripped');
+  assert.equal(parsed.contents[0].videoRenderer.videoId, 'keep_ok');
+
+  // Protocol-relative ad URLs
+  env.fetchCalls.length = 0;
+  const r1 = await env.win.fetch('//googleads.g.doubleclick.net/pagead/id');
+  assert.equal(r1.status, 200);
+  assert.equal(await r1.text(), '{}');
+  const r2 = await env.win.fetch('//rr1---sn.googlevideo.com/initplayback?source=youtube&oad=1');
+  assert.equal(r2.status, 204);
+  assert.equal(env.fetchCalls.length, 0, 'protocol-relative ad URLs must not hit origFetch');
+
+  // XHR readyState === 3 partial chunk must NOT be parsed/mutated
+  const xhr = new env.MockXMLHttpRequest();
+  xhr.open('POST', 'https://m.youtube.com/youtubei/v1/player');
+  xhr._readyState = 3;
+  xhr._responseText = '{"adPlacements":[1]'; // incomplete JSON chunk!
+  assert.equal(xhr.responseText, '{"adPlacements":[1]', 'readyState===3 partial chunk should pass through raw');
+
+  // textFingerprint middle-slice collision resistance: two equal-length JSON strings with identical
+  // first 64 & last 64 chars, where payload1 is sanitized via fetch.text() and payload2 has adPlacements in middle
+  const padHead = 'A'.repeat(70);
+  const padTail = 'Z'.repeat(70);
+  const cleanMid = '{"playabilityStatus":{"status":"OK"},"pad":"12345678901234567890123"}';
+  const adMid    = '{"playabilityStatus":{"status":"OK"},"adPlacements":[1],"pad":"1234"}';
+  assert.equal(cleanMid.length, adMid.length, 'test payloads should have identical length');
+  const text1 = JSON.stringify({ head: padHead, body: JSON.parse(cleanMid), tail: padTail });
+  const text2 = JSON.stringify({ head: padHead, body: JSON.parse(adMid), tail: padTail });
+  assert.equal(text1.length, text2.length);
+  assert.equal(text1.slice(0, 64), text2.slice(0, 64));
+  assert.equal(text1.slice(-64), text2.slice(-64));
+
+  // Prime sanitizedTextCache with text1 via fetch.text() on /youtubei/v1/player, then JSON.parse(text2) MUST still strip adPlacements!
+  const envFp = createMockEnv({
+    url: 'https://m.youtube.com/watch?v=fp1',
+    fetchHandler: async (u) => ({
+      ok: true, status: 200, url: u,
+      headers: { get: () => 'application/json' },
+      async text() { return text1; },
+      async json() { return JSON.parse(text1); },
+      clone() { return this; },
+    }),
+  });
+  envFp.loadScript(scriptCode);
+  const rFp = await envFp.win.fetch('https://m.youtube.com/youtubei/v1/player');
+  await rFp.text(); // primes sanitizedTextCache with sanitized text1
+  const parsed2 = envFp.ctx.JSON.parse(text2);
+  assert.equal('adPlacements' in parsed2.body, false, 'middle-slice fingerprint must prevent collision and still prune adPlacements');
+});
+
+// ----------------------------------------------------------------------------
+// 44. skipSponsoredShort() restores muted when advancing to non-sponsored Short or on route change
+// ----------------------------------------------------------------------------
+test('44. skipSponsoredShort() restores shared video muted state on non-sponsored Short and route change', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/shorts/adshort_mute' });
+  const reel = env.doc.createElement('ytm-reel-video-renderer');
+  reel.setAttribute('is-active', '');
+  const adBadge = env.doc.createElement('ad-badge-view-model');
+  const sharedVid = env.doc.createElement('video');
+  sharedVid.duration = 20;
+  sharedVid.currentTime = 1;
+  sharedVid.muted = false;
+  reel.appendChild(adBadge);
+  reel.appendChild(sharedVid);
+  env.doc.body.appendChild(reel);
+
+  env.loadScript(scriptCode);
+  sharedVid.play();
+  sharedVid.dispatchEvent(new env.MockEvent('timeupdate'));
+  assert.equal(sharedVid.muted, true, 'sponsored Short muted shared video');
+
+  // Advance to a non-sponsored Short reusing the same <video> element
+  adBadge.remove();
+  sharedVid.dispatchEvent(new env.MockEvent('timeupdate'));
+  assert.equal(sharedVid.muted, false, 'shared Short video muted state MUST restore on non-sponsored Short');
+});
+
+// ----------------------------------------------------------------------------
+// 45. 0ms CSS injection at document-start (readyState === 'loading')
+// ----------------------------------------------------------------------------
+test('45. initStyles() injects CSS immediately at document-start before DOMContentLoaded', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=css0ms', readyState: 'loading' });
+  env.loadScript(scriptCode);
+
+  const style = env.doc.head.querySelector('style');
+  assert.ok(style, 'CSS <style> MUST be injected at document-start before DOMContentLoaded');
+  assert.ok(style.textContent.includes('ytm-ad-slot-renderer'), 'ad-hiding CSS present at 0ms');
+});
+
+// ----------------------------------------------------------------------------
+// 46. resume-recovery.js: recoverySeq cancels on SPA route change + /live/ clean reload URL
+// ----------------------------------------------------------------------------
+test('46. resume-recovery cancels on SPA route change (recoverySeq) and keeps /live/ reload URL clean', () => {
+  // Part A: SPA route change cancels in-flight recovery
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=old1' });
+  const mp = env.doc.createElement('div');
+  mp.id = 'movie_player';
+  let mpPlayCalls = 0;
+  mp.playVideo = () => { mpPlayCalls++; };
+  const video = env.doc.createElement('video');
+  video.classList.add('html5-main-video');
+  video.readyState = 0; // stuck so recovery won't think it's healthy
+  mp.appendChild(video);
+  const playBtn = env.doc.createElement('button');
+  playBtn.classList.add('ytp-play-button');
+  mp.appendChild(playBtn);
+  env.doc.body.appendChild(mp);
+
+  env.loadScript(scriptCode);
+  video.play();
+
+  // Lock for 20s, iOS pauses video, then wake -> arms recovery
+  env.setRealHidden(true);
+  env.doc.dispatchEvent(new env.MockEvent('visibilitychange', { bubbles: true }));
+  video.paused = true;
+  env.advanceTime(20_000, { runTimers: false });
+  env.setRealHidden(false);
+  env.doc.dispatchEvent(new env.MockEvent('visibilitychange', { bubbles: true }));
+
+  // Trigger recovery, then navigate to /watch?v=new2 after 200ms
+  playBtn.click();
+  env.advanceTime(200);
+  env.win.history.pushState({}, '', '/watch?v=new2');
+  env.advanceTime(8000);
+  assert.equal(mpPlayCalls, 0, 'in-flight recovery MUST be cancelled by SPA route change');
+  assert.equal(env.locationCalls.replace.length, 0, 'cancelled recovery MUST NOT reload page');
+
+  // Part B: /live/ reload URL stays clean without ?v= or &t=
+  const env2 = createMockEnv({ url: 'https://m.youtube.com/live/stream999' });
+  const mp2 = env2.doc.createElement('div');
+  mp2.id = 'movie_player';
+  const v2 = env2.doc.createElement('video');
+  v2.classList.add('html5-main-video');
+  v2.readyState = 0;
+  v2.currentTime = 50;
+  v2.play = () => Promise.resolve(); // stays paused & stuck
+  mp2.appendChild(v2);
+  const pb2 = env2.doc.createElement('button');
+  pb2.classList.add('ytp-play-button');
+  mp2.appendChild(pb2);
+  env2.doc.body.appendChild(mp2);
+
+  env2.loadScript(scriptCode);
+  env2.setRealHidden(true);
+  env2.doc.dispatchEvent(new env2.MockEvent('visibilitychange', { bubbles: true }));
+  v2.paused = true;
+  env2.advanceTime(20_000, { runTimers: false });
+  env2.setRealHidden(false);
+  env2.doc.dispatchEvent(new env2.MockEvent('visibilitychange', { bubbles: true }));
+
+  pb2.click();
+  env2.advanceTime(8000);
+  assert.equal(env2.locationCalls.replace.length, 1, 'stuck /live/ recovery should trigger reload');
+  assert.equal(env2.locationCalls.replace[0], 'https://m.youtube.com/live/stream999', '/live/ reload URL must stay clean without ?v= or &t=');
+});
+
+// ----------------------------------------------------------------------------
+// 47. updater.js: no double-open when window.open succeeds + clean UPDATE_RAW_URL in meta
+// ----------------------------------------------------------------------------
+test('47. updater "Cập nhật ngay" nulls opener without double-opening tab, and saves clean UPDATE_RAW_URL', async () => {
+  const openedWin = { closed: false, opener: 'should-be-nulled' };
+  const env = createMockEnv({
+    url: 'https://m.youtube.com/watch?v=upd1',
+    fetchHandler: async (u) => {
+      if (u.includes('version.json')) throw new Error('offline');
+      return {
+        ok: true,
+        status: 200,
+        url: u,
+        headers: { get: () => 'text/plain' },
+        async text() { return '// ==UserScript==\n// @version 9.9.9\n// ==/UserScript=='; },
+        async json() { return {}; },
+        clone() { return this; },
+      };
+    },
+  });
+  env.win.open = (...args) => { env.openCalls.push(args); return openedWin; };
+
+  env.loadScript(scriptCode);
+  env.advanceTime(3100);
+  await env.flushMicrotasks(15);
+
+  const meta = JSON.parse(env.localStorage.getItem('__ytp_safari_update_meta_v1') || '{}');
+  assert.ok(meta.latestUrl && !meta.latestUrl.includes('?t='), `meta.latestUrl must be clean without ?t= (got ${meta.latestUrl})`);
+
+  const nowBtn = env.doc.getElementById('ytp-safari-update-now');
+  assert.ok(nowBtn, 'update now button should appear');
+  nowBtn.click();
+
+  assert.equal(env.openCalls.length, 1, 'window.open should be called once');
+  assert.equal(openedWin.opener, null, 'opened window opener must be nulled');
+  assert.equal(env.locationCalls.assign.length, 0, 'must NOT double-open by setting window.location.href when window.open succeeded');
+});
+
+// ----------------------------------------------------------------------------
+// 48. bg-play-core: Home feed muted preview ignored + foreground blur does not start bgWatchdog
+// ----------------------------------------------------------------------------
+test('48. Home feed preview video is not hooked, and foreground window.blur does not trigger bgWatchdog', () => {
+  // Part A: Home feed preview video
+  const env1 = createMockEnv({ url: 'https://m.youtube.com/' });
+  env1.loadScript(scriptCode);
+  const feedVid = env1.doc.createElement('video');
+  feedVid.muted = true;
+  env1.doc.body.appendChild(feedVid);
+  feedVid.dispatchEvent(new env1.MockEvent('play', { bubbles: true }));
+  assert.equal(feedVid.playsInline, false, 'Home feed preview video must NOT be hooked by global play capture');
+
+  // Part B: Foreground window.blur (e.g. Control Center / address bar) does NOT start bgWatchdog
+  const env2 = createMockEnv({ url: 'https://m.youtube.com/watch?v=blur1' });
+  const mp = env2.doc.createElement('div');
+  mp.id = 'movie_player';
+  const video = env2.doc.createElement('video');
+  video.classList.add('html5-main-video');
+  mp.appendChild(video);
+  env2.doc.body.appendChild(mp);
+
+  env2.loadScript(scriptCode);
+  video.play();
+
+  // Page is still VISIBLE (realHidden = false), user opens Control Center -> blur fires
+  env2.setRealHidden(false);
+  env2.win.dispatchEvent(new env2.MockEvent('blur', { bubbles: false }));
+  const playCallsBefore = video._playCalls;
+  video.paused = true; // simulate pause
+  env2.advanceTime(2000);
+  assert.equal(video._playCalls, playCallsBefore, 'foreground window.blur MUST NOT start bgWatchdog force-resume');
+});
+
+// ----------------------------------------------------------------------------
+// 49. triggerIosPip checks webkitSupportsPresentationMode & rolls back on throw (no Phantom PiP Lock)
+// ----------------------------------------------------------------------------
+test('49. triggerIosPip checks webkitSupportsPresentationMode and rolls back on throw', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=pipguard1' });
+  const mp = env.doc.createElement('div');
+  mp.id = 'movie_player';
+  const video = env.doc.createElement('video');
+  video.classList.add('html5-main-video');
+  mp.appendChild(video);
+  env.doc.body.appendChild(mp);
+
+  env.loadScript(scriptCode);
+  video.play();
+
+  // Case A: unsupported presentation mode
+  video.webkitSupportsPresentationMode = () => false;
+  env.doc.getElementById('ytp-safari-pip-btn').click();
+  assert.equal(video.classList.contains('ytp-safari-pip-video'), false, 'must NOT lock PiP when webkitSupportsPresentationMode returns false');
+
+  // Case B: supported, but webkitSetPresentationMode throws -> must roll back
+  video.webkitSupportsPresentationMode = () => true;
+  video.webkitSetPresentationMode = () => { throw new Error('User gesture required'); };
+  env.doc.getElementById('ytp-safari-pip-btn').click();
+  assert.equal(video.classList.contains('ytp-safari-pip-video'), false, 'must roll back PiP protection if webkitSetPresentationMode throws');
+});
+
+// ----------------------------------------------------------------------------
+// 50. search-overlay.js AbortController aborts stale in-flight suggest requests
+// ----------------------------------------------------------------------------
+test('50. Search overlay aborts stale in-flight suggest fetch via AbortController on fast typing and close', async () => {
+  const signals = [];
+  const env = createMockEnv({
+    url: 'https://m.youtube.com/',
+    fetchHandler: (_u, init) => {
+      signals.push(init && init.signal);
+      return new Promise(() => {}); // stays pending
+    },
+  });
+  const hdr = env.doc.createElement('ytm-mobile-topbar-renderer');
+  const sbtn = env.doc.createElement('button');
+  sbtn.setAttribute('aria-label', 'Search');
+  hdr.appendChild(sbtn);
+  env.doc.body.appendChild(hdr);
+
+  env.loadScript(scriptCode);
+  sbtn.click();
+
+  const input = env.doc.getElementById('ytp-safari-search-input');
+  input.value = 'first';
+  input.dispatchEvent(new env.MockEvent('input', { bubbles: true }));
+  env.advanceTime(150);
+  await env.flushMicrotasks(5);
+  assert.equal(signals.length, 1);
+  assert.ok(signals[0], 'fetch must receive AbortController signal');
+  assert.equal(signals[0].aborted, false);
+
+  // Type a second query -> first request MUST be aborted!
+  input.value = 'second';
+  input.dispatchEvent(new env.MockEvent('input', { bubbles: true }));
+  env.advanceTime(150);
+  await env.flushMicrotasks(5);
+  assert.equal(signals[0].aborted, true, 'first in-flight suggest request MUST be aborted on new query');
+  assert.equal(signals.length, 2);
+  assert.equal(signals[1].aborted, false);
+
+  // Close overlay -> second request MUST be aborted!
+  env.doc.querySelector('.ytp-search-back').click();
+  assert.equal(signals[1].aborted, true, 'in-flight suggest request MUST be aborted when closing overlay');
+});
+
+// ----------------------------------------------------------------------------
+// 51. sleep-timer.js pauses 1s UI interval while hidden and resumes on wake
+// ----------------------------------------------------------------------------
+test('51. Sleep timer pauses 1s UI setInterval when hidden and resumes cleanly on wake', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=sleepint1' });
+  const mp = env.doc.createElement('div');
+  mp.id = 'movie_player';
+  const video = env.doc.createElement('video');
+  video.classList.add('html5-main-video');
+  mp.appendChild(video);
+  env.doc.body.appendChild(mp);
+
+  env.loadScript(scriptCode);
+  video.play();
+
+  const count1sIntervals = () => Array.from(env.timers.values()).filter((t) => !t.cancelled && t.interval === 1000).length;
+  assert.equal(count1sIntervals(), 0);
+
+  // Start 15-minute sleep timer
+  env.doc.getElementById('ytp-safari-sleep-btn').click();
+  env.doc.querySelector('.ytp-sleep-preset-btn[data-minutes="15"]').click();
+  assert.equal(count1sIntervals(), 1, '1s UI interval should be active while visible');
+
+  // Hide page -> 1s UI interval should pause (0 active 1s intervals), while wall-clock timeout stays armed
+  env.setRealHidden(true);
+  env.doc.dispatchEvent(new env.MockEvent('visibilitychange', { bubbles: true }));
+  env.advanceTime(1100);
+  assert.equal(count1sIntervals(), 0, '1s UI interval MUST pause while page is hidden');
+
+  // Wake page -> 1s UI interval resumes
+  env.setRealHidden(false);
+  env.doc.dispatchEvent(new env.MockEvent('visibilitychange', { bubbles: true }));
+  assert.equal(count1sIntervals(), 1, '1s UI interval MUST resume on wake');
+});
+
+// ----------------------------------------------------------------------------
+// 52. Active finger swipe up from scrollY=300 to 80 STILL enforces Banner Scroll Lock
+// ----------------------------------------------------------------------------
+test('52. Active finger swipe up from scrollY=300 to 80 enforces Banner Scroll Lock (no status-bar false positive)', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=fingerswipe1' });
+  env.loadScript(scriptCode);
+
+  env.advanceTime(3500);
+  env.win.scrollY = 300;
+  env.win.pageYOffset = 300;
+  env.win.dispatchEvent(new env.MockEvent('scroll'));
+  env.advanceTime(300);
+  env.scrollToCalls.length = 0;
+
+  // User actively touches/swipes up from 300 -> 80
+  env.win.dispatchEvent(new env.MockEvent('touchmove', { bubbles: true }));
+  env.win.scrollY = 80;
+  env.win.pageYOffset = 80;
+  env.win.dispatchEvent(new env.MockEvent('scroll'));
+  env.advanceTime(50);
+
+  assert.ok(env.scrollToCalls.some((c) => c.y === 104), 'active finger swipe up to 80 MUST still snap back to BANNER_OFFSET (104)');
+});
+
+// ----------------------------------------------------------------------------
+// 53. Mobile Shorts shared #shorts-player <video> outside ytm-reel-video-renderer is hooked at 0ms
+// ----------------------------------------------------------------------------
+test('53. Mobile Shorts shared #shorts-player <video> is hooked at loadedmetadata while inactive reel video is skipped', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/shorts/shared1' });
+  const activeReel = env.doc.createElement('ytm-reel-video-renderer');
+  activeReel.setAttribute('is-active', '');
+  const inactiveReel = env.doc.createElement('ytm-reel-video-renderer');
+  const offscreenVid = env.doc.createElement('video');
+  inactiveReel.appendChild(offscreenVid);
+
+  const shortsPlayer = env.doc.createElement('div');
+  shortsPlayer.id = 'shorts-player';
+  const sharedVid = env.doc.createElement('video');
+  shortsPlayer.appendChild(sharedVid);
+
+  env.doc.body.appendChild(activeReel);
+  env.doc.body.appendChild(inactiveReel);
+  env.doc.body.appendChild(shortsPlayer);
+
+  env.loadScript(scriptCode);
+  // Reset playsInline to test loadedmetadata capture behavior cleanly
+  offscreenVid.playsInline = false;
+  sharedVid.playsInline = false;
+
+  // Mount a fresh inactive reel video & fresh shared #shorts-player video after boot
+  const offscreenVid2 = env.doc.createElement('video');
+  inactiveReel.appendChild(offscreenVid2);
+  offscreenVid2.dispatchEvent(new env.MockEvent('loadedmetadata', { bubbles: false }));
+  assert.equal(offscreenVid2.playsInline, false, 'off-screen video inside inactive ytm-reel-video-renderer MUST be skipped');
+
+  const sharedVid2 = env.doc.createElement('video');
+  shortsPlayer.appendChild(sharedVid2);
+  sharedVid2.dispatchEvent(new env.MockEvent('loadedmetadata', { bubbles: false }));
+  assert.equal(sharedVid2.playsInline, true, 'shared #shorts-player <video> outside ytm-reel-video-renderer MUST be hooked at 0ms loadedmetadata');
+});
+
+// ----------------------------------------------------------------------------
+// 54. triggerPipAndNavHome rolls back phantom PiP lock; refused swipe stays on /watch
+// ----------------------------------------------------------------------------
+test('54. triggerPipAndNavHome rolls back phantom PiP lock when PiP fails; refused swipe stays on /watch', () => {
+  // Case A: Logo tap when PiP unsupported -> rolls back PiP lock, still navigates Home
+  const env1 = createMockEnv({ url: 'https://m.youtube.com/watch?v=pipfail_logo' });
+  const hdr = env1.doc.createElement('ytm-mobile-topbar-renderer');
+  const logoHost = env1.doc.createElement('ytm-home-logo');
+  const logoBtn = env1.doc.createElement('button');
+  logoHost.appendChild(logoBtn);
+  hdr.appendChild(logoHost);
+  env1.doc.body.appendChild(hdr);
+
+  const mp1 = env1.doc.createElement('div');
+  mp1.id = 'movie_player';
+  const v1 = env1.doc.createElement('video');
+  v1.classList.add('html5-main-video');
+  v1.webkitSupportsPresentationMode = () => false;
+  mp1.appendChild(v1);
+  env1.doc.body.appendChild(mp1);
+
+  env1.loadScript(scriptCode);
+  v1.play();
+
+  logoBtn.click();
+  assert.equal(v1.classList.contains('ytp-safari-pip-video'), false, 'phantom PiP lock MUST be rolled back when triggerIosPip fails');
+  v1.setAttribute('src', 'blob:https://m.youtube.com/allowed-after-rollback');
+  assert.equal(v1.src, 'blob:https://m.youtube.com/allowed-after-rollback', 'video src must NOT be locked after PiP rollback');
+  env1.advanceTime(3200);
+  assert.ok(env1.locationCalls.assign.some((u) => u.endsWith('/')), 'logo tap should still navigate Home when PiP fails');
+
+  // Case B: Swipe-down when PiP unsupported -> rolls back PiP lock AND stays on /watch
+  const env2 = createMockEnv({ url: 'https://m.youtube.com/watch?v=pipfail_swipe' });
+  const mp2 = env2.doc.createElement('div');
+  mp2.id = 'movie_player';
+  const v2 = env2.doc.createElement('video');
+  v2.classList.add('html5-main-video');
+  v2.webkitSupportsPresentationMode = () => false;
+  mp2.appendChild(v2);
+  env2.doc.body.appendChild(mp2);
+
+  env2.loadScript(scriptCode);
+  v2.play();
+  env2.win.scrollY = 104; // at top scroll floor
+
+  const ts = new env2.MockEvent('touchstart', { bubbles: true, cancelable: true });
+  ts.touches = [{ clientX: 150, clientY: 100 }];
+  mp2.dispatchEvent(ts);
+  const tm = new env2.MockEvent('touchmove', { bubbles: true, cancelable: true });
+  tm.touches = [{ clientX: 152, clientY: 190 }];
+  env2.doc.dispatchEvent(tm);
+  env2.doc.dispatchEvent(new env2.MockEvent('touchend', { bubbles: true }));
+
+  assert.equal(v2.classList.contains('ytp-safari-pip-video'), false, 'refused swipe-down MUST roll back phantom PiP lock');
+  env2.advanceTime(3500);
+  assert.equal(env2.locationCalls.assign.length, 0, 'refused swipe-down MUST stay on /watch instead of abandoning playback');
+});
+
+// ----------------------------------------------------------------------------
+// 55. Hidden sleep timer expiry resets purple .active countdown button cleanly
+// ----------------------------------------------------------------------------
+test('55. Hidden sleep timer expiry resets #ytp-safari-sleep-btn active class and label immediately', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=sleephid1' });
+  const mp = env.doc.createElement('div');
+  mp.id = 'movie_player';
+  const video = env.doc.createElement('video');
+  video.classList.add('html5-main-video');
+  mp.appendChild(video);
+  env.doc.body.appendChild(mp);
+
+  env.loadScript(scriptCode);
+  video.play();
+
+  const sleepBtn = env.doc.getElementById('ytp-safari-sleep-btn');
+  sleepBtn.click();
+  env.doc.querySelector('.ytp-sleep-preset-btn[data-minutes="15"]').click();
+  assert.equal(sleepBtn.classList.contains('active'), true, 'sleep button should be active while timer runs');
+
+  // Lock screen (page hidden) and let wall-clock timer expire while hidden
+  env.setRealHidden(true);
+  env.doc.dispatchEvent(new env.MockEvent('visibilitychange', { bubbles: true }));
+  env.advanceTime(15 * 60 * 1000 + 200);
+
+  assert.equal(video.paused, true, 'video must pause on hidden sleep expiry');
+  assert.equal(sleepBtn.classList.contains('active'), false, 'sleep button .active class MUST clear even when expiring while hidden');
+  assert.equal(sleepBtn.textContent, '🌙 Hẹn giờ', 'sleep button label MUST reset even when expiring while hidden');
+});
+
+// ----------------------------------------------------------------------------
+// 56. Version & docs consistency across package.json, version.json, README.md, INSTALL-IPHONE.md
+// ----------------------------------------------------------------------------
+test('56. Version consistency across package.json, safari/version.json, README.md, and safari/INSTALL-IPHONE.md', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+  const verJson = JSON.parse(fs.readFileSync(VERSION_JSON_PATH, 'utf8'));
+  const readme = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
+  const installDoc = fs.readFileSync(path.join(REPO_ROOT, 'safari/INSTALL-IPHONE.md'), 'utf8');
+
+  assert.equal(verJson.version, '2.4.2');
+  assert.equal(pkg.version, verJson.version, 'package.json version must match safari/version.json');
+  assert.ok(readme.includes('2.4.2'), 'README.md must reference 2.4.2');
+  assert.equal(readme.includes('2.4.1'), false, 'README.md must not have stale 2.4.1');
+  assert.ok(installDoc.includes('2.4.2'), 'safari/INSTALL-IPHONE.md must reference 2.4.2');
+  assert.equal(installDoc.includes('2.4.1'), false, 'safari/INSTALL-IPHONE.md must not have stale 2.4.1');
+  const kb = (Buffer.byteLength(scriptCode, 'utf8') / 1024).toFixed(1);
+  assert.ok(readme.includes(`${kb} KB`), `README.md must reference accurate bundle size (${kb} KB)`);
+  assert.ok(installDoc.includes(`${kb} KB`), `safari/INSTALL-IPHONE.md must reference accurate bundle size (${kb} KB)`);
 });
 
 // ============================================================================

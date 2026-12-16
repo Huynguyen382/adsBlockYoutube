@@ -1,10 +1,11 @@
 import { SEARCH_HIST_KEY } from '../core/constants.js';
 import { el, origFetch, origParse, safe, safeAsync } from '../core/helpers.js';
-import { st } from '../core/state.js';
+import { dispatchSpaNav } from '../core/navigation.js';
 import { syncBannerLockClass, unlockTopbar } from './banner-lock.js';
-import { dispatchSpaNav, isDarkPage, SVG_NS } from './ui-controls.js';
+import { isDarkPage, SVG_NS } from './ui-controls.js';
 
 const suggestCache = new Map();
+let suggestAbortCtrl = null, searchOverlayBound = false, searchDebounceId = null;
 
 function mkUiSvg(d, size = 20) {
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -65,13 +66,18 @@ async function fetchSearchSuggestions(query) {
   }
   const fn = origFetch || (typeof window.fetch === 'function' ? window.fetch.bind(window) : null);
   if (!fn) return [];
+  if (suggestAbortCtrl) { safe(() => suggestAbortCtrl.abort()); suggestAbortCtrl = null; }
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  suggestAbortCtrl = ctrl;
   const hl = encodeURIComponent(String((document.documentElement && document.documentElement.lang) || 'vi').slice(0, 5));
   const url = `https://suggestqueries-clients6.youtube.com/complete/search?client=youtube&ds=yt&xhr=t&hl=${hl}&q=${encodeURIComponent(q)}`;
   const list = await safeAsync(async () => {
-    const res = await fn(url, { credentials: 'omit' });
+    const opts = ctrl ? { credentials: 'omit', signal: ctrl.signal } : { credentials: 'omit' };
+    const res = await fn(url, opts);
     if (!res || res.ok === false || typeof res.text !== 'function') return [];
     return parseSuggestPayload(await res.text());
   }, []);
+  if (suggestAbortCtrl === ctrl) suggestAbortCtrl = null;
   if (list.length) {
     if (suggestCache.size >= 40) suggestCache.delete(suggestCache.keys().next().value);
     suggestCache.set(cacheKey, list);
@@ -80,9 +86,13 @@ async function fetchSearchSuggestions(query) {
 }
 
 export function closeAppSearchOverlay() {
-  if (st.searchDebounceId) {
-    clearTimeout(st.searchDebounceId);
-    st.searchDebounceId = null;
+  if (searchDebounceId) {
+    clearTimeout(searchDebounceId);
+    searchDebounceId = null;
+  }
+  if (suggestAbortCtrl) {
+    safe(() => suggestAbortCtrl.abort());
+    suggestAbortCtrl = null;
   }
   const ov = document.getElementById('ytp-safari-search-overlay');
   if (ov) ov.remove();
@@ -211,8 +221,8 @@ function openAppSearchOverlay(prefill) {
   clearBtn.addEventListener('click', () => { input.value = ''; syncClear(); refreshList(); focusInput(); });
   input.addEventListener('input', () => {
     syncClear();
-    if (st.searchDebounceId) clearTimeout(st.searchDebounceId);
-    st.searchDebounceId = setTimeout(() => { st.searchDebounceId = null; refreshList(); }, 130);
+    if (searchDebounceId) clearTimeout(searchDebounceId);
+    searchDebounceId = setTimeout(() => { searchDebounceId = null; refreshList(); }, 130);
   });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); submitAppSearch(input.value); }
@@ -241,8 +251,8 @@ function openAppSearchOverlay(prefill) {
 }
 
 export function initAppSearchOverlay() {
-  if (st.searchOverlayBound) return;
-  st.searchOverlayBound = true;
+  if (searchOverlayBound) return;
+  searchOverlayBound = true;
   document.addEventListener('touchstart', (e) => {
     const t = e && e.target;
     if (t && typeof t.closest === 'function' && t.closest('ytm-mobile-topbar-renderer, header.mobile-topbar-header, #header-bar')) unlockTopbar();

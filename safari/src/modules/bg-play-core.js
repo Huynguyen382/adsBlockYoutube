@@ -1,6 +1,7 @@
 import { cfg, clampSpeed, formatSpeed, isSafari, patchMethod, safe, saveCfg } from '../core/helpers.js';
-import { getMoviePlayer, getWatchVideoId, hookedVideos, isInPipMode, isWatchOrShortsPath, st, videoPrevMode } from '../core/state.js';
-import { exitVideoPip, forcePauseVideo, getActiveVideo } from '../core/video.js';
+import { restoreWatchPageFromPip } from '../core/navigation.js';
+import { getWatchVideoId, hookedVideos, isInPipMode, isWatchOrShortsPath, st, videoPrevMode } from '../core/state.js';
+import { exitVideoPip, forcePauseVideo, getActiveVideo, getMoviePlayer } from '../core/video.js';
 import { bindAdPlayerObserver, runFallbackAdSkipper, skipSponsoredShort } from './adblock.js';
 import { syncBannerLockClass } from './banner-lock.js';
 import { isPipProtectedNow, isPipStreamLocked, releasePipProtection, syncPipHomeOverlayClass } from './pip-guard.js';
@@ -8,7 +9,6 @@ import { armRecoveryIfAway, isRecoveryArmed, isRecoveryRunning, markHideForRecov
 import { BG_GRACE_MS, initSafariPatches } from './safari-patches.js';
 import { claimActiveYouTubeTab } from './single-tab.js';
 import { checkSleepTick, triggerSleepStop } from './sleep-timer.js';
-import { restoreWatchPageFromPip } from './ui-controls.js';
 
 let internalDepth = 0;
 export function addInt(target, type, fn, opts) {
@@ -370,7 +370,8 @@ export function initBgPlay() {
       }
       if (!cfg.bgPlayEnabled || !isBgPlayActiveNow()) return;
       if (v && isInPipMode(v)) { if (e && e.stopImmediatePropagation) e.stopImmediatePropagation(); return; }
-      if (e.type === 'pagehide' || e.type === 'freeze' || e.type === 'blur' || hiddenNow) {
+      if (e.type === 'blur' && !hiddenNow) return;
+      if (e.type === 'pagehide' || e.type === 'freeze' || hiddenNow) {
         const now = Date.now();
         if (now - lastBgAt > 300) resumeAttempts = 0;
         lastBgAt = now; ensureAudioSession();
@@ -417,10 +418,23 @@ export function initBgPlay() {
   ['play', 'loadedmetadata'].forEach((ev) => addInt(document, ev, (e) => {
     const t = e && e.target;
     if (!t || t.tagName !== 'VIDEO') return;
-    st.activeVideoRef = t;
-    if (!hookedVideos.has(t)) hookVideo(t);
-    bindAdPlayerObserver();
-    skipSponsoredShort();
+    if (isWatchOrShortsPath() || isInPipMode(t)) {
+      const isShortsPath = /^\/shorts/.test((window.location && window.location.pathname) || '');
+      let skipOffscreenShort = false;
+      if (ev === 'loadedmetadata' && isShortsPath && t.paused) {
+        const activeReel = document.querySelector('ytm-reel-video-renderer[is-active]');
+        const reelOfVideo = typeof t.closest === 'function' ? t.closest('ytm-reel-video-renderer') : null;
+        if (reelOfVideo && activeReel && reelOfVideo !== activeReel) {
+          skipOffscreenShort = true;
+        }
+      }
+      if (!skipOffscreenShort) {
+        st.activeVideoRef = t;
+        if (!hookedVideos.has(t)) hookVideo(t);
+        bindAdPlayerObserver();
+        skipSponsoredShort();
+      }
+    }
     if (ev === 'play' && onSafariDocPlay) onSafariDocPlay(t);
   }, true));
 

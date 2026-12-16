@@ -15,7 +15,13 @@ export function showUpdatePopup(ver, url) {
         id: 'ytp-safari-update-now', type: 'button', textContent: 'Cập nhật ngay',
         on: { click: (e) => {
           e.preventDefault(); e.stopPropagation(); popup.remove();
-          if (!safe(() => typeof window.open === 'function' && window.open(safeUrl, '_blank', 'noopener'), false)) window.location.href = safeUrl;
+          const opened = safe(() => {
+            if (typeof window.open !== 'function') return false;
+            const w = window.open(safeUrl, '_blank');
+            if (w) { safe(() => { w.opener = null; }); return true; }
+            return false;
+          }, false);
+          if (!opened) window.location.href = safeUrl;
         } }
       }),
       el('button', {
@@ -41,7 +47,7 @@ export async function checkForGitHubUpdate(forceManual) {
     return { status: 'cached', latestVersion: meta.latestVersion || SCRIPT_VERSION };
   }
   try {
-    let remoteVer = null, fetchUrl = UPDATE_RAW_URL;
+    let remoteVer = null, cleanUrl = UPDATE_RAW_URL;
     const light = await safeAsync(async () => {
       const r = await origFetch(`${UPDATE_VERSION_JSON}?t=${now}`, { cache: 'no-store' });
       if (!r || !r.ok || typeof r.json !== 'function') return null;
@@ -50,19 +56,19 @@ export async function checkForGitHubUpdate(forceManual) {
       return { version: String(d.version), url: isSafeUpdateUrl(d.rawUrl) ? d.rawUrl : UPDATE_RAW_URL };
     }, null);
     if (light) {
-      remoteVer = light.version; fetchUrl = light.url;
+      remoteVer = light.version; cleanUrl = light.url;
     } else {
-      fetchUrl = `${UPDATE_RAW_URL}?t=${now}`;
       const rawText = await safeAsync(async () => {
-        const r = await origFetch(fetchUrl, { cache: 'no-store' });
+        const r = await origFetch(`${UPDATE_RAW_URL}?t=${now}`, { cache: 'no-store' });
         if (!r || !r.ok || typeof r.text !== 'function') return null;
         return await r.text();
       }, null);
       if (!rawText) return { status: 'error' };
       remoteVer = extractRemoteVersion(rawText);
+      cleanUrl = UPDATE_RAW_URL;
     }
     meta.lastCheckedAt = now;
-    if (remoteVer) { meta.latestVersion = remoteVer; meta.latestUrl = isSafeUpdateUrl(fetchUrl) ? fetchUrl : UPDATE_RAW_URL; }
+    if (remoteVer) { meta.latestVersion = remoteVer; meta.latestUrl = isSafeUpdateUrl(cleanUrl) ? cleanUrl : UPDATE_RAW_URL; }
     writeJson(UPDATE_META_KEY, meta);
     if (remoteVer && compareVersions(remoteVer, SCRIPT_VERSION) > 0) {
       if (forceManual || meta.dismissedVersion !== remoteVer) showUpdatePopup(remoteVer, meta.latestUrl);

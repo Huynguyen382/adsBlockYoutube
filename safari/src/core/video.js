@@ -48,6 +48,15 @@ export function getActiveVideo(noLayout) {
   }, null);
 }
 
+export function getMoviePlayer() {
+  if (/^\/shorts/.test((window.location && window.location.pathname) || '')) {
+    const av = getActiveVideo(true);
+    const shortMp = document.getElementById('shorts-player') || (av && typeof av.closest === 'function' && av.closest('.html5-video-player, #shorts-player, ytm-shorts-player'));
+    if (shortMp) return shortMp;
+  }
+  return document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+}
+
 export function forcePauseVideo(v) {
   if (!v) return;
   safe(() => { if (typeof st.origMediaPause === 'function') st.origMediaPause.call(v); else if (typeof v.pause === 'function') v.pause(); });

@@ -1,7 +1,7 @@
 import { cfg, safe } from './core/helpers.js';
 import { getWatchVideoId, hookedVideos, isWatchOrShortsPath, st } from './core/state.js';
 import { getActiveVideo } from './core/video.js';
-import { bindAdPlayerObserver, skipSponsoredShort } from './modules/adblock.js';
+import { bindAdPlayerObserver, restoreSponsoredShortMute, skipSponsoredShort } from './modules/adblock.js';
 import { enforceTopScrollFloor, hideOpenAppPrompts, initBannerScrollLock, removeSmartAppMeta, triggerSafariToolbarCollapse, unlockTopbar } from './modules/banner-lock.js';
 import { hookVideo, setupMediaSession } from './modules/bg-play-core.js';
 import { guardMoviePlayerForPip, releasePipProtection, syncPipHomeOverlayClass } from './modules/pip-guard.js';
@@ -87,6 +87,7 @@ function boot() {
     }
     st.fallbackAdActive = false;
     st.fallbackSavedVideo = null;
+    restoreSponsoredShortMute();
     if (isWatchOrShortsPath()) {
       const nextVid = getWatchVideoId(curHref);
       if (st.protectedWatchVideoId && nextVid && nextVid !== st.protectedWatchVideoId) releasePipProtection(true);

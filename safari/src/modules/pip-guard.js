@@ -1,7 +1,9 @@
 import { cfg, el, patchMethod, safe } from '../core/helpers.js';
-import { getMoviePlayer, guardedPlayers, isInPipMode, isWatchOrShortsPath, st } from '../core/state.js';
-import { exitVideoPip, getActiveVideo } from '../core/video.js';
-import { restoreWatchPageFromPip } from './ui-controls.js';
+import { restoreWatchPageFromPip } from '../core/navigation.js';
+import { guardedPlayers, isInPipMode, isWatchOrShortsPath, st } from '../core/state.js';
+import { exitVideoPip, getActiveVideo, getMoviePlayer } from '../core/video.js';
+
+let lastPipOverlayState = null, pipOverlayIntervalId = null;
 
 export const isPipProtectedNow = (v) => Boolean(
   v && cfg.bgPlayEnabled && !v.ended && Date.now() - st.pipReleasedAt >= 4000 &&
@@ -46,15 +48,15 @@ function updateReturnToWatchPill(active) {
 }
 
 function stopPipOverlayWatcher() {
-  if (st.pipOverlayIntervalId) {
-    clearInterval(st.pipOverlayIntervalId);
-    st.pipOverlayIntervalId = null;
+  if (pipOverlayIntervalId) {
+    clearInterval(pipOverlayIntervalId);
+    pipOverlayIntervalId = null;
   }
 }
 
 function startPipOverlayWatcher() {
-  if (st.pipOverlayIntervalId) return;
-  st.pipOverlayIntervalId = setInterval(() => {
+  if (pipOverlayIntervalId) return;
+  pipOverlayIntervalId = setInterval(() => {
     if (!st.protectedPipVideo) { stopPipOverlayWatcher(); return; }
     if (!st.getRealHidden()) syncPipHomeOverlayClass();
   }, 2000);
@@ -66,8 +68,8 @@ export function syncPipHomeOverlayClass() {
   const active = Boolean(st.protectedPipVideo && isPipProtectedNow(st.protectedPipVideo) && !isWatchOrShortsPath());
   if (active) startPipOverlayWatcher();
   else if (!st.protectedPipVideo) stopPipOverlayWatcher();
-  if (active !== st.lastPipOverlayState) {
-    st.lastPipOverlayState = active;
+  if (active !== lastPipOverlayState) {
+    lastPipOverlayState = active;
     html.classList.toggle('ytp-safari-pip-home-active', active);
     updateReturnToWatchPill(active);
   }
@@ -76,8 +78,12 @@ export function syncPipHomeOverlayClass() {
 export function releasePipProtection(forNewVideo) {
   if (forNewVideo) st.pipReleasedAt = Date.now();
   if (st.protectedPipVideo && st.protectedPipVideo.classList) st.protectedPipVideo.classList.remove('ytp-safari-pip-video');
-  st.protectedPipVideo = null; st.protectedWatchVideoId = ''; st.protectedWatchIsShorts = false; st.lastHomePipNavTime = 0; st.lastPipOverlayState = false;
+  st.protectedPipVideo = null; st.protectedWatchVideoId = ''; st.protectedWatchIsShorts = false; st.lastHomePipNavTime = 0; lastPipOverlayState = false;
   stopPipOverlayWatcher();
   if (document.documentElement) document.documentElement.classList.remove('ytp-safari-pip-home-active');
   updateReturnToWatchPill(false);
+}
+
+export function initPipGuard() {
+  st.releasePipProtection = releasePipProtection;
 }

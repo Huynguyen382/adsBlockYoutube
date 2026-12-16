@@ -90,6 +90,42 @@ function buildSafariUserscript(options = {}) {
     throw new Error(`Orphan module(s) in safari/src/ not imported into bundle graph: ${orphans.join(', ')}`);
   }
 
+  // 4. Circular ESM import detection via esbuild metafile graph (strict DAG)
+  const adj = new Map();
+  for (const [inputKey, info] of Object.entries(result.metafile.inputs)) {
+    const absFrom = path.resolve(ROOT, inputKey);
+    const relFrom = path.relative(SRC_DIR, absFrom).replace(/\\/g, '/');
+    const deps = [];
+    for (const imp of info.imports || []) {
+      if (!imp.path) continue;
+      const absTo = path.resolve(ROOT, imp.path);
+      if (absTo.startsWith(SRC_DIR)) {
+        deps.push(path.relative(SRC_DIR, absTo).replace(/\\/g, '/'));
+      }
+    }
+    adj.set(relFrom, deps);
+  }
+  const visiting = new Set();
+  const visited = new Set();
+  const stack = [];
+  function dfsCycle(node) {
+    visiting.add(node);
+    stack.push(node);
+    for (const next of adj.get(node) || []) {
+      if (visiting.has(next)) {
+        const idx = stack.indexOf(next);
+        throw new Error(`Circular ESM import detected: ${stack.slice(idx).concat(next).join(' -> ')}`);
+      }
+      if (!visited.has(next)) dfsCycle(next);
+    }
+    stack.pop();
+    visiting.delete(node);
+    visited.add(node);
+  }
+  for (const node of adj.keys()) {
+    if (!visited.has(node)) dfsCycle(node);
+  }
+
   const bundle = result.outputFiles[0].text.replace(/\r\n/g, '\n');
 
   if (checkOnly) {

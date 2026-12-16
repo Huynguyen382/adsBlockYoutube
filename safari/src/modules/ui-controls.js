@@ -1,5 +1,6 @@
 import { SCRIPT_VERSION } from '../core/constants.js';
 import { cfg, clampSpeed, el, formatSpeed, safe, saveCfg } from '../core/helpers.js';
+import { dispatchSpaNav } from '../core/navigation.js';
 import { getWatchVideoId, isInPipMode, isWatchOrShortsPath, st, videoPrevMode } from '../core/state.js';
 import { exitVideoPip, getActiveVideo } from '../core/video.js';
 import { enforceTopScrollFloor, getTopScrollFloor, syncBannerLockClass } from './banner-lock.js';
@@ -9,16 +10,16 @@ import { cancelSleepTimer, refreshSleepUi, setSleepMinutes } from './sleep-timer
 import { checkForGitHubUpdate } from './updater.js';
 
 export const SVG_NS = 'http://www.w3.org/2000/svg';
-const PLAY_BG = 'M27.9704 3.12324C27.6411 1.89323 26.6745 0.926623 25.4445 0.597366C23.2173 0 14.2827 0 14.2827 0C14.2827 0 5.34807 0 3.12088 0.597366C1.89323 0.926623 0.924271 1.89323 0.595014 3.12324C0 5.35042 0 10 0 10C0 10 0 14.6496 0.597364 16.8768C0.926621 18.1068 1.89323 19.0734 3.12324 19.4026C5.35042 20 14.285 20 14.285 20C14.285 20 23.2197 20 25.4468 19.4026C26.6769 19.0734 27.6435 18.1068 27.9727 16.8768C28.5701 14.6496 28.5701 10 28.5701 10C28.5701 10 28.5677 5.35042 27.9704 3.12324Z';
-const PLAY_TRI = 'M11.4275 14.2854L18.8475 10.0004L11.4275 5.71533V14.2854Z';
+const PLAY_BG = 'M28 3.1C27.6 1.9 26.7.9 25.4.6 23.2 0 14.3 0 14.3 0S5.3 0 3.1.6C1.9.9.9 1.9.6 3.1 0 5.4 0 10 0 10s0 4.6.6 6.9c.3 1.2 1.3 2.2 2.5 2.5C5.4 20 14.3 20 14.3 20s8.9 0 11.2-.6c1.2-.3 2.2-1.3 2.5-2.5.6-2.2.6-6.9.6-6.9s0-4.6-.6-6.9Z';
+const PLAY_TRI = 'M11.4 14.3L18.8 10 11.4 5.7v8.6Z';
 const PREMIUM_PATHS = [
-  'M40.0566 6.34524V7.03668C40.0566 10.4915 38.5255 12.5118 35.1742 12.5118H34.6638V18.5583H31.9263V1.42285H35.414C38.6078 1.42285 40.0566 2.7728 40.0566 6.34524ZM37.1779 6.59218C37.1779 4.09924 36.7287 3.50658 35.1765 3.50658H34.6662V10.4727H35.1365C36.6064 10.4727 37.1803 9.40968 37.1803 7.10253L37.1779 6.59218Z',
-  'M46.5336 5.8345L46.3901 9.08238C45.2259 8.83779 44.264 9.02123 43.836 9.77382V18.5579H41.1196V6.0391H43.2857L43.5303 8.75312H43.6337C43.9183 6.77288 44.8379 5.771 46.0232 5.771C46.1949 5.7757 46.3666 5.79687 46.5336 5.8345Z',
-  'M49.6567 13.2456V13.8782C49.6567 16.0842 49.779 16.8415 50.7198 16.8415C51.6182 16.8415 51.8228 16.1501 51.8439 14.7178L54.2734 14.8613C54.4568 17.5565 53.0481 18.763 50.6586 18.763C47.7588 18.763 46.9004 16.8627 46.9004 13.4126V11.223C46.9004 7.58707 47.8599 5.80908 50.7409 5.80908C53.6407 5.80908 54.3769 7.32131 54.3769 11.0984V13.2456H49.6567ZM49.6567 10.6703V11.5687H51.7193V10.675C51.7193 8.37258 51.5547 7.71172 50.6821 7.71172C49.8096 7.71172 49.6567 8.38669 49.6567 10.675V10.6703Z',
-  'M68.4103 9.09902V18.5557H65.5928V9.30834C65.5928 8.28764 65.327 7.77729 64.7132 7.77729C64.2216 7.77729 63.7724 8.06186 63.4667 8.59338C63.4832 8.76271 63.4902 8.93439 63.4879 9.10373V18.5605H60.668V9.30834C60.668 8.28764 60.4022 7.77729 59.7884 7.77729C59.2969 7.77729 58.8665 8.06186 58.5631 8.57456V18.5628H55.7456V6.03929H57.9728L58.2221 7.63383H58.2621C58.8947 6.42969 59.9178 5.77588 61.1219 5.77588C62.3072 5.77588 62.9799 6.36854 63.288 7.43157C63.9418 6.34973 64.9225 5.77588 66.0443 5.77588C67.7564 5.77588 68.4103 7.00119 68.4103 9.09902Z',
-  'M69.8191 2.8338C69.8191 1.4862 70.3106 1.09814 71.3501 1.09814C72.4132 1.09814 72.8812 1.54734 72.8812 2.8338C72.8812 4.22373 72.4108 4.57181 71.3501 4.57181C70.3106 4.56945 69.8191 4.22138 69.8191 2.8338ZM69.9837 6.03935H72.6789V18.5629H69.9837V6.03935Z',
-  'M81.891 6.03955V18.5631H79.6849L79.4403 17.032H79.3792C78.7466 18.2573 77.827 18.7677 76.684 18.7677C75.0095 18.7677 74.2522 17.7046 74.2522 15.3975V6.0419H77.0697V15.2352C77.0697 16.3382 77.3002 16.7874 77.867 16.7874C78.3844 16.7663 78.8477 16.4582 79.0688 15.9902V6.0419H81.891V6.03955Z',
-  'M96.1901 9.09893V18.5557H93.3726V9.30825C93.3726 8.28755 93.1068 7.7772 92.493 7.7772C92.0015 7.7772 91.5523 8.06177 91.2465 8.59329C91.263 8.76027 91.2701 8.9296 91.2677 9.09893V18.5557H88.4502V9.30825C88.4502 8.28755 88.1845 7.7772 87.5706 7.7772C87.0791 7.7772 86.6487 8.06177 86.3453 8.57447V18.5627H83.5278V6.0392H85.7527L85.9973 7.63139H86.0372C86.6699 6.42725 87.6929 5.77344 88.8971 5.77344C90.0824 5.77344 90.755 6.3661 91.0631 7.42913C91.7169 6.34729 92.6976 5.77344 93.8194 5.77344C95.541 5.77579 96.1901 7.0011 96.1901 9.09893Z'
+  'M40.1 6.3V7c0 3.5-1.5 5.5-4.9 5.5h-.5v6.1h-2.7V1.4h3.5c3.2 0 4.6 1.4 4.6 4.9Zm-2.9.2c0-2.5-.4-3.1-2-3.1h-.5v7h.5c1.5 0 2-1.1 2-3.4v-.5Z',
+  'M46.5 5.8l-.1 3.2c-1.2-.2-2.1 0-2.6.7v8.8h-2.7V6h2.2l.2 2.7h.1c.3-2 1.2-3 2.4-3 .2 0 .4 0 .5.1Z',
+  'M49.7 13.2v.6c0 2.2.1 3 1.1 3 .9 0 1.1-.7 1.1-2.1l2.4.1c.2 2.7-1.2 3.9-3.6 3.9-2.9 0-3.8-1.9-3.8-5.4v-2.2c0-3.6 1-5.4 3.8-5.4 2.9 0 3.6 1.5 3.6 5.3v2.1h-4.6Zm0-2.6v.9h2.1v-.9c0-2.3-.2-3-1-3-.9 0-1 .7-1 3Z',
+  'M68.4 9.1v9.5h-2.8V9.3c0-1-.3-1.5-.9-1.5-.5 0-.9.3-1.2.8v10h-2.8V9.3c0-1-.3-1.5-.9-1.5-.5 0-.9.3-1.2.8v10h-2.8V6H58l.2 1.6h0c.6-1.2 1.7-1.9 2.9-1.9 1.2 0 1.9.6 2.2 1.7.7-1.1 1.6-1.7 2.8-1.7 1.7 0 2.4 1.2 2.4 3.3Z',
+  'M69.8 2.8c0-1.3.5-1.7 1.5-1.7 1.1 0 1.5.4 1.5 1.7s-.5 1.7-1.5 1.7c-1 0-1.5-.3-1.5-1.7ZM70 6h2.7v12.5H70V6Z',
+  'M81.9 6v12.5h-2.2l-.2-1.5h-.1c-.6 1.2-1.6 1.7-2.7 1.7-1.7 0-2.4-1.1-2.4-3.4V6h2.8v9.2c0 1.1.2 1.6.8 1.6.5 0 1-.3 1.2-.8V6h2.8Z',
+  'M96.2 9.1v9.5h-2.8V9.3c0-1-.3-1.5-.9-1.5-.5 0-.9.3-1.2.8v10h-2.8V9.3c0-1-.3-1.5-.9-1.5-.5 0-.9.3-1.2.8v10h-2.8V6h2.2l.2 1.6h0c.6-1.2 1.7-1.9 2.9-1.9 1.2 0 1.9.6 2.2 1.7.7-1.1 1.6-1.7 2.8-1.7 1.7 0 2.4 1.2 2.4 3.3Z'
 ];
 
 const parseLum = (c) => {
@@ -87,42 +88,44 @@ export function triggerIosPip(forceEnter) {
     if (typeof v.webkitSetPresentationMode === 'function') {
       const already = v.webkitPresentationMode === 'picture-in-picture';
       if (forceEnter && already) { st.protectedPipVideo = v; videoPrevMode.set(v, 'picture-in-picture'); if (v.classList) v.classList.add('ytp-safari-pip-video'); return true; }
-      if (!already) { markEnter(); videoPrevMode.set(v, 'picture-in-picture'); v.webkitSetPresentationMode('picture-in-picture'); }
-      else { exitVideoPip(v); releasePipProtection(false); }
+      if (!already) {
+        if (typeof v.webkitSupportsPresentationMode === 'function' && !v.webkitSupportsPresentationMode('picture-in-picture')) return false;
+        markEnter();
+        videoPrevMode.set(v, 'picture-in-picture');
+        try {
+          v.webkitSetPresentationMode('picture-in-picture');
+        } catch (err) {
+          releasePipProtection(false);
+          return false;
+        }
+      } else {
+        exitVideoPip(v); releasePipProtection(false);
+      }
       return true;
     }
     if (document.pictureInPictureEnabled && typeof v.requestPictureInPicture === 'function') {
       if (document.pictureInPictureElement) { if (!forceEnter) { exitVideoPip(v); releasePipProtection(false); } }
-      else { markEnter(); v.requestPictureInPicture().catch(() => {}); }
+      else {
+        markEnter();
+        const p = v.requestPictureInPicture();
+        if (p && typeof p.catch === 'function') p.catch(() => { releasePipProtection(false); });
+      }
       return true;
     }
     return false;
   }, false);
 }
 
-export function dispatchSpaNav(href, endpoint, extra) {
-  safe(() => { if (typeof CustomEvent === 'function') window.dispatchEvent(new CustomEvent('navigate', { detail: Object.assign({ href, pushState: true, endpoint }, extra || {}) })); });
-}
-
-export function restoreWatchPageFromPip(vid, sec, isShort) {
-  if (!vid) { releasePipProtection(false); return; }
-  releasePipProtection(true);
-  safe(() => { const p = document.getElementById('player'); if (p) p.hidden = false; });
-  const before = window.location.href;
-  if (isShort) {
-    const shortUrl = `/shorts/${encodeURIComponent(vid)}`;
-    dispatchSpaNav(shortUrl, { reelWatchEndpoint: { videoId: vid }, commandMetadata: { webCommandMetadata: { url: shortUrl, webPageType: 'WEB_PAGE_TYPE_SHORTS', rootVe: 37414 } } });
-    setTimeout(() => { if (window.location.href === before && !/^\/shorts/.test(window.location.pathname || '')) window.location.assign(shortUrl); }, 650);
-    return;
-  }
-  const url = `/watch?v=${encodeURIComponent(vid)}`;
-  dispatchSpaNav(url, { watchEndpoint: { videoId: vid, startTimeSeconds: Math.max(0, Math.floor(sec || 0)) }, commandMetadata: { webCommandMetadata: { url, webPageType: 'WEB_PAGE_TYPE_WATCH', rootVe: 3832 } } }, { params: { v: vid } });
-  setTimeout(() => { if (window.location.href === before && !/^\/watch/.test(window.location.pathname || '')) window.location.assign(`${url}${sec > 1 ? `&t=${Math.floor(sec)}s` : ''}`); }, 650);
-}
-
 function ensureNavHome(beforeHref, tapTime) {
   if ((window.location.pathname || '') === '/' || st.lastSpaHomeNavTime >= tapTime || st.lastHomeNavigateEventTime >= tapTime) { syncPipHomeOverlayClass(); return; }
-  dispatchSpaNav('/', { browseEndpoint: { browseId: 'FEwhat_to_watch' }, commandMetadata: { webCommandMetadata: { url: '/', webPageType: 'WEB_PAGE_TYPE_BROWSE', rootVe: 3854, apiUrl: '/youtubei/v1/browse' } } });
+  const homeEndpoint = { browseEndpoint: { browseId: 'FEwhat_to_watch' }, commandMetadata: { webCommandMetadata: { url: '/', webPageType: 'WEB_PAGE_TYPE_BROWSE', rootVe: 3854, apiUrl: '/youtubei/v1/browse' } } };
+  dispatchSpaNav('/', homeEndpoint);
+  safe(() => {
+    const app = document.querySelector('ytm-app');
+    if (app && typeof CustomEvent === 'function' && (window.location.pathname || '') !== '/') {
+      app.dispatchEvent(new CustomEvent('yt-navigate', { bubbles: true, composed: true, detail: { endpoint: homeEndpoint } }));
+    }
+  });
   const clickHomeTab = () => {
     if ((window.location.pathname || '') === '/' || st.lastSpaHomeNavTime >= tapTime) { syncPipHomeOverlayClass(); return; }
     const tab = document.querySelector('ytm-pivot-bar-item-renderer .pivot-w2w, ytm-pivot-bar-item-renderer[tab-identifier="FEwhat_to_watch"], ytm-pivot-bar-item-renderer a[href="/"]');
@@ -138,6 +141,10 @@ function ensureNavHome(beforeHref, tapTime) {
   }, 2500);
 }
 
+let lastLogoTapAt = 0;
+let globalLogoBound = false;
+let swipeBound = false;
+
 function triggerPipAndNavHome(fromSwipe) {
   const tapTime = Date.now(), beforeHref = window.location.href, beforePath = window.location.pathname || '', v = getActiveVideo(false);
   let enteredPip = false;
@@ -148,8 +155,9 @@ function triggerPipAndNavHome(fromSwipe) {
     st.lastHomePipNavTime = tapTime; st.lastPipTransitionTime = tapTime;
     if (v.classList) v.classList.add('ytp-safari-pip-video');
     enteredPip = triggerIosPip(true);
+    if (!enteredPip) releasePipProtection(false);
   }
-  if (beforePath !== '/') setTimeout(() => ensureNavHome(beforeHref, tapTime), fromSwipe ? 120 : (enteredPip ? 320 : 120));
+  if (beforePath !== '/' && (!fromSwipe || enteredPip)) setTimeout(() => ensureNavHome(beforeHref, tapTime), fromSwipe ? 120 : (enteredPip ? 320 : 120));
   return enteredPip;
 }
 
@@ -157,8 +165,8 @@ function handleLogoTap(e) {
   const t = e && e.target;
   if (!t || typeof t.closest !== 'function' || !t.closest('.ytp-safari-premium-svg, .ytp-safari-logo-host, ytm-home-logo, button.mobile-topbar-header-endpoint, a.mobile-topbar-header-endpoint')) return;
   const now = Date.now();
-  if (now - st.lastLogoTapAt < 300) return;
-  st.lastLogoTapAt = now;
+  if (now - lastLogoTapAt < 300) return;
+  lastLogoTapAt = now;
   const v = getActiveVideo(true);
   if (isWatchOrShortsPath() && v && !v.ended && (!v.paused || st.shouldBePlaying)) {
     if (typeof e.preventDefault === 'function') e.preventDefault();
@@ -169,14 +177,15 @@ function handleLogoTap(e) {
 }
 
 export function initSwipeDownToPip() {
-  if (st.swipeBound) return;
-  st.swipeBound = true;
+  if (swipeBound) return;
+  swipeBound = true;
   let tracking = false, dragging = false, sx = 0, sy = 0, sAt = 0, ldx = 0, ldy = 0, moveOn = false;
   const hideHint = () => { const h = document.getElementById('ytp-safari-swipe-hint'); if (h) { h.style.display = 'none'; h.style.opacity = '0'; } };
   const stop = () => {
     tracking = false; dragging = false; hideHint();
     if (moveOn) { moveOn = false; safe(() => document.removeEventListener('touchmove', onMove, true)); }
   };
+  const isSwipeReady = (now) => ldy >= 65 && Math.abs(ldx) < ldy * 0.75 && now - sAt < 2500;
   function onMove(e) {
     if (!tracking || !e.touches || e.touches.length !== 1) return;
     ldx = e.touches[0].clientX - sx; ldy = e.touches[0].clientY - sy;
@@ -188,7 +197,7 @@ export function initSwipeDownToPip() {
       if (e.cancelable) e.preventDefault();
       let h = document.getElementById('ytp-safari-swipe-hint');
       if (!h && document.body) { h = el('div', { id: 'ytp-safari-swipe-hint' }); document.body.appendChild(h); }
-      if (h) { h.style.display = 'block'; h.style.opacity = String(Math.min(1, Math.max(0.25, ldy / 70))); h.textContent = ldy >= 65 ? '↓ Thả ngay → PiP & Trang chủ' : '↓ Vuốt xuống để thu nhỏ PiP'; }
+      if (h) { h.style.display = 'block'; h.style.opacity = String(Math.min(1, Math.max(0.25, ldy / 70))); h.textContent = isSwipeReady(Date.now()) ? '↓ Thả ngay → PiP & Trang chủ' : '↓ Vuốt xuống để thu nhỏ PiP'; }
     }
   }
   document.addEventListener('touchstart', (e) => {
@@ -201,7 +210,7 @@ export function initSwipeDownToPip() {
     tracking = true; sx = e.touches[0].clientX; sy = e.touches[0].clientY; sAt = Date.now();
     if (!moveOn) { moveOn = true; document.addEventListener('touchmove', onMove, { passive: false, capture: true }); }
   }, { passive: true, capture: true });
-  document.addEventListener('touchend', () => { const ok = tracking && dragging && ldy >= 65 && Math.abs(ldx) < ldy * 0.75 && Date.now() - sAt < 1200; stop(); if (ok) triggerPipAndNavHome(true); }, { passive: true, capture: true });
+  document.addEventListener('touchend', () => { const ok = tracking && dragging && isSwipeReady(Date.now()); stop(); if (ok) triggerPipAndNavHome(true); }, { passive: true, capture: true });
   document.addEventListener('touchcancel', stop, { passive: true, capture: true });
 }
 
@@ -214,7 +223,10 @@ export function restoreOriginalLogo() {
 }
 
 export function applyPremiumLogo(forceRefresh) {
-  if (!st.globalLogoBound) { st.globalLogoBound = true; document.addEventListener('click', handleLogoTap, true); }
+  if (!st.syncLogoFromCfg) {
+    st.syncLogoFromCfg = () => { if (cfg.logoEnabled) applyPremiumLogo(true); else restoreOriginalLogo(); };
+  }
+  if (!globalLogoBound) { globalLogoBound = true; document.addEventListener('click', handleLogoTap, true); }
   if (!cfg.logoEnabled) { restoreOriginalLogo(); return; }
   const hdrs = document.querySelectorAll('ytm-mobile-topbar-renderer, header.mobile-topbar-header');
   const seen = new Set();
@@ -238,7 +250,7 @@ export function applyPremiumLogo(forceRefresh) {
 function applySpeed(next) {
   cfg.speed = clampSpeed(next); saveCfg();
   const v = getActiveVideo(true);
-  if (v) {
+  if (v && !st.fallbackAdActive) {
     st.lastScriptRateSetAt = Date.now();
     safe(() => { v.preservesPitch = true; v.webkitPreservesPitch = true; v.playbackRate = cfg.speed; });
   }

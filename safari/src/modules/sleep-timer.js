@@ -3,6 +3,8 @@ import { safe } from '../core/helpers.js';
 import { st } from '../core/state.js';
 import { forcePauseVideo, getActiveVideo, showToast } from '../core/video.js';
 
+let sleepTimeoutId = null, sleepIntervalId = null;
+
 const saveSleepEnd = (ts) => safe(() => {
   if (!window.sessionStorage) return;
   if (ts > 0) window.sessionStorage.setItem(SLEEP_STORAGE_KEY, String(ts));
@@ -24,8 +26,8 @@ function formatCountdown(ms) {
   return h > 0 ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
 }
 
-export function refreshSleepUi() {
-  if (st.getRealHidden()) return;
+export function refreshSleepUi(force) {
+  if (!force && st.getRealHidden()) return;
   const rem = st.sleepEndAt > 0 ? Math.max(0, st.sleepEndAt - Date.now()) : 0;
   const on = rem > 0, txt = on ? formatCountdown(rem) : '';
   const upd = (id, text, cls) => { const n = document.getElementById(id); if (n) { if (n.textContent !== text) n.textContent = text; if (cls !== undefined) n.classList.toggle('active', cls); } };
@@ -36,9 +38,21 @@ export function refreshSleepUi() {
   if (c) c.style.display = on ? 'block' : 'none';
 }
 
+function clearSleepInterval() {
+  if (sleepIntervalId) { clearInterval(sleepIntervalId); sleepIntervalId = null; }
+}
+
 function clearSleepTimers() {
-  if (st.sleepTimeoutId) { clearTimeout(st.sleepTimeoutId); st.sleepTimeoutId = null; }
-  if (st.sleepIntervalId) { clearInterval(st.sleepIntervalId); st.sleepIntervalId = null; }
+  if (sleepTimeoutId) { clearTimeout(sleepTimeoutId); sleepTimeoutId = null; }
+  clearSleepInterval();
+}
+
+function ensureSleepUiInterval() {
+  if (st.sleepEndAt <= 0 || sleepIntervalId || st.getRealHidden()) return;
+  sleepIntervalId = setInterval(() => {
+    if (st.getRealHidden()) { clearSleepInterval(); return; }
+    checkSleepTick();
+  }, 1000);
 }
 
 export function cancelSleepTimer() { st.sleepEndAt = 0; saveSleepEnd(0); clearSleepTimers(); refreshSleepUi(); }
@@ -53,14 +67,23 @@ export function triggerSleepStop(v) {
   safe(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused'; });
   const sheet = document.getElementById('ytp-safari-sleep-backdrop');
   if (sheet) sheet.remove();
-  refreshSleepUi();
+  refreshSleepUi(true);
   showToast('🌙 Đã tự động dừng video theo hẹn giờ ngủ', 6000);
 }
 
 export function checkSleepTick(v) {
-  if (st.sleepEndAt <= 0) return false;
+  if (st.sleepEndAt <= 0) {
+    if (!st.getRealHidden()) {
+      const btn = document.getElementById('ytp-safari-sleep-btn');
+      if (btn && btn.classList && btn.classList.contains('active')) refreshSleepUi(true);
+    }
+    return false;
+  }
   if (Date.now() >= st.sleepEndAt) { triggerSleepStop(v || getActiveVideo(true)); return true; }
-  refreshSleepUi();
+  if (!st.getRealHidden()) {
+    ensureSleepUiInterval();
+    refreshSleepUi();
+  }
   return false;
 }
 
@@ -72,8 +95,8 @@ export function setSleepMinutes(mins) {
   clearSleepTimers();
   const rem = Math.max(0, st.sleepEndAt - Date.now());
   if (rem === 0) { triggerSleepStop(getActiveVideo(true)); return true; }
-  st.sleepTimeoutId = setTimeout(() => checkSleepTick(getActiveVideo(true)), rem + 50);
-  st.sleepIntervalId = setInterval(() => checkSleepTick(getActiveVideo(true)), 1000);
+  sleepTimeoutId = setTimeout(() => checkSleepTick(), rem + 50);
+  ensureSleepUiInterval();
   refreshSleepUi();
   return true;
 }
@@ -82,7 +105,7 @@ export function initSleepTimer() {
   st.sleepEndAt = loadSleepEnd();
   if (st.sleepEndAt > 0) {
     const rem = Math.max(0, st.sleepEndAt - Date.now());
-    st.sleepTimeoutId = setTimeout(() => checkSleepTick(getActiveVideo(true)), rem + 50);
-    st.sleepIntervalId = setInterval(() => checkSleepTick(getActiveVideo(true)), 1000);
+    sleepTimeoutId = setTimeout(() => checkSleepTick(), rem + 50);
+    ensureSleepUiInterval();
   }
 }

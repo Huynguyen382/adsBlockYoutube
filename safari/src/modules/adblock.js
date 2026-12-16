@@ -1,6 +1,6 @@
 import { cfg, origFetch, origParse, patchMethod, patchProp, safe } from '../core/helpers.js';
-import { getMoviePlayer, st } from '../core/state.js';
-import { forcePauseVideo, getActiveVideo } from '../core/video.js';
+import { st } from '../core/state.js';
+import { forcePauseVideo, getActiveVideo, getMoviePlayer } from '../core/video.js';
 
 const AD_KEYS = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams', 'adBreakParams', 'adSafetyReason', 'bkaEnforcementMessageViewModel', 'enforcementMessageViewModel'];
 const SKIP_KEYS = new Set(['streamingData', 'videoDetails', 'captions', 'storyboards', 'microformat', 'playbackTracking', 'responseContext', 'thumbnails', 'thumbnail', 'loggingDirectives', 'trackingParams', 'colorInfo', 'formats', 'adaptiveFormats', 'heartbeatParams', 'playerConfig', 'attestation']);
@@ -14,9 +14,10 @@ const AD_RENDERERS = new Set([
   'brandVideoSingletonRenderer', 'playerLegacyDesktopWatchAdsRenderer', 'openAppBannerRenderer',
   'bkaEnforcementMessageViewModel', 'enforcementMessageViewModel'
 ]);
-const AD_REGEX = /adPlacements|playerAds|adSlots|adSlotRenderer|adLayoutRenderer|adClientParams|promotedSparkles|compactPromotedItemRenderer|carouselAdRenderer|feedAdMetadataViewModel|bkaEnforcementMessageViewModel|enforcementMessageViewModel|adBreakHeartbeatParams|adBreakParams|mealbarPromoRenderer|primetimePromoRenderer|displayAdRenderer|videoMastheadAdV3Renderer|inFeedAdLayoutRenderer|engagement-panel-ads|openAppBannerRenderer/;
-const AD_BLOCK_URL_REGEX = /(?:^https?:\/\/(?:[^/?#]*\.)?(?:doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google\.com|s0\.2mdn\.net|googletagmanager\.com|google-analytics\.com)(?:[/:?#]|$)|^https?:\/\/(?:[^/?#]*\.)?google\.com\/(?:pagead|ads)\/|^https?:\/\/[^/?#]*googlevideo\.com\/initplayback\?(?:[^#]*&)?oad=|\/youtubei\/v1\/player\/ad_break|\/get_midroll_info|\/pagead\/|\/api\/stats\/ads|\/ptracking|\/pcs\/activeview|\/api\/stats\/qoe\?(?:[^#]*&)?adformat=|\/get_video_info\?(?:[^#]*&)?ad(?:_[a-z0-9_]+|format|sense|unit|tag)=)/i;
-const AD_INITPLAYBACK_REGEX = /^https?:\/\/[^/?#]*googlevideo\.com\/initplayback\?(?:[^#]*&)?oad=/i;
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const AD_REGEX = new RegExp([...new Set([...AD_KEYS, ...AD_RENDERERS, 'adClientParams', 'engagement-panel-ads'])].map(escRe).join('|'));
+const AD_BLOCK_URL_REGEX = /(?:^(?:https?:)?\/\/(?:[^/?#]*\.)?(?:doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google\.com|s0\.2mdn\.net|googletagmanager\.com|google-analytics\.com)(?:[/:?#]|$)|^(?:https?:)?\/\/(?:[^/?#]*\.)?google\.com\/(?:pagead|ads)\/|^(?:https?:)?\/\/[^/?#]*googlevideo\.com\/initplayback\?(?:[^#]*&)?oad=|\/youtubei\/v1\/player\/ad_break|\/get_midroll_info|\/pagead\/|\/api\/stats\/ads|\/ptracking|\/pcs\/activeview|\/api\/stats\/qoe\?(?:[^#]*&)?adformat=|\/get_video_info\?(?:[^#]*&)?ad(?:_[a-z0-9_]+|format|sense|unit|tag)=)/i;
+const AD_INITPLAYBACK_REGEX = /^(?:https?:)?\/\/[^/?#]*googlevideo\.com\/initplayback\?(?:[^#]*&)?oad=/i;
 const API_REGEX = /(?:\/youtubei\/v1\/(?:player|next|get_watch|browse|search|reel\/reel_(?:watch_sequence|item_watch)|navigation\/resolve_url)|\/watch\?[^#]*\bpbj=1)/;
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -45,14 +46,32 @@ const isAdItem = (item) => {
 };
 
 const prunedObjects = new WeakSet();
-const sanitizedTextCache = new Set();
+const sanitizedTextCache = new Map();
+const SANITIZED_TTL_MS = 10000;
+
+const textFingerprint = (norm) => { const mid = norm.length >> 1; return `${norm.length}|${norm.slice(0, 64)}|${norm.slice(mid, mid + 32)}|${norm.slice(-64)}`; };
 
 function rememberSanitizedText(text) {
-  if (typeof text !== 'string') return;
+  if (typeof text !== 'string' || text.length <= 64) return;
   const norm = text.trimStart();
-  if (!norm) return;
-  if (sanitizedTextCache.size >= 4) sanitizedTextCache.delete(sanitizedTextCache.values().next().value);
-  sanitizedTextCache.add(norm);
+  if (norm.length <= 64) return;
+  const now = Date.now();
+  for (const [k, exp] of sanitizedTextCache) {
+    if (exp <= now) sanitizedTextCache.delete(k);
+  }
+  if (sanitizedTextCache.size >= 8) sanitizedTextCache.delete(sanitizedTextCache.keys().next().value);
+  sanitizedTextCache.set(textFingerprint(norm), now + SANITIZED_TTL_MS);
+}
+
+function consumeSanitizedText(text) {
+  if (sanitizedTextCache.size === 0 || typeof text !== 'string' || text.length <= 64) return false;
+  const norm = text.trimStart();
+  if (norm.length <= 64) return false;
+  const fp = textFingerprint(norm);
+  const exp = sanitizedTextCache.get(fp);
+  if (exp === undefined) return false;
+  sanitizedTextCache.delete(fp);
+  return exp > Date.now();
 }
 
 export function pruneData(root) {
@@ -232,13 +251,9 @@ export function initAdblock() {
 
   JSON.parse = function (text, reviver) {
     const res = origParse.call(this, text, reviver);
-    if (sanitizedTextCache.size > 0 && typeof text === 'string') {
-      const norm = text.trimStart();
-      if (sanitizedTextCache.has(norm)) {
-        sanitizedTextCache.delete(norm);
-        if (res && typeof res === 'object') prunedObjects.add(res);
-        return res;
-      }
+    if (consumeSanitizedText(text)) {
+      if (res && typeof res === 'object') prunedObjects.add(res);
+      return res;
     }
     if (needsPrune(text) && res && typeof res === 'object') {
       pruneData(res);
@@ -333,16 +348,17 @@ export function initAdblock() {
     });
     const isBinaryObj = (v) => (typeof Blob !== 'undefined' && v instanceof Blob) || (typeof ArrayBuffer !== 'undefined' && (v instanceof ArrayBuffer || ArrayBuffer.isView(v)));
     const cleanXhr = (xhr, raw, url) => {
+      if (xhr.readyState !== 4) return raw;
       if (typeof raw === 'string') {
         if (xCache.has(xhr)) return xCache.get(xhr);
         const c = sanitizeApiText(raw, url);
-        if (xhr.readyState === 4) xCache.set(xhr, c);
+        xCache.set(xhr, c);
         return c;
       }
       if (raw && typeof raw === 'object' && !isBinaryObj(raw)) {
         if (xCache.has(xhr)) return xCache.get(xhr);
         const p = pruneData(raw);
-        if (xhr.readyState === 4) xCache.set(xhr, p);
+        xCache.set(xhr, p);
         return p;
       }
       return raw;
@@ -365,19 +381,41 @@ const SPONSORED_SHORT_SEL = 'ytm-ad-slot-renderer, ad-badge-view-model, .ad-badg
 
 const skippedSponsoredReels = new WeakSet();
 let lastSponsoredSkipAt = 0;
+let adPlayerObs = null, adObservedPlayer = null, adObservedIsShorts = false;
+let sponsoredShortMutedVideo = null, sponsoredShortSavedMuted = false;
+
+export function restoreSponsoredShortMute() {
+  const sv = sponsoredShortMutedVideo;
+  if (!sv) return;
+  sponsoredShortMutedVideo = null;
+  safe(() => { sv.muted = sponsoredShortSavedMuted; });
+}
+
+function findVerticalScrollContainer(startEl) {
+  let cur = startEl && startEl.parentElement;
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    if (cur.scrollHeight > cur.clientHeight + 20 && typeof cur.scrollBy === 'function') return cur;
+    cur = cur.parentElement;
+  }
+  return document.querySelector('ytm-shorts, #shorts-container');
+}
 
 export function skipSponsoredShort() {
   if (!/^\/shorts/.test((window.location && window.location.pathname) || '')) return false;
   const v = getActiveVideo(true);
   const reel = document.querySelector('ytm-reel-video-renderer[is-active]') ||
-    (v && typeof v.closest === 'function' && v.closest('ytm-reel-video-renderer, .reel-video-in-sequence'));
-  if (!reel || skippedSponsoredReels.has(reel)) return false;
+    (v && typeof v.closest === 'function' && v.closest('ytm-reel-video-renderer'));
+  if (!reel) return false;
 
   const isSponsored = Boolean(
     (reel.hasAttribute && reel.hasAttribute('is-ad')) ||
     (typeof reel.querySelector === 'function' && reel.querySelector(SPONSORED_SHORT_SEL))
   );
-  if (!isSponsored) return false;
+  if (!isSponsored) {
+    restoreSponsoredShortMute();
+    return false;
+  }
+  if (skippedSponsoredReels.has(reel)) return false;
 
   const now = Date.now();
   if (now - lastSponsoredSkipAt < 400) return false;
@@ -386,6 +424,10 @@ export function skipSponsoredShort() {
 
   const rv = (typeof reel.querySelector === 'function' && reel.querySelector('video')) || v;
   if (rv) {
+    if (sponsoredShortMutedVideo !== rv) {
+      sponsoredShortMutedVideo = rv;
+      sponsoredShortSavedMuted = Boolean(rv.muted);
+    }
     safe(() => {
       st.allowAdMute = true;
       try { if (!rv.muted) rv.muted = true; } finally { st.allowAdMute = false; }
@@ -404,7 +446,7 @@ export function skipSponsoredShort() {
       }
     });
     safe(() => {
-      const scroller = document.querySelector('ytm-shorts, #shorts-container, .reel-video-in-sequence');
+      const scroller = findVerticalScrollContainer(reel);
       const step = window.innerHeight || 800;
       if (scroller && typeof scroller.scrollBy === 'function') scroller.scrollBy(0, step);
       else if (typeof window.scrollBy === 'function') window.scrollBy(0, step);
@@ -417,20 +459,20 @@ export function bindAdPlayerObserver() {
   if (typeof MutationObserver !== 'function') return;
   const isShortsNow = /^\/shorts/.test((window.location && window.location.pathname) || '');
   const mp = getMoviePlayer();
-  if (!mp || (mp === st.adObservedPlayer && st.adObservedIsShorts === isShortsNow)) return;
-  if (st.adPlayerObs) { safe(() => st.adPlayerObs.disconnect()); st.adPlayerObs = null; }
-  st.adObservedPlayer = mp;
-  st.adObservedIsShorts = isShortsNow;
+  if (!mp || (mp === adObservedPlayer && adObservedIsShorts === isShortsNow)) return;
+  if (adPlayerObs) { safe(() => adPlayerObs.disconnect()); adPlayerObs = null; }
+  adObservedPlayer = mp;
+  adObservedIsShorts = isShortsNow;
   safe(() => {
-    st.adPlayerObs = new MutationObserver(() => { runFallbackAdSkipper(); });
-    st.adPlayerObs.observe(mp, { attributes: true, attributeFilter: ['class'] });
+    adPlayerObs = new MutationObserver(() => { runFallbackAdSkipper(); });
+    adPlayerObs.observe(mp, { attributes: true, attributeFilter: ['class'] });
   });
 }
 
 export function runFallbackAdSkipper() {
   const isShortsNow = /^\/shorts/.test((window.location && window.location.pathname) || '');
   if (isShortsNow) skipSponsoredShort();
-  const mp = (st.adObservedPlayer && st.adObservedPlayer.isConnected && st.adObservedIsShorts === isShortsNow) ? st.adObservedPlayer : getMoviePlayer();
+  const mp = (adObservedPlayer && adObservedPlayer.isConnected && adObservedIsShorts === isShortsNow) ? adObservedPlayer : getMoviePlayer();
   const isAd = Boolean(mp && mp.classList && mp.classList.contains('ad-showing'));
   if (!isAd && !st.fallbackAdActive) return;
 

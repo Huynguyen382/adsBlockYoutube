@@ -1,5 +1,4 @@
 import { safe } from './helpers.js';
-import { getActiveVideo } from './video.js';
 
 export const st = {
   activeVideoRef: null,
@@ -18,26 +17,8 @@ export const st = {
   protectedPipVideo: null,
   protectedWatchVideoId: '',
   protectedWatchIsShorts: false,
-  lastPipOverlayState: null,
-  pipOverlayIntervalId: null,
-  adPlayerObs: null,
-  adObservedPlayer: null,
-  adObservedIsShorts: false,
   sleepEndAt: 0,
-  sleepTimeoutId: null,
-  sleepIntervalId: null,
-  bannerLockBound: false,
-  bannerRafPending: false,
-  lastSnapAt: 0,
-  toolbarHref: '',
   lastPopstateAt: 0,
-  lastClaimAt: 0,
-  lastYieldClaimKey: '',
-  lastLogoTapAt: 0,
-  globalLogoBound: false,
-  swipeBound: false,
-  searchOverlayBound: false,
-  searchDebounceId: null,
   lastScriptRateSetAt: 0,
   fallbackAdActive: false,
   fallbackSavedMuted: false,
@@ -47,6 +28,8 @@ export const st = {
   markIntentionalStop: null,
   onRouteChange: null,
   resetRecovery: null,
+  releasePipProtection: null,
+  syncLogoFromCfg: null,
   getRealHidden: () => Boolean(document.hidden)
 };
 
@@ -55,15 +38,6 @@ export const guardedPlayers = new WeakSet();
 export const hookedVideos = new WeakSet();
 
 export const isWatchOrShortsPath = (p) => /^\/(?:watch(?:\/|$)|shorts(?:\/|$)|live\/[^/?#]+)/.test(p != null ? p : ((window.location && window.location.pathname) || ''));
-
-export const getMoviePlayer = () => {
-  if (/^\/shorts/.test((window.location && window.location.pathname) || '')) {
-    const av = getActiveVideo(true);
-    const shortMp = document.getElementById('shorts-player') || (av && typeof av.closest === 'function' && av.closest('.html5-video-player, #shorts-player, ytm-shorts-player'));
-    if (shortMp) return shortMp;
-  }
-  return document.getElementById('movie_player') || document.querySelector('.html5-video-player');
-};
 
 export const getWatchVideoId = (href) => {
   const raw = href || (window.location && window.location.href) || '';
