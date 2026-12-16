@@ -1,11 +1,16 @@
-// --- 0b. PiP Protection Helpers ---
-const isPipProtectedNow = (v) => Boolean(
+import { cfg, el, patchMethod, safe } from '../core/helpers.js';
+import { getMoviePlayer, guardedPlayers, isInPipMode, isWatchOrShortsPath, st } from '../core/state.js';
+import { exitVideoPip, getActiveVideo } from '../core/video.js';
+import { restoreWatchPageFromPip } from './ui-controls.js';
+
+export const isPipProtectedNow = (v) => Boolean(
   v && cfg.bgPlayEnabled && !v.ended && Date.now() - st.pipReleasedAt >= 4000 &&
   (isInPipMode(v) || (v === st.protectedPipVideo && (Date.now() - st.lastHomePipNavTime < 6000 || Date.now() - st.lastPipTransitionTime < 4000)))
 );
-const isPipStreamLocked = (v) => Boolean(v && isPipProtectedNow(v) && (!isWatchOrShortsPath() || Date.now() - st.lastHomePipNavTime < 5000));
 
-function guardMoviePlayerForPip() {
+export const isPipStreamLocked = (v) => Boolean(v && isPipProtectedNow(v) && (!isWatchOrShortsPath() || Date.now() - st.lastHomePipNavTime < 5000));
+
+export function guardMoviePlayerForPip() {
   safe(() => {
     const mp = getMoviePlayer();
     if (!mp || guardedPlayers.has(mp)) return;
@@ -55,7 +60,7 @@ function startPipOverlayWatcher() {
   }, 2000);
 }
 
-function syncPipHomeOverlayClass() {
+export function syncPipHomeOverlayClass() {
   const html = document.documentElement;
   if (!html) return;
   const active = Boolean(st.protectedPipVideo && isPipProtectedNow(st.protectedPipVideo) && !isWatchOrShortsPath());
@@ -68,7 +73,7 @@ function syncPipHomeOverlayClass() {
   }
 }
 
-function releasePipProtection(forNewVideo) {
+export function releasePipProtection(forNewVideo) {
   if (forNewVideo) st.pipReleasedAt = Date.now();
   if (st.protectedPipVideo && st.protectedPipVideo.classList) st.protectedPipVideo.classList.remove('ytp-safari-pip-video');
   st.protectedPipVideo = null; st.protectedWatchVideoId = ''; st.protectedWatchIsShorts = false; st.lastHomePipNavTime = 0; st.lastPipOverlayState = false;

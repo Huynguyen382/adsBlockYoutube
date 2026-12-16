@@ -1,0 +1,16 @@
+{
+  "name": "youtube-premium-shield-iphone-safari",
+  "version": "2.4.0",
+  "private": true,
+  "description": "YouTube Premium Shield Userscript optimized exclusively for iPhone Safari",
+  "scripts": {
+    "build": "node scripts/build-safari-userscript.js",
+    "build:readable": "node scripts/build-safari-userscript.js --readable",
+    "check": "node scripts/build-safari-userscript.js --check",
+    "release": "node scripts/build-safari.js",
+    "test": "node tests/safari-shield.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

@@ -1,4 +1,7 @@
-// --- 2. Always-On Multi-Layer Adblock (Network + JSON Pruning + 0ms Fallback Ad-Skipper) ---
+import { cfg, origFetch, origParse, patchMethod, patchProp, safe } from '../core/helpers.js';
+import { getMoviePlayer, st } from '../core/state.js';
+import { forcePauseVideo, getActiveVideo } from '../core/video.js';
+
 const AD_KEYS = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams', 'adBreakParams', 'adSafetyReason', 'bkaEnforcementMessageViewModel', 'enforcementMessageViewModel'];
 const SKIP_KEYS = new Set(['streamingData', 'videoDetails', 'captions', 'storyboards', 'microformat', 'playbackTracking', 'responseContext', 'thumbnails', 'thumbnail', 'loggingDirectives', 'trackingParams', 'colorInfo', 'formats', 'adaptiveFormats', 'heartbeatParams', 'playerConfig', 'attestation']);
 const FEED_KEYS = new Set(['contents', 'items', 'results', 'continuationItems', 'engagementPanels']);
@@ -52,7 +55,7 @@ function rememberSanitizedText(text) {
   sanitizedTextCache.add(norm);
 }
 
-function pruneData(root) {
+export function pruneData(root) {
   if (!root || typeof root !== 'object') return root;
   if (prunedObjects.has(root)) return root;
   const seen = new WeakSet();
@@ -123,13 +126,9 @@ function pruneData(root) {
   return root;
 }
 
-['ytInitialPlayerResponse', 'playerResponse', 'ytInitialData'].forEach((name) => safe(() => {
-  let val = window[name];
-  if (val && typeof val === 'object') pruneData(val);
-  Object.defineProperty(window, name, { configurable: true, enumerable: true, get: () => val, set: (v) => { if (v && typeof v === 'object') pruneData(v); val = v; } });
-}));
-
 const trappedYtPlayerConfigs = new WeakSet();
+const trappedYtPlayers = new WeakSet();
+
 function pruneYtPlayerArgs(args) {
   if (!isObj(args)) return;
   safe(() => {
@@ -138,6 +137,7 @@ function pruneYtPlayerArgs(args) {
     if (typeof args.player_response === 'string') args.player_response = sanitizeApiText(args.player_response, '/youtubei/v1/player');
   });
 }
+
 function pruneYtPlayerConfig(cfgObj) {
   if (!isObj(cfgObj)) return;
   if (trappedYtPlayerConfigs.has(cfgObj)) { pruneYtPlayerArgs(cfgObj.args); return; }
@@ -152,7 +152,7 @@ function pruneYtPlayerConfig(cfgObj) {
     });
   });
 }
-const trappedYtPlayers = new WeakSet();
+
 function trapYtPlayerObj(yp) {
   if (!isObj(yp) || trappedYtPlayers.has(yp)) return;
   trappedYtPlayers.add(yp);
@@ -175,44 +175,23 @@ function trapYtPlayerObj(yp) {
     });
   });
 }
-safe(() => {
-  let ypVal = window.ytplayer;
-  if (isObj(ypVal)) trapYtPlayerObj(ypVal);
-  Object.defineProperty(window, 'ytplayer', { configurable: true, enumerable: true, get: () => ypVal, set: (v) => { if (isObj(v)) trapYtPlayerObj(v); ypVal = v; } });
-});
 
 function startsLikeJsonContainer(t) {
   for (let i = 0, len = t.length; i < len; i++) {
     const ch = t.charCodeAt(i);
     if (ch <= 32) continue;
-    return ch === 123 || ch === 91 || ch === 41; // '{', '[', or ')' for )]}'
+    return ch === 123 || ch === 91 || ch === 41;
   }
   return false;
 }
+
 const needsPrune = (t) => typeof t === 'string' && t.length > 64 && startsLikeJsonContainer(t) && (
   AD_REGEX.test(t) ||
   (cfg.bgPlayEnabled && t.includes('playabilityStatus') && !t.includes('"backgroundable":true'))
 );
 
-JSON.parse = function (text, reviver) {
-  const res = origParse.call(this, text, reviver);
-  if (sanitizedTextCache.size > 0 && typeof text === 'string') {
-    const norm = text.trimStart();
-    if (sanitizedTextCache.has(norm)) {
-      sanitizedTextCache.delete(norm);
-      if (res && typeof res === 'object') prunedObjects.add(res);
-      return res;
-    }
-  }
-  if (needsPrune(text) && res && typeof res === 'object') {
-    pruneData(res);
-  }
-  return res;
-};
-
 function sanitizeApiText(text, url) {
   if (!needsPrune(text)) return text;
-  // Avoid re-stringifying huge /browse payloads (>300KB) on iPhone RAM; JSON.parse prunes them in-place
   if (text.length > 300000 && typeof url === 'string' && /\/youtubei\/v1\/browse/.test(url)) return text;
   let prefix = '', body = text;
   if (body.startsWith(")]}'")) { const nl = body.indexOf('\n'); if (nl !== -1) { prefix = body.slice(0, nl + 1); body = body.slice(nl + 1); } }
@@ -238,123 +217,203 @@ function wrapFetchResponse(r, url) {
   return r;
 }
 
-if (origFetch) {
-  window.fetch = async function (input, init) {
-    const reqUrl = typeof input === 'string' ? input : (input instanceof URL ? input.href : (input && input.url) || '');
-    if (AD_BLOCK_URL_REGEX.test(reqUrl)) {
-      if (AD_INITPLAYBACK_REGEX.test(reqUrl)) {
-        return typeof Response === 'function'
-          ? new Response(null, { status: 204 })
-          : { ok: true, status: 204, url: reqUrl, headers: { get: () => null }, json: async () => ({}), text: async () => '', arrayBuffer: async () => new ArrayBuffer(0), clone() { return this; } };
-      }
-      return typeof Response === 'function'
-        ? new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })
-        : { ok: true, status: 200, url: reqUrl, headers: { get: () => 'application/json' }, json: async () => ({}), text: async () => '{}', clone() { return this; } };
-    }
-    const resp = await origFetch(input, init);
-    const finalUrl = reqUrl || (resp && resp.url) || '';
-    return API_REGEX.test(finalUrl) ? wrapFetchResponse(resp, finalUrl) : resp;
-  };
-}
+export function initAdblock() {
+  ['ytInitialPlayerResponse', 'playerResponse', 'ytInitialData'].forEach((name) => safe(() => {
+    let val = window[name];
+    if (val && typeof val === 'object') pruneData(val);
+    Object.defineProperty(window, name, { configurable: true, enumerable: true, get: () => val, set: (v) => { if (v && typeof v === 'object') pruneData(v); val = v; } });
+  }));
 
-if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
-  patchMethod(navigator, 'sendBeacon', (orig) => function (url) {
-    const u = typeof url === 'string' ? url : (url && url.href) || '';
-    if (u && AD_BLOCK_URL_REGEX.test(u)) return true;
-    return orig.apply(this, arguments);
+  safe(() => {
+    let ypVal = window.ytplayer;
+    if (isObj(ypVal)) trapYtPlayerObj(ypVal);
+    Object.defineProperty(window, 'ytplayer', { configurable: true, enumerable: true, get: () => ypVal, set: (v) => { if (isObj(v)) trapYtPlayerObj(v); ypVal = v; } });
   });
-}
 
-if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
-  const xUrls = new WeakMap(), xCache = new WeakMap(), xBlocked = new WeakSet(), xAborted = new WeakSet();
-  const XHR_MOCK_PROPS = ['readyState', 'status', 'statusText', 'responseURL', 'responseText', 'response', 'getResponseHeader', 'getAllResponseHeaders'];
-  patchMethod(XMLHttpRequest.prototype, 'open', (orig) => function (m, url) {
-    safe(() => {
-      const u = String(url || '');
-      xUrls.set(this, u);
-      xCache.delete(this);
-      xAborted.delete(this);
-      if (AD_BLOCK_URL_REGEX.test(u)) {
-        xBlocked.add(this);
-      } else {
-        if (xBlocked.has(this)) {
+  JSON.parse = function (text, reviver) {
+    const res = origParse.call(this, text, reviver);
+    if (sanitizedTextCache.size > 0 && typeof text === 'string') {
+      const norm = text.trimStart();
+      if (sanitizedTextCache.has(norm)) {
+        sanitizedTextCache.delete(norm);
+        if (res && typeof res === 'object') prunedObjects.add(res);
+        return res;
+      }
+    }
+    if (needsPrune(text) && res && typeof res === 'object') {
+      pruneData(res);
+    }
+    return res;
+  };
+
+  if (origFetch) {
+    window.fetch = async function (input, init) {
+      const reqUrl = typeof input === 'string' ? input : (input instanceof URL ? input.href : (input && input.url) || '');
+      if (AD_BLOCK_URL_REGEX.test(reqUrl)) {
+        if (AD_INITPLAYBACK_REGEX.test(reqUrl)) {
+          return typeof Response === 'function'
+            ? new Response(null, { status: 204 })
+            : { ok: true, status: 204, url: reqUrl, headers: { get: () => null }, json: async () => ({}), text: async () => '', arrayBuffer: async () => new ArrayBuffer(0), clone() { return this; } };
+        }
+        return typeof Response === 'function'
+          ? new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })
+          : { ok: true, status: 200, url: reqUrl, headers: { get: () => 'application/json' }, json: async () => ({}), text: async () => '{}', clone() { return this; } };
+      }
+      const resp = await origFetch(input, init);
+      const finalUrl = reqUrl || (resp && resp.url) || '';
+      return API_REGEX.test(finalUrl) ? wrapFetchResponse(resp, finalUrl) : resp;
+    };
+  }
+
+  if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+    patchMethod(navigator, 'sendBeacon', (orig) => function (url) {
+      const u = typeof url === 'string' ? url : (url && url.href) || '';
+      if (u && AD_BLOCK_URL_REGEX.test(u)) return true;
+      return orig.apply(this, arguments);
+    });
+  }
+
+  if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
+    const xUrls = new WeakMap(), xCache = new WeakMap(), xBlocked = new WeakSet(), xAborted = new WeakSet();
+    const XHR_MOCK_PROPS = ['readyState', 'status', 'statusText', 'responseURL', 'responseText', 'response', 'getResponseHeader', 'getAllResponseHeaders'];
+    patchMethod(XMLHttpRequest.prototype, 'open', (orig) => function (m, url) {
+      safe(() => {
+        const u = String(url || '');
+        xUrls.set(this, u);
+        xCache.delete(this);
+        xAborted.delete(this);
+        if (AD_BLOCK_URL_REGEX.test(u)) {
+          xBlocked.add(this);
+        } else if (xBlocked.has(this)) {
           xBlocked.delete(this);
           XHR_MOCK_PROPS.forEach((k) => safe(() => { delete this[k]; }));
         }
-      }
+      });
+      return orig.apply(this, arguments);
     });
-    return orig.apply(this, arguments);
-  });
-  patchMethod(XMLHttpRequest.prototype, 'abort', (orig) => function () {
-    xAborted.add(this);
-    if (xBlocked.has(this)) return;
-    return orig.apply(this, arguments);
-  });
-  patchMethod(XMLHttpRequest.prototype, 'send', (orig) => function () {
-    if (xBlocked.has(this)) {
-      const xhr = this;
-      const u = xUrls.get(xhr) || '';
-      const isJsonType = safe(() => xhr.responseType === 'json', false);
-      const def = (k, v) => safe(() => Object.defineProperty(xhr, k, { configurable: true, get: () => v }));
-      def('readyState', 4);
-      def('status', 200);
-      def('statusText', 'OK');
-      def('responseURL', u);
-      def('responseText', '{}');
-      def('response', isJsonType ? {} : '{}');
-      safe(() => Object.defineProperty(xhr, 'getResponseHeader', {
-        configurable: true,
-        value: (name) => String(name || '').toLowerCase() === 'content-type' ? 'application/json' : null
-      }));
-      safe(() => Object.defineProperty(xhr, 'getAllResponseHeaders', {
-        configurable: true,
-        value: () => 'content-type: application/json\r\n'
-      }));
-      setTimeout(() => safe(() => {
-        if (xAborted.has(xhr)) return;
-        const emit = (type, cb) => {
-          if (typeof xhr.dispatchEvent === 'function' && typeof Event === 'function') safe(() => xhr.dispatchEvent(new Event(type)));
-          else if (typeof cb === 'function') safe(() => cb.call(xhr, { type, target: xhr }));
-        };
-        emit('readystatechange', xhr.onreadystatechange);
-        emit('load', xhr.onload);
-        emit('loadend', xhr.onloadend);
-      }), 0);
-      return;
-    }
-    return orig.apply(this, arguments);
-  });
-  const isBinaryObj = (v) => (typeof Blob !== 'undefined' && v instanceof Blob) || (typeof ArrayBuffer !== 'undefined' && (v instanceof ArrayBuffer || ArrayBuffer.isView(v)));
-  const cleanXhr = (xhr, raw, url) => {
-    if (typeof raw === 'string') {
-      if (xCache.has(xhr)) return xCache.get(xhr);
-      const c = sanitizeApiText(raw, url);
-      if (xhr.readyState === 4) xCache.set(xhr, c);
-      return c;
-    }
-    if (raw && typeof raw === 'object' && !isBinaryObj(raw)) {
-      if (xCache.has(xhr)) return xCache.get(xhr);
-      const p = pruneData(raw);
-      if (xhr.readyState === 4) xCache.set(xhr, p);
-      return p;
-    }
-    return raw;
-  };
-  ['responseText', 'response'].forEach((prop) => patchProp(XMLHttpRequest.prototype, prop, {
-    get(origGet) {
-      const raw = origGet.call(this);
-      if (xBlocked.has(this)) return raw;
-      const u = xUrls.get(this) || this.responseURL || '';
-      if (!API_REGEX.test(u)) return raw;
-      return cleanXhr(this, raw, u);
-    }
-  }));
+    patchMethod(XMLHttpRequest.prototype, 'abort', (orig) => function () {
+      xAborted.add(this);
+      if (xBlocked.has(this)) return;
+      return orig.apply(this, arguments);
+    });
+    patchMethod(XMLHttpRequest.prototype, 'send', (orig) => function () {
+      if (xBlocked.has(this)) {
+        const xhr = this;
+        const u = xUrls.get(xhr) || '';
+        const isJsonType = safe(() => xhr.responseType === 'json', false);
+        const isInitPlaybackAd = AD_INITPLAYBACK_REGEX.test(u);
+        const def = (k, v) => safe(() => Object.defineProperty(xhr, k, { configurable: true, get: () => v }));
+        def('readyState', 4);
+        def('status', isInitPlaybackAd ? 204 : 200);
+        def('statusText', isInitPlaybackAd ? 'No Content' : 'OK');
+        def('responseURL', u);
+        def('responseText', isInitPlaybackAd ? '' : '{}');
+        def('response', isInitPlaybackAd ? (isJsonType ? null : '') : (isJsonType ? {} : '{}'));
+        safe(() => Object.defineProperty(xhr, 'getResponseHeader', {
+          configurable: true,
+          value: isInitPlaybackAd ? () => null : (name) => String(name || '').toLowerCase() === 'content-type' ? 'application/json' : null
+        }));
+        safe(() => Object.defineProperty(xhr, 'getAllResponseHeaders', {
+          configurable: true,
+          value: isInitPlaybackAd ? () => '' : () => 'content-type: application/json\r\n'
+        }));
+        setTimeout(() => safe(() => {
+          if (xAborted.has(xhr)) return;
+          const emit = (type, cb) => {
+            if (typeof xhr.dispatchEvent === 'function' && typeof Event === 'function') safe(() => xhr.dispatchEvent(new Event(type)));
+            else if (typeof cb === 'function') safe(() => cb.call(xhr, { type, target: xhr }));
+          };
+          emit('readystatechange', xhr.onreadystatechange);
+          emit('load', xhr.onload);
+          emit('loadend', xhr.onloadend);
+        }), 0);
+        return;
+      }
+      return orig.apply(this, arguments);
+    });
+    const isBinaryObj = (v) => (typeof Blob !== 'undefined' && v instanceof Blob) || (typeof ArrayBuffer !== 'undefined' && (v instanceof ArrayBuffer || ArrayBuffer.isView(v)));
+    const cleanXhr = (xhr, raw, url) => {
+      if (typeof raw === 'string') {
+        if (xCache.has(xhr)) return xCache.get(xhr);
+        const c = sanitizeApiText(raw, url);
+        if (xhr.readyState === 4) xCache.set(xhr, c);
+        return c;
+      }
+      if (raw && typeof raw === 'object' && !isBinaryObj(raw)) {
+        if (xCache.has(xhr)) return xCache.get(xhr);
+        const p = pruneData(raw);
+        if (xhr.readyState === 4) xCache.set(xhr, p);
+        return p;
+      }
+      return raw;
+    };
+    ['responseText', 'response'].forEach((prop) => patchProp(XMLHttpRequest.prototype, prop, {
+      get(origGet) {
+        const raw = origGet.call(this);
+        if (xBlocked.has(this)) return raw;
+        const u = xUrls.get(this) || this.responseURL || '';
+        if (!API_REGEX.test(u)) return raw;
+        return cleanXhr(this, raw, u);
+      }
+    }));
+  }
 }
 
 const SKIP_BTN_SEL = 'button.ytp-ad-skip-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, [id^="skip-button"] button';
 const AD_DOM_MARKERS = `.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, .ytp-ad-text, .ytp-ad-preview-container, ${SKIP_BTN_SEL}`;
+const SPONSORED_SHORT_SEL = 'ytm-ad-slot-renderer, ad-badge-view-model, .ad-badge-view-model, [is-ad], ytm-promoted-sparkles-web-renderer, ytm-in-feed-ad-layout-renderer';
 
-function bindAdPlayerObserver() {
+const skippedSponsoredReels = new WeakSet();
+let lastSponsoredSkipAt = 0;
+
+export function skipSponsoredShort() {
+  if (!/^\/shorts/.test((window.location && window.location.pathname) || '')) return false;
+  const v = getActiveVideo(true);
+  const reel = document.querySelector('ytm-reel-video-renderer[is-active]') ||
+    (v && typeof v.closest === 'function' && v.closest('ytm-reel-video-renderer, .reel-video-in-sequence'));
+  if (!reel || skippedSponsoredReels.has(reel)) return false;
+
+  const isSponsored = Boolean(
+    (reel.hasAttribute && reel.hasAttribute('is-ad')) ||
+    (typeof reel.querySelector === 'function' && reel.querySelector(SPONSORED_SHORT_SEL))
+  );
+  if (!isSponsored) return false;
+
+  const now = Date.now();
+  if (now - lastSponsoredSkipAt < 400) return false;
+  lastSponsoredSkipAt = now;
+  skippedSponsoredReels.add(reel);
+
+  const rv = (typeof reel.querySelector === 'function' && reel.querySelector('video')) || v;
+  if (rv) {
+    safe(() => {
+      st.allowAdMute = true;
+      try { if (!rv.muted) rv.muted = true; } finally { st.allowAdMute = false; }
+      if (Number.isFinite(rv.duration) && rv.duration > 0.2) rv.currentTime = Math.max(0, rv.duration - 0.05);
+      forcePauseVideo(rv);
+    });
+  }
+
+  const nextBtn = document.querySelector('#navigation-button-down button, button[aria-label*="Next"], button[aria-label*="Tiếp"]');
+  if (nextBtn && typeof nextBtn.click === 'function') {
+    safe(() => nextBtn.click());
+  } else {
+    safe(() => {
+      if (typeof KeyboardEvent === 'function') {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, bubbles: true }));
+      }
+    });
+    safe(() => {
+      const scroller = document.querySelector('ytm-shorts, #shorts-container, .reel-video-in-sequence');
+      const step = window.innerHeight || 800;
+      if (scroller && typeof scroller.scrollBy === 'function') scroller.scrollBy(0, step);
+      else if (typeof window.scrollBy === 'function') window.scrollBy(0, step);
+    });
+  }
+  return true;
+}
+
+export function bindAdPlayerObserver() {
   if (typeof MutationObserver !== 'function') return;
   const isShortsNow = /^\/shorts/.test((window.location && window.location.pathname) || '');
   const mp = getMoviePlayer();
@@ -368,8 +427,9 @@ function bindAdPlayerObserver() {
   });
 }
 
-function runFallbackAdSkipper() {
+export function runFallbackAdSkipper() {
   const isShortsNow = /^\/shorts/.test((window.location && window.location.pathname) || '');
+  if (isShortsNow) skipSponsoredShort();
   const mp = (st.adObservedPlayer && st.adObservedPlayer.isConnected && st.adObservedIsShorts === isShortsNow) ? st.adObservedPlayer : getMoviePlayer();
   const isAd = Boolean(mp && mp.classList && mp.classList.contains('ad-showing'));
   if (!isAd && !st.fallbackAdActive) return;

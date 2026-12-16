@@ -1,19 +1,26 @@
-// --- 0. iPhone Safari Toolbar/Banner Scroll Lock & Smart App Meta Cleanup ---
-const shouldLockTopScroll = () => Boolean(
+import { BANNER_OFFSET } from '../core/constants.js';
+import { cfg, isIosDevice, isSafari, safe } from '../core/helpers.js';
+import { st } from '../core/state.js';
+
+export const shouldLockTopScroll = () => Boolean(
   isSafari && isIosDevice && cfg.hideBannerScrollLock !== false &&
   !/^\/shorts/.test((window.location && window.location.pathname) || '') &&
   !(document.fullscreenElement || document.webkitFullscreenElement) &&
   !document.getElementById('ytp-safari-search-overlay')
 );
-const getTopScrollFloor = () => (shouldLockTopScroll() ? BANNER_OFFSET : 0);
-const syncBannerLockClass = () => safe(() => { if (document.documentElement) document.documentElement.classList.toggle('ytp-safari-banner-lock', shouldLockTopScroll()); });
+
+export const getTopScrollFloor = () => (shouldLockTopScroll() ? BANNER_OFFSET : 0);
+
+export const syncBannerLockClass = () => safe(() => {
+  if (document.documentElement) document.documentElement.classList.toggle('ytp-safari-banner-lock', shouldLockTopScroll());
+});
 
 const canScrollToFloor = () => {
   const docH = document.documentElement && document.documentElement.scrollHeight;
   return !(docH > 0 && docH - (window.innerHeight || 0) < BANNER_OFFSET);
 };
 
-const unlockTopbar = () => safe(() => document.querySelectorAll('ytm-mobile-topbar-renderer, header.mobile-topbar-header, #header-bar').forEach((h) => {
+export const unlockTopbar = () => safe(() => document.querySelectorAll('ytm-mobile-topbar-renderer, header.mobile-topbar-header, #header-bar').forEach((h) => {
   if (h.classList && h.classList.contains('out')) h.classList.remove('out');
   if (h.hasAttribute && h.hasAttribute('inert')) h.removeAttribute('inert');
 }));
@@ -22,7 +29,7 @@ let lastBannerScrollY = 0;
 let statusBarTopUntil = 0;
 let lastTouchActiveAt = 0;
 
-function enforceTopScrollFloor(force) {
+export function enforceTopScrollFloor(force) {
   syncBannerLockClass();
   if (!shouldLockTopScroll() || st.getRealHidden() || !canScrollToFloor()) return;
   const now = Date.now();
@@ -35,7 +42,7 @@ function enforceTopScrollFloor(force) {
   }
 }
 
-function triggerSafariToolbarCollapse(force) {
+export function triggerSafariToolbarCollapse(force) {
   syncBannerLockClass();
   if (!shouldLockTopScroll() || st.getRealHidden() || !canScrollToFloor() || typeof window.scrollTo !== 'function') return;
   if (Date.now() - st.lastPopstateAt < 800) return;
@@ -51,7 +58,7 @@ function triggerSafariToolbarCollapse(force) {
   });
 }
 
-function initBannerScrollLock() {
+export function initBannerScrollLock() {
   syncBannerLockClass();
   if (st.bannerLockBound) return;
   st.bannerLockBound = true;
@@ -93,41 +100,44 @@ function initBannerScrollLock() {
   });
 }
 
-const removeSmartAppMeta = () => safe(() => document.querySelectorAll('meta[name="apple-itunes-app"], meta[property="al:ios:url"], meta[property="al:ios:app_store_id"]').forEach((m) => m.remove()));
-const hideOpenAppPrompts = () => safe(() => document.querySelectorAll('ytm-open-app-banner-renderer, ytm-app-banner, ytm-mealbar-promo-renderer, ytm-upsell-dialog-renderer, .open-app-button, .mobile-topbar-header-open-app-button, a[href^="vnd.youtube"], a[href^="intent://"], a[href*="applinks"]').forEach((n) => n.style.setProperty('display', 'none', 'important')));
+export const removeSmartAppMeta = () => safe(() => document.querySelectorAll('meta[name="apple-itunes-app"], meta[property="al:ios:url"], meta[property="al:ios:app_store_id"]').forEach((m) => m.remove()));
 
-removeSmartAppMeta();
-safe(() => {
-  if (typeof MutationObserver !== 'function') return;
-  const observeHead = (head) => {
-    if (!head) return;
-    removeSmartAppMeta();
-    const headObs = new MutationObserver((records) => {
-      for (let i = 0; i < records.length; i++) {
-        const added = records[i].addedNodes;
-        for (let j = 0; j < added.length; j++) {
-          const n = added[j];
-          if (n && n.nodeType === 1 && n.tagName === 'META') {
-            const nm = (n.getAttribute && n.getAttribute('name')) || '';
-            const pr = (n.getAttribute && n.getAttribute('property')) || '';
-            if (nm === 'apple-itunes-app' || pr === 'al:ios:url' || pr === 'al:ios:app_store_id') n.remove();
+export const hideOpenAppPrompts = () => safe(() => document.querySelectorAll('ytm-open-app-banner-renderer, ytm-app-banner, ytm-mealbar-promo-renderer, ytm-upsell-dialog-renderer, .open-app-button, .mobile-topbar-header-open-app-button, a[href^="vnd.youtube"], a[href^="intent://"], a[href*="applinks"]').forEach((n) => n.style.setProperty('display', 'none', 'important')));
+
+export function initBannerMetaObserver() {
+  removeSmartAppMeta();
+  safe(() => {
+    if (typeof MutationObserver !== 'function') return;
+    const observeHead = (head) => {
+      if (!head) return;
+      removeSmartAppMeta();
+      const headObs = new MutationObserver((records) => {
+        for (let i = 0; i < records.length; i++) {
+          const added = records[i].addedNodes;
+          for (let j = 0; j < added.length; j++) {
+            const n = added[j];
+            if (n && n.nodeType === 1 && n.tagName === 'META') {
+              const nm = (n.getAttribute && n.getAttribute('name')) || '';
+              const pr = (n.getAttribute && n.getAttribute('property')) || '';
+              if (nm === 'apple-itunes-app' || pr === 'al:ios:url' || pr === 'al:ios:app_store_id') n.remove();
+            }
           }
         }
-      }
-    });
-    headObs.observe(head, { childList: true, subtree: false });
-    setTimeout(() => headObs.disconnect(), 8000);
-  };
-  if (document.head) {
-    observeHead(document.head);
-  } else if (document.documentElement) {
-    const rootObs = new MutationObserver(() => {
-      if (document.head) {
-        rootObs.disconnect();
-        observeHead(document.head);
-      }
-    });
-    rootObs.observe(document.documentElement, { childList: true, subtree: false });
-    setTimeout(() => rootObs.disconnect(), 8000);
-  }
-});
+      });
+      headObs.observe(head, { childList: true, subtree: false });
+      setTimeout(() => headObs.disconnect(), 8000);
+    };
+    if (document.head) {
+      observeHead(document.head);
+    } else if (document.documentElement) {
+      const rootObs = new MutationObserver(() => {
+        if (document.head) {
+          rootObs.disconnect();
+          observeHead(document.head);
+        }
+      });
+      rootObs.observe(document.documentElement, { childList: true, subtree: false });
+      setTimeout(() => rootObs.disconnect(), 8000);
+    }
+  });
+}

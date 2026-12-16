@@ -1,6 +1,6 @@
 # Hướng dẫn Cài đặt & Sử dụng YouTube Premium Shield trên iPhone Safari
 
-Nhánh `feat/safari-background-play` được xây dựng **thuần túy và tối ưu riêng cho Safari trên iPhone** dưới dạng Userscript (`v2.3.9`). Bạn chỉ cần mất **2 phút cài trực tiếp trên iPhone** — **miễn phí, dùng vĩnh viễn, không cần máy Mac hay Xcode**.
+Nhánh `feat/safari-background-play` được xây dựng **thuần túy và tối ưu riêng cho Safari trên iPhone** dưới dạng Userscript (`v2.4.0`, đóng gói & minify bằng `esbuild` chỉ ~94 KB). Bạn chỉ cần mất **2 phút cài trực tiếp trên iPhone** — **miễn phí, dùng vĩnh viễn, không cần máy Mac hay Xcode**.
 
 ---
 
@@ -53,7 +53,7 @@ Nhánh `feat/safari-background-play` được xây dựng **thuần túy và t�
 
 | Tính năng | Thao tác trên iPhone |
 | --- | --- |
-| **Chặn quảng cáo đa tầng** | **Luôn tự động bật** (chặn ở tầng mạng `fetch`/`XHR`/`sendBeacon`, lọc JSON Innertube/Feed/Shorts/Anti-Adblock, ẩn CSS mobile và tự động bỏ qua 0ms cho quảng cáo SSAI). |
+| **Chặn quảng cáo đa tầng** | **Luôn tự động bật** (chặn tầng mạng `fetch`/`XHR`/`sendBeacon` với HTTP `204` cho `initplayback`, lọc JSON Innertube/Feed/Shorts/Anti-Adblock, ẩn CSS mobile, bỏ qua 0ms cho quảng cáo SSAI và tự chuyển qua Shorts tài trợ). |
 | **Đổi tốc độ `0.25x – 8x`** | Bấm nút màu đỏ **`⚡ 1x`** ngay dưới khung video để mở thanh trượt + 8 mức chọn nhanh (`0.5x` đến `8x`). |
 | **Cửa sổ nổi (PiP) & tắt màn hình** | Bấm nút màu xanh **`⧉ PiP`** ngay dưới video rồi vuốt thoát Safari hoặc khóa màn hình — video vẫn phát mượt, nút Pause/Play trên AirPods & màn hình khóa hoạt động đầy đủ. |
 | **Hẹn giờ ngủ (tự dừng video)** | Bấm nút **`🌙 Hẹn giờ`** ngay dưới video → chọn **15 / 30 / 60 phút** hoặc tự nhập số phút (`1–720`). Hoạt động chính xác cả khi đã khóa màn hình. |

@@ -1,7 +1,9 @@
-// --- Core Helpers ---
-const safe = (fn, fb) => { try { return fn(); } catch (e) { return fb; } };
-const safeAsync = async (fn, fb) => { try { return await fn(); } catch (e) { return fb; } };
-const compareVersions = (a, b) => {
+import { ALLOWED_UPDATE_PREFIX, DEFAULT_CFG, STORAGE_KEY } from './constants.js';
+
+export const safe = (fn, fb) => { try { return fn(); } catch (e) { return fb; } };
+export const safeAsync = async (fn, fb) => { try { return await fn(); } catch (e) { return fb; } };
+
+export const compareVersions = (a, b) => {
   const pa = String(a || '0').split('.').map((n) => parseInt(n, 10) || 0);
   const pb = String(b || '0').split('.').map((n) => parseInt(n, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
@@ -10,21 +12,37 @@ const compareVersions = (a, b) => {
   return 0;
 };
 
-const origFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
-const origParse = JSON.parse;
+export let origFetch = null;
+export const origParse = JSON.parse;
 
-const readJson = (k, fb) => safe(() => {
+export const readJson = (k, fb) => safe(() => {
   const r = window.localStorage && window.localStorage.getItem(k);
   const p = r ? origParse.call(JSON, r) : null;
   return p && typeof p === 'object' ? p : fb;
 }, fb);
-const writeJson = (k, v) => safe(() => { if (window.localStorage) window.localStorage.setItem(k, JSON.stringify(v)); });
-const clampSpeed = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.min(8, Math.max(0.25, n)) * 100) / 100 : 1; };
-const formatSpeed = (v) => { const c = clampSpeed(v); return Number.isInteger(c) ? `${c}x` : `${c.toFixed(2).replace(/\.?0+$/, '')}x`; };
-const extractRemoteVersion = (s) => { const m = typeof s === 'string' && s.slice(0, 1200).match(/\/\/\s*@version\s+([0-9]+(?:\.[0-9]+)*)/); return m ? m[1] : null; };
-const isSafeUpdateUrl = (u) => typeof u === 'string' && u.startsWith(ALLOWED_UPDATE_PREFIX);
 
-function findDescriptor(obj, prop) {
+export const writeJson = (k, v) => safe(() => {
+  if (window.localStorage) window.localStorage.setItem(k, JSON.stringify(v));
+});
+
+export const clampSpeed = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.round(Math.min(8, Math.max(0.25, n)) * 100) / 100 : 1;
+};
+
+export const formatSpeed = (v) => {
+  const c = clampSpeed(v);
+  return Number.isInteger(c) ? `${c}x` : `${c.toFixed(2).replace(/\.?0+$/, '')}x`;
+};
+
+export const extractRemoteVersion = (s) => {
+  const m = typeof s === 'string' && s.slice(0, 1200).match(/\/\/\s*@version\s+([0-9]+(?:\.[0-9]+)*)/);
+  return m ? m[1] : null;
+};
+
+export const isSafeUpdateUrl = (u) => typeof u === 'string' && u.startsWith(ALLOWED_UPDATE_PREFIX);
+
+export function findDescriptor(obj, prop) {
   let cur = obj;
   while (cur) {
     const desc = safe(() => Object.getOwnPropertyDescriptor(cur, prop), null);
@@ -34,7 +52,7 @@ function findDescriptor(obj, prop) {
   return null;
 }
 
-function el(tag, props, children) {
+export function el(tag, props, children) {
   const node = document.createElement(tag);
   if (props) {
     for (const k of Object.keys(props)) {
@@ -50,7 +68,7 @@ function el(tag, props, children) {
   return node;
 }
 
-function patchProp(proto, prop, handlers) {
+export function patchProp(proto, prop, handlers) {
   return safe(() => {
     if (!proto) return null;
     const desc = findDescriptor(proto, prop);
@@ -65,7 +83,7 @@ function patchProp(proto, prop, handlers) {
   }, null);
 }
 
-function patchMethod(obj, prop, wrap) {
+export function patchMethod(obj, prop, wrap) {
   return safe(() => {
     if (!obj || typeof obj[prop] !== 'function') return null;
     const orig = obj[prop];
@@ -74,11 +92,18 @@ function patchMethod(obj, prop, wrap) {
   }, null);
 }
 
-const cfg = Object.assign({}, DEFAULT_CFG, readJson(STORAGE_KEY, null));
-cfg.speed = clampSpeed(cfg.speed);
-const saveCfg = () => writeJson(STORAGE_KEY, cfg);
+export const cfg = Object.assign({}, DEFAULT_CFG);
+export const saveCfg = () => writeJson(STORAGE_KEY, cfg);
 
-const ua = String(navigator.userAgent || '');
-const isIosDevice = /(?:iPhone|iPad|iPod)/i.test(ua) || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints) > 1);
-const isSafari = !/Chrome|Chromium|CriOS|FxiOS|Edg|EdgiOS|EdgA|OPR|OPiOS|Brave|Firefox|SamsungBrowser|Vivaldi/i.test(ua) &&
-  (/Safari/i.test(ua) || (isIosDevice && /AppleWebKit/i.test(ua)));
+export let isIosDevice = false;
+export let isSafari = false;
+
+export function initHelpers() {
+  origFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
+  Object.assign(cfg, DEFAULT_CFG, readJson(STORAGE_KEY, null));
+  cfg.speed = clampSpeed(cfg.speed);
+  const ua = String((typeof navigator !== 'undefined' && navigator.userAgent) || '');
+  isIosDevice = /(?:iPhone|iPad|iPod)/i.test(ua) || (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints) > 1);
+  isSafari = !/Chrome|Chromium|CriOS|FxiOS|Edg|EdgiOS|EdgA|OPR|OPiOS|Brave|Firefox|SamsungBrowser|Vivaldi/i.test(ua) &&
+    (/Safari/i.test(ua) || (isIosDevice && /AppleWebKit/i.test(ua)));
+}

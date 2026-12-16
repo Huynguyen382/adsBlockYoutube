@@ -1,4 +1,7 @@
-function getActiveVideo(noLayout) {
+import { el, safe } from './helpers.js';
+import { isInPipMode, st } from './state.js';
+
+export function getActiveVideo(noLayout) {
   return safe(() => {
     if (document.pictureInPictureElement && document.pictureInPictureElement.tagName === 'VIDEO') {
       return document.pictureInPictureElement;
@@ -45,12 +48,12 @@ function getActiveVideo(noLayout) {
   }, null);
 }
 
-function forcePauseVideo(v) {
+export function forcePauseVideo(v) {
   if (!v) return;
   safe(() => { if (typeof st.origMediaPause === 'function') st.origMediaPause.call(v); else if (typeof v.pause === 'function') v.pause(); });
 }
 
-function exitVideoPip(v) {
+export function exitVideoPip(v) {
   if (!v || !isInPipMode(v)) return;
   st.allowExitPip = true;
   try {
@@ -60,7 +63,7 @@ function exitVideoPip(v) {
   } finally { st.allowExitPip = false; }
 }
 
-function showToast(msg, ms) {
+export function showToast(msg, ms) {
   safe(() => {
     const old = document.getElementById('ytp-safari-sleep-toast');
     if (old) old.remove();

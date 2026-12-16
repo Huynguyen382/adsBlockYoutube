@@ -1,5 +1,7 @@
-// --- Shared Runtime State ---
-const st = {
+import { safe } from './helpers.js';
+import { getActiveVideo } from './video.js';
+
+export const st = {
   activeVideoRef: null,
   shouldBePlaying: false,
   lastVideoPauseAt: 0,
@@ -47,12 +49,14 @@ const st = {
   resetRecovery: null,
   getRealHidden: () => Boolean(document.hidden)
 };
-const videoPrevMode = new WeakMap();
-const guardedPlayers = new WeakSet();
-const hookedVideos = new WeakSet();
 
-const isWatchOrShortsPath = (p) => /^\/(?:watch(?:\/|$)|shorts(?:\/|$)|live\/[^/?#]+)/.test(p != null ? p : ((window.location && window.location.pathname) || ''));
-const getMoviePlayer = () => {
+export const videoPrevMode = new WeakMap();
+export const guardedPlayers = new WeakSet();
+export const hookedVideos = new WeakSet();
+
+export const isWatchOrShortsPath = (p) => /^\/(?:watch(?:\/|$)|shorts(?:\/|$)|live\/[^/?#]+)/.test(p != null ? p : ((window.location && window.location.pathname) || ''));
+
+export const getMoviePlayer = () => {
   if (/^\/shorts/.test((window.location && window.location.pathname) || '')) {
     const av = getActiveVideo(true);
     const shortMp = document.getElementById('shorts-player') || (av && typeof av.closest === 'function' && av.closest('.html5-video-player, #shorts-player, ytm-shorts-player'));
@@ -60,7 +64,8 @@ const getMoviePlayer = () => {
   }
   return document.getElementById('movie_player') || document.querySelector('.html5-video-player');
 };
-const getWatchVideoId = (href) => {
+
+export const getWatchVideoId = (href) => {
   const raw = href || (window.location && window.location.href) || '';
   const parsed = safe(() => new URL(raw, window.location.href), null);
   if (parsed) {
@@ -72,8 +77,10 @@ const getWatchVideoId = (href) => {
   const vm = String(raw).match(/[?&]v=([^&#]+)/) || String(raw).match(/\/(?:shorts|live)\/([^/?#]+)/);
   return vm ? vm[1] : '';
 };
-const isInPipMode = (v) => Boolean(v && (v.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === v));
-const isYouTubeHref = (href) => {
+
+export const isInPipMode = (v) => Boolean(v && (v.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === v));
+
+export const isYouTubeHref = (href) => {
   if (typeof href !== 'string' || !href.trim()) return false;
   return safe(() => {
     const u = new URL(href, window.location.href);

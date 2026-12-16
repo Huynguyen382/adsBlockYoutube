@@ -1,5 +1,11 @@
-// --- 3b. Native App-Style Search Overlay ---
+import { SEARCH_HIST_KEY } from '../core/constants.js';
+import { el, origFetch, origParse, safe, safeAsync } from '../core/helpers.js';
+import { st } from '../core/state.js';
+import { syncBannerLockClass, unlockTopbar } from './banner-lock.js';
+import { dispatchSpaNav, isDarkPage, SVG_NS } from './ui-controls.js';
+
 const suggestCache = new Map();
+
 function mkUiSvg(d, size = 20) {
   const svg = document.createElementNS(SVG_NS, 'svg');
   [['viewBox', '0 0 24 24'], ['width', String(size)], ['height', String(size)], ['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', '2'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round']].forEach(([k, v]) => svg.setAttribute(k, v));
@@ -53,7 +59,6 @@ async function fetchSearchSuggestions(query) {
   const cacheKey = q.toLowerCase();
   if (suggestCache.has(cacheKey)) {
     const hit = suggestCache.get(cacheKey);
-    // Refresh LRU order
     suggestCache.delete(cacheKey);
     suggestCache.set(cacheKey, hit);
     return hit;
@@ -74,7 +79,7 @@ async function fetchSearchSuggestions(query) {
   return list;
 }
 
-function closeAppSearchOverlay() {
+export function closeAppSearchOverlay() {
   if (st.searchDebounceId) {
     clearTimeout(st.searchDebounceId);
     st.searchDebounceId = null;
@@ -235,7 +240,7 @@ function openAppSearchOverlay(prefill) {
   refreshList();
 }
 
-function initAppSearchOverlay() {
+export function initAppSearchOverlay() {
   if (st.searchOverlayBound) return;
   st.searchOverlayBound = true;
   document.addEventListener('touchstart', (e) => {

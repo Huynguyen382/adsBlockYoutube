@@ -1,5 +1,14 @@
-// --- 3. iPhone Safari UI: Premium Logo, PiP+Home SPA, Swipe-Down, Watch Bar & Sheets ---
-const SVG_NS = 'http://www.w3.org/2000/svg';
+import { SCRIPT_VERSION } from '../core/constants.js';
+import { cfg, clampSpeed, el, formatSpeed, safe, saveCfg } from '../core/helpers.js';
+import { getWatchVideoId, isInPipMode, isWatchOrShortsPath, st, videoPrevMode } from '../core/state.js';
+import { exitVideoPip, getActiveVideo } from '../core/video.js';
+import { enforceTopScrollFloor, getTopScrollFloor, syncBannerLockClass } from './banner-lock.js';
+import { hookVideo } from './bg-play-core.js';
+import { guardMoviePlayerForPip, releasePipProtection, syncPipHomeOverlayClass } from './pip-guard.js';
+import { cancelSleepTimer, refreshSleepUi, setSleepMinutes } from './sleep-timer.js';
+import { checkForGitHubUpdate } from './updater.js';
+
+export const SVG_NS = 'http://www.w3.org/2000/svg';
 const PLAY_BG = 'M27.9704 3.12324C27.6411 1.89323 26.6745 0.926623 25.4445 0.597366C23.2173 0 14.2827 0 14.2827 0C14.2827 0 5.34807 0 3.12088 0.597366C1.89323 0.926623 0.924271 1.89323 0.595014 3.12324C0 5.35042 0 10 0 10C0 10 0 14.6496 0.597364 16.8768C0.926621 18.1068 1.89323 19.0734 3.12324 19.4026C5.35042 20 14.285 20 14.285 20C14.285 20 23.2197 20 25.4468 19.4026C26.6769 19.0734 27.6435 18.1068 27.9727 16.8768C28.5701 14.6496 28.5701 10 28.5701 10C28.5701 10 28.5677 5.35042 27.9704 3.12324Z';
 const PLAY_TRI = 'M11.4275 14.2854L18.8475 10.0004L11.4275 5.71533V14.2854Z';
 const PREMIUM_PATHS = [
@@ -18,7 +27,7 @@ const parseLum = (c) => {
   return 0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3]);
 };
 
-function isDarkPage(host) {
+export function isDarkPage(host) {
   const h = document.documentElement, b = document.body;
   if ((h && (h.hasAttribute('dark') || h.classList.contains('dark'))) || (b && (b.hasAttribute('dark') || b.classList.contains('dark')))) return true;
   for (const n of [host, host && host.closest && host.closest('header, ytm-mobile-topbar-renderer'), b]) {
@@ -60,7 +69,7 @@ function createPremiumSvg(fill) {
   return svg;
 }
 
-function triggerIosPip(forceEnter) {
+export function triggerIosPip(forceEnter) {
   const v = getActiveVideo(false);
   if (!v) return false;
   hookVideo(v);
@@ -91,11 +100,11 @@ function triggerIosPip(forceEnter) {
   }, false);
 }
 
-function dispatchSpaNav(href, endpoint, extra) {
+export function dispatchSpaNav(href, endpoint, extra) {
   safe(() => { if (typeof CustomEvent === 'function') window.dispatchEvent(new CustomEvent('navigate', { detail: Object.assign({ href, pushState: true, endpoint }, extra || {}) })); });
 }
 
-function restoreWatchPageFromPip(vid, sec, isShort) {
+export function restoreWatchPageFromPip(vid, sec, isShort) {
   if (!vid) { releasePipProtection(false); return; }
   releasePipProtection(true);
   safe(() => { const p = document.getElementById('player'); if (p) p.hidden = false; });
@@ -152,7 +161,6 @@ function handleLogoTap(e) {
   st.lastLogoTapAt = now;
   const v = getActiveVideo(true);
   if (isWatchOrShortsPath() && v && !v.ended && (!v.paused || st.shouldBePlaying)) {
-    // Prevent YouTube from tearing down the watch page before Safari locks into PiP
     if (typeof e.preventDefault === 'function') e.preventDefault();
     if (typeof e.stopPropagation === 'function') e.stopPropagation();
     if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
@@ -160,7 +168,7 @@ function handleLogoTap(e) {
   }
 }
 
-function initSwipeDownToPip() {
+export function initSwipeDownToPip() {
   if (st.swipeBound) return;
   st.swipeBound = true;
   let tracking = false, dragging = false, sx = 0, sy = 0, sAt = 0, ldx = 0, ldy = 0, moveOn = false;
@@ -186,7 +194,6 @@ function initSwipeDownToPip() {
   document.addEventListener('touchstart', (e) => {
     stop(); ldx = 0; ldy = 0;
     if (!/^\/(?:watch(?:\/|$)|live\/[^/?#]+)/.test(window.location.pathname || '') || !e.touches || e.touches.length !== 1 || document.fullscreenElement || document.webkitFullscreenElement) return;
-    // Only track when page is at the top so scrolling up from comments never triggers PiP
     if ((window.scrollY || 0) > getTopScrollFloor() + 20) return;
     const v = getActiveVideo(true), tg = e.target;
     if (!v || v.paused || v.ended || v.webkitPresentationMode === 'fullscreen' || !tg || typeof tg.closest !== 'function') return;
@@ -198,7 +205,7 @@ function initSwipeDownToPip() {
   document.addEventListener('touchcancel', stop, { passive: true, capture: true });
 }
 
-function restoreOriginalLogo() {
+export function restoreOriginalLogo() {
   safe(() => {
     document.querySelectorAll('.ytp-safari-premium-svg').forEach((n) => n.remove());
     document.querySelectorAll('.ytp-safari-orig-logo-hidden').forEach((n) => n.classList.remove('ytp-safari-orig-logo-hidden'));
@@ -206,7 +213,7 @@ function restoreOriginalLogo() {
   });
 }
 
-function applyPremiumLogo(forceRefresh) {
+export function applyPremiumLogo(forceRefresh) {
   if (!st.globalLogoBound) { st.globalLogoBound = true; document.addEventListener('click', handleLogoTap, true); }
   if (!cfg.logoEnabled) { restoreOriginalLogo(); return; }
   const hdrs = document.querySelectorAll('ytm-mobile-topbar-renderer, header.mobile-topbar-header');
@@ -333,7 +340,7 @@ function openControlSheet() {
   refreshSleepUi();
 }
 
-function ensureInlineControls() {
+export function ensureInlineControls() {
   const legacy = document.getElementById('ytp-safari-mini-bar');
   if (legacy) legacy.remove();
   const path = window.location.pathname || '', isWatch = /^\/(?:watch(?:\/|$)|live\/[^/?#]+)/.test(path), isShorts = /^\/shorts(?:\/|$)/.test(path);

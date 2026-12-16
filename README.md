@@ -6,13 +6,13 @@ Userscript chuyên biệt và tối ưu riêng cho **Safari trên iPhone** (nhá
 
 ---
 
-## Tính năng nổi bật (`v2.3.9`)
+## Tính năng nổi bật (`v2.4.0`)
 
 1. **Chặn quảng cáo đa tầng luôn bật (Always-On Multi-Layer Adblock — Ưu tiên #1)**
-   - **Tầng mạng (`fetch`, `XMLHttpRequest`, `navigator.sendBeacon`)**: Ngắt mạch tức thì các endpoint quảng cáo & đo lường (`/youtubei/v1/player/ad_break`, `/get_midroll_info`, `/pagead/`, `/api/stats/ads`, `/ptracking`, `/pcs/activeview`, `doubleclick.net`, `googlesyndication.com`, `googleadservices.com`, `adservice.google.com`, `s0.2mdn.net`, `googletagmanager.com`, `google-analytics.com`, `googlevideo.com/initplayback?*oad=`, `/api/stats/qoe?*adformat=`, `/get_video_info?*ad`, `google.com/pagead|ads/`).
-   - **Tầng dữ liệu JSON (`ytInitial*`, bẫy sâu `window.ytplayer`, `JSON.parse`, `fetch`/`XHR`)**: Cắt toàn bộ `adPlacements`, `playerAds`, `adSlots`, quảng cáo Feed mobile mới (`adSlotRenderer`, `adLayoutRenderer`, `inFeedAdLayoutRenderer`, `compactPromotedItemRenderer`, `carouselAdRenderer`, `feedAdMetadataViewModel`), quảng cáo Shorts (`entries`), hộp thoại chống chặn quảng cáo (`bkaEnforcementMessageViewModel`, `enforcementMessageViewModel`) và dọn sạch các khung `itemSectionRenderer` rỗng sau khi lọc.
+   - **Tầng mạng (`fetch`, `XMLHttpRequest`, `navigator.sendBeacon`)**: Ngắt mạch tức thì các endpoint quảng cáo & đo lường (`/youtubei/v1/player/ad_break`, `/get_midroll_info`, `/pagead/`, `/api/stats/ads`, `/ptracking`, `/pcs/activeview`, cùng toàn bộ tên miền quảng cáo `doubleclick.net`, `googlesyndication.com`, `googleadservices.com`, `adservice.google.com`, `s0.2mdn.net`, `googletagmanager.com`, `google-analytics.com`, `googlevideo.com/initplayback?...oad=` trả chuẩn HTTP `204` đồng bộ trên cả `fetch` & `XHR`, `/api/stats/qoe?...adformat=`, `/get_video_info?...ad_...=`, `google.com/pagead|ads/`).
+   - **Tầng dữ liệu JSON (`ytInitial*`, bẫy sâu `window.ytplayer.config.args`, `JSON.parse`, `fetch`/`XHR`)**: Cắt toàn bộ `adPlacements`, `playerAds`, `adSlots`, quảng cáo Feed mobile mới (`adSlotRenderer`, `adLayoutRenderer`, `inFeedAdLayoutRenderer`, `compactPromotedItemRenderer`, `carouselAdRenderer`, `feedAdMetadataViewModel`), quảng cáo Shorts (`entries`), hộp thoại chống chặn quảng cáo (`bkaEnforcementMessageViewModel`, `enforcementMessageViewModel`) và dọn sạch các khung `itemSectionRenderer` rỗng sau khi lọc.
    - **Tầng CSS Mobile**: Ẩn tức thì toàn bộ thành phần quảng cáo `ytm-*` và lời mời mở ứng dụng YouTube.
-   - **Tầng dự phòng 0ms**: Theo dõi riêng `class` của `#movie_player` / `#shorts-player` và chạy tức thì ở `loadedmetadata` / `playing` để tắt tiếng (xuyên qua khóa stream PiP), tua nhanh `8x` cho quảng cáo SSAI, tua hết quảng cáo và bấm **Bỏ qua**, sau đó khôi phục âm lượng và tốc độ phát gốc.
+   - **Tầng dự phòng 0ms & Tự bỏ qua Shorts tài trợ (SSR Sponsored Shorts)**: Theo dõi riêng `class` của `#movie_player` / `#shorts-player` (đối chiếu đúng route) và chạy tức thì ở `loadedmetadata` / `playing` để tắt tiếng (xuyên qua khóa stream PiP), tua nhanh `8x` cho quảng cáo SSAI, tua hết quảng cáo và bấm **Bỏ qua**; đồng thời tự động tắt tiếng và chuyển nhanh qua các Shorts tài trợ dựng sẵn trong DOM (`ytm-ad-slot-renderer`, `ad-badge-view-model`, `[is-ad]`).
 2. **Phát tắt màn hình & Cửa sổ nổi PiP mượt mà trên iPhone Safari**
    - Bật `navigator.audioSession.type = 'playback'`, giả lập trạng thái hiển thị trang an toàn (không gây layout thrashing), bảo vệ stream PiP (`src`, `srcObject`, `muted`, `load`, `URL.revokeObjectURL`) khi thu nhỏ về Trang chủ.
    - Bọc `navigator.mediaSession.setActionHandler` bảo vệ nút **Pause / Play** từ màn hình khóa và AirPods kể cả khi YouTube ghi đè hoặc xóa handler.
@@ -48,33 +48,37 @@ Xem hướng dẫn chi tiết từng bước tại [safari/INSTALL-IPHONE.md](sa
 
 ## Kiến trúc mã nguồn & Lệnh phát triển (Dành cho lập trình viên)
 
-Mã nguồn được tách thành **15 module độc lập** dưới `safari/src/` với nguồn phiên bản duy nhất tại `safari/version.json` và bộ đóng gói Node.js không phụ thuộc ngoài (`scripts/build-safari-userscript.js`):
+Mã nguồn được tách thành **18 ES Modules (`import`/`export`)** chuẩn dưới `safari/src/` với nguồn phiên bản duy nhất tại `safari/version.json` và bundler `esbuild` (`scripts/build-safari-userscript.js`) nén gọn còn **~94 KB** (giảm ~34% so với bản chưa nén, target `safari15`):
 
 ```text
 safari/
 ├── version.json                      # Nguồn phiên bản duy nhất (Single Source of Truth)
-├── youtube-premium-shield.user.js    # File build đầu ra (tự sinh & nén an toàn)
+├── youtube-premium-shield.user.js    # File build đầu ra (esbuild IIFE minified, ~94 KB)
 ├── INSTALL-IPHONE.md                 # Hướng dẫn cài đặt chi tiết cho iPhone
 └── src/
+    ├── package.json                  # { "type": "module" } cho Node & esbuild
+    ├── index.js                      # Điểm vào: kiểm tra iframe/YTM/đơn thể trước mọi side effect
+    ├── boot.js                       # Khởi động & DOM observer có cửa sổ 4.5s
     ├── core/
     │   ├── constants.js
     │   ├── helpers.js
     │   ├── state.js
     │   └── video.js
-    ├── modules/
-    │   ├── adblock.js
-    │   ├── banner-lock.js
-    │   ├── bg-play.js
-    │   ├── pip-guard.js
-    │   ├── search-overlay.js
-    │   ├── single-tab.js
-    │   ├── sleep-timer.js
-    │   ├── styles.js
-    │   ├── ui-controls.js
-    │   └── updater.js
-    └── boot.js
+    └── modules/
+        ├── adblock.js                # Chặn QC đa tầng + XHR/fetch 204 + SSR Sponsored Shorts
+        ├── banner-lock.js            # Khóa cuộn ẩn banner + hỗ trợ chạm thanh trạng thái iOS
+        ├── bg-play-core.js           # AudioSession, MediaSession, PiP, hookVideo
+        ├── pip-guard.js              # Bảo vệ stream PiP khi về Trang chủ
+        ├── resume-recovery.js        # Khôi phục phát sau khi khóa màn hình lâu
+        ├── safari-patches.js         # Giả lập hidden/visibility, EventTarget {once}, media patches
+        ├── search-overlay.js         # Giao diện Tìm kiếm kiểu YouTube App
+        ├── single-tab.js             # Điều phối 1 tab YouTube & hook SPA history
+        ├── sleep-timer.js            # Hẹn giờ ngủ wall-clock + timeupdate
+        ├── styles.js                 # CSS tối ưu iPhone (safe-area-inset)
+        ├── ui-controls.js            # Logo Premium, thanh 1x/PiP/Hẹn giờ, swipe-down PiP
+        └── updater.js                # Kiểm tra cập nhật siêu nhẹ từ GitHub
 scripts/
-├── build-safari-userscript.js        # Bundler + kiểm tra cú pháp từng module + compactor an toàn
+├── build-safari-userscript.js        # esbuild bundler + kiểm tra cú pháp từng module + phát hiện file thừa
 └── build-safari.js                   # Xuất bản phát hành ra release/safari/
 tests/
 └── safari-shield.test.mjs            # Bộ kiểm thử tự động mô phỏng iPhone Safari WebKit
@@ -83,18 +87,21 @@ tests/
 ### Các lệnh thường dùng
 
 ```bash
-# 1. Build safari/youtube-premium-shield.user.js (nén an toàn, kiểm tra cú pháp tất cả module & output)
-node scripts/build-safari-userscript.js
+# 0. Cài đặt devDependency (esbuild) lần đầu (trên Windows PowerShell dùng npm.cmd)
+npm install
 
-# 2. Build chế độ dễ đọc (giữ comment & thụt lề để debug)
-node scripts/build-safari-userscript.js --readable
+# 1. Build safari/youtube-premium-shield.user.js (minified ~94 KB, kiểm tra từng module & orphan)
+npm run build
+
+# 2. Build chế độ dễ đọc (không minify để debug)
+npm run build:readable
 
 # 3. Kiểm tra đồng bộ giữa safari/src/ và safari/youtube-premium-shield.user.js (CI check)
-node scripts/build-safari-userscript.js --check
+npm run check
 
 # 4. Chạy bộ kiểm thử tự động cho iPhone Safari
-node tests/safari-shield.test.mjs
+npm test
 
 # 5. Xuất bản file phát hành ra release/safari/youtube-premium-shield.user.js
-node scripts/build-safari.js
+npm run release
 ```

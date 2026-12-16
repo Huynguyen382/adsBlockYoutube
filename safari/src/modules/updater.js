@@ -1,5 +1,7 @@
-// --- 0c. Lightweight GitHub Auto-Updater (version.json + safe raw fallback, no rate-limited API) ---
-function showUpdatePopup(ver, url) {
+import { SCRIPT_VERSION, UPDATE_META_KEY, UPDATE_RAW_URL, UPDATE_TTL_MS, UPDATE_VERSION_JSON } from '../core/constants.js';
+import { compareVersions, el, extractRemoteVersion, isSafeUpdateUrl, origFetch, readJson, safe, safeAsync, writeJson } from '../core/helpers.js';
+
+export function showUpdatePopup(ver, url) {
   const old = document.getElementById('ytp-safari-update-popup');
   if (old) old.remove();
   const safeUrl = isSafeUpdateUrl(url) ? url : `${UPDATE_RAW_URL}?v=${encodeURIComponent(ver)}`;
@@ -29,7 +31,7 @@ function showUpdatePopup(ver, url) {
   (document.body || document.documentElement).appendChild(popup);
 }
 
-async function checkForGitHubUpdate(forceManual) {
+export async function checkForGitHubUpdate(forceManual) {
   if (!origFetch) return { status: 'unsupported' };
   const meta = readJson(UPDATE_META_KEY, {}), now = Date.now();
   if (!forceManual && meta.lastCheckedAt && now - meta.lastCheckedAt < UPDATE_TTL_MS) {

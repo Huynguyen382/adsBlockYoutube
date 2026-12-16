@@ -1,4 +1,6 @@
-function injectStyle() {
+import { el } from '../core/helpers.js';
+
+export function injectStyle() {
   ['ytp-shield-safari-css-v18', 'ytp-shield-safari-css-v19', 'ytp-shield-safari-css-v20', 'ytp-shield-safari-css-v21'].forEach((id) => { const n = document.getElementById(id); if (n) n.remove(); });
   if (document.getElementById('ytp-shield-safari-css')) return;
   (document.head || document.documentElement).appendChild(el('style', {

@@ -2,11 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-
-const require = createRequire(import.meta.url);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT_PATH = path.resolve(__dirname, '../safari/youtube-premium-shield.user.js');
@@ -979,38 +976,49 @@ test('1b. Clean boot on iPhone Safari UA sets version, audioSession, watch bar, 
 
   env.loadScript(scriptCode);
 
-  assert.equal(env.win.__ytpSafariShieldActiveVersion, '2.3.9', 'active version should be 2.3.9');
+  assert.equal(env.win.__ytpSafariShieldActiveVersion, '2.4.0', 'active version should be 2.4.0');
   assert.equal(env.navigator.audioSession.type, 'playback', 'audioSession should be playback');
   assert.ok(env.doc.getElementById('ytp-safari-watch-bar'), 'watch bar should be created on /watch');
   assert.ok(env.doc.head.querySelector('style'), 'CSS style tag should be injected');
 });
 
-test('1c. Early exit on music.youtube.com', () => {
+test('1c. Early exit on music.youtube.com leaves all globals/prototypes untouched (ESM zero-side-effect)', () => {
   const env = createMockEnv({ url: 'https://music.youtube.com/watch?v=abc123' });
   const origParse = env.ctx.JSON.parse;
+  const origFetch = env.win.fetch;
+  const origXhrOpen = env.MockXMLHttpRequest.prototype.open;
+  const origMsHandler = env.navigator.mediaSession.setActionHandler;
   env.loadScript(scriptCode);
 
   assert.equal(env.win.__ytpSafariShieldActiveVersion, undefined, 'should NOT boot on music.youtube.com');
   assert.equal(env.ctx.JSON.parse, origParse, 'should NOT patch JSON.parse on music.youtube.com');
+  assert.equal(env.win.fetch, origFetch, 'should NOT patch window.fetch on music.youtube.com');
+  assert.equal(env.MockXMLHttpRequest.prototype.open, origXhrOpen, 'should NOT patch XHR.open on music.youtube.com');
+  assert.equal(env.navigator.mediaSession.setActionHandler, origMsHandler, 'should NOT patch mediaSession on music.youtube.com');
 });
 
-test('1d. Early exit inside embedded iframe', () => {
+test('1d. Early exit inside embedded iframe leaves all globals/prototypes untouched (ESM zero-side-effect)', () => {
   const env = createMockEnv({ url: 'https://m.youtube.com/live_chat?v=abc', isIframe: true });
   const origParse = env.ctx.JSON.parse;
+  const origFetch = env.win.fetch;
+  const origXhrOpen = env.MockXMLHttpRequest.prototype.open;
+  const origMsHandler = env.navigator.mediaSession.setActionHandler;
   env.loadScript(scriptCode);
 
   assert.equal(env.win.__ytpSafariShieldActiveVersion, undefined, 'should NOT boot inside iframe');
   assert.equal(env.ctx.JSON.parse, origParse, 'should NOT patch JSON.parse inside iframe');
+  assert.equal(env.win.fetch, origFetch, 'should NOT patch window.fetch inside iframe');
+  assert.equal(env.MockXMLHttpRequest.prototype.open, origXhrOpen, 'should NOT patch XHR.open inside iframe');
+  assert.equal(env.navigator.mediaSession.setActionHandler, origMsHandler, 'should NOT patch mediaSession inside iframe');
 });
 
-test('1e. Single-source-of-truth version sync (safari/version.json === @version === SCRIPT_VERSION === 2.3.9)', () => {
+test('1e. Single-source-of-truth version sync (safari/version.json === @version === 2.4.0)', () => {
   const verJson = JSON.parse(fs.readFileSync(VERSION_JSON_PATH, 'utf8'));
-  assert.equal(verJson.version, '2.3.9', 'safari/version.json must be 2.3.9');
+  assert.equal(verJson.version, '2.4.0', 'safari/version.json must be 2.4.0');
   const headerMatch = scriptCode.match(/\/\/\s*@version\s+([0-9]+(?:\.[0-9]+)*)/);
   assert.ok(headerMatch, '@version header must exist');
   assert.equal(headerMatch[1], verJson.version, '@version header must match safari/version.json');
   assert.equal(scriptCode.includes('__SCRIPT_VERSION__'), false, 'no unreplaced __SCRIPT_VERSION__ placeholder');
-  assert.equal(scriptCode.includes(`SCRIPT_VERSION = '${verJson.version}'`), true, 'SCRIPT_VERSION must match safari/version.json');
 });
 
 // ----------------------------------------------------------------------------
@@ -2367,8 +2375,8 @@ test('35. Control sheet update button disables during check and re-enables in fi
     status: 200,
     url: 'version.json',
     headers: { get: () => 'application/json' },
-    async json() { return { version: '2.3.9' }; },
-    async text() { return '{"version":"2.3.9"}'; },
+    async json() { return { version: '2.4.0' }; },
+    async text() { return '{"version":"2.4.0"}'; },
     clone() { return this; },
   });
   await env.flushMicrotasks(15);
@@ -2480,42 +2488,88 @@ test('39. ratechange restores saved speed <=2x even >2.5s into playback, and Med
 });
 
 // ----------------------------------------------------------------------------
-// 40. compactJs() unit tests (multiline templates, ++/-- division, if(...) /regex/)
+// 40. esbuild bundle size & metadata verification
 // ----------------------------------------------------------------------------
-test('40. compactJs() preserves multiline template literals, ++/-- division, and if()/while() regex literals', () => {
-  const mod = require(BUILD_SCRIPT_PATH);
-  assert.equal(typeof mod.compactJs, 'function', 'build-safari-userscript.js should export compactJs');
+test('40. esbuild minified bundle is compact (<105 KB) with intact ==UserScript== header', () => {
+  const byteSize = Buffer.byteLength(scriptCode, 'utf8');
+  assert.ok(byteSize < 105_000, `esbuild minified bundle should be <105 KB (got ${byteSize} bytes)`);
+  assert.ok(scriptCode.startsWith('// ==UserScript=='), 'bundle must start with ==UserScript== metadata header');
+  assert.equal(scriptCode.includes('music.youtube.com/*'), false, 'metadata must NOT match music.youtube.com');
+});
 
-  const sample = [
-    '// leading comment',
-    'const tpl = `line1',
-    '  indented',
-    '',
-    '  // not a comment',
-    'line4`;',
-    'let a = 10, b = 2;',
-    'const div1 = a++ / b; // trailing comment',
-    'const div2 = a-- / b;',
-    'const div3 = (a + b) / 2;',
-    'function check(u) {',
-    '  if (u) /https:\\/\\//.test(u);',
-    '  while (false) /foo\\/bar/.test(u);',
-    '  return tpl;',
-    '}',
-  ].join('\n');
+// ----------------------------------------------------------------------------
+// 41. XHR HTTP 204 for googlevideo.com/initplayback?...oad=
+// ----------------------------------------------------------------------------
+test('41. Blocked XHR for googlevideo initplayback?oad= returns HTTP 204 with empty response & headers', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=xhr204' });
+  env.loadScript(scriptCode);
 
-  const compacted = mod.compactJs(sample);
-  // Must parse cleanly as valid JavaScript
-  assert.doesNotThrow(() => new vm.Script(compacted), 'compacted JS must be syntactically valid');
+  const xhr = new env.MockXMLHttpRequest();
+  let loadFired = 0;
+  xhr.onload = () => { loadFired++; };
+  xhr.open('GET', 'https://rr1---sn.googlevideo.com/initplayback?source=youtube&oad=1');
+  xhr.send();
+  env.advanceTime(10);
 
-  // Execute in VM to verify runtime semantics are 100% preserved!
-  const result = vm.runInNewContext(`${compacted}\n;({ tpl, div1, div2, div3, hasRegex: /https:\\/\\//.test('https://x') })`);
-  assert.equal(result.tpl, 'line1\n  indented\n\n  // not a comment\nline4', 'multiline template literal MUST be preserved verbatim');
-  assert.equal(result.div1, 5, 'a++ / b must evaluate as division (10 / 2 = 5)');
-  assert.equal(result.div2, 5.5, 'a-- / b must evaluate as division (11 / 2 = 5.5)');
-  assert.equal(result.div3, 6, '(a + b) / 2 must evaluate as division');
-  assert.ok(compacted.includes('/https:\\/\\//.test(u)'), 'if (u) /https:\\/\\//.test(u) regex literal must NOT be corrupted as comment');
-  assert.ok(compacted.includes('/foo\\/bar/.test(u)'), 'while (false) /foo\\/bar/.test(u) regex literal must NOT be corrupted');
+  assert.equal(xhr._networkSent, false, 'initplayback?oad= XHR must NOT hit network');
+  assert.equal(xhr.readyState, 4);
+  assert.equal(xhr.status, 204, 'initplayback?oad= XHR must return status 204');
+  assert.equal(xhr.responseText, '', 'initplayback?oad= XHR must return empty responseText');
+  assert.equal(xhr.getResponseHeader('Content-Type'), null, '204 XHR should return null for Content-Type');
+  assert.equal(xhr.getAllResponseHeaders(), '', '204 XHR should return empty getAllResponseHeaders');
+  assert.equal(loadFired, 1, '204 XHR should fire onload exactly once');
+});
+
+// ----------------------------------------------------------------------------
+// 42. SSR Sponsored Shorts auto-skip (and normal Shorts untouched)
+// ----------------------------------------------------------------------------
+test('42. SSR Sponsored Shorts auto-skip mutes and advances sponsored Short once without skipping normal Shorts', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/shorts/adshort1' });
+  const reel = env.doc.createElement('ytm-reel-video-renderer');
+  reel.setAttribute('is-active', '');
+  const adBadge = env.doc.createElement('ad-badge-view-model');
+  const video = env.doc.createElement('video');
+  video.duration = 20;
+  video.currentTime = 1;
+  video.muted = false;
+  reel.appendChild(adBadge);
+  reel.appendChild(video);
+
+  const navWrap = env.doc.createElement('div');
+  navWrap.id = 'navigation-button-down';
+  const nextBtn = env.doc.createElement('button');
+  let nextClicks = 0;
+  nextBtn.addEventListener('click', () => { nextClicks++; });
+  navWrap.appendChild(nextBtn);
+
+  env.doc.body.appendChild(reel);
+  env.doc.body.appendChild(navWrap);
+
+  env.loadScript(scriptCode);
+  video.play();
+  video.dispatchEvent(new env.MockEvent('timeupdate'));
+  video.dispatchEvent(new env.MockEvent('timeupdate'));
+
+  assert.equal(video.muted, true, 'sponsored Short video must be muted');
+  assert.equal(nextClicks, 1, 'next-reel button should be clicked once (cooldown prevents infinite loop)');
+
+  // Now test a normal non-sponsored Short -> must NOT mute or click next
+  adBadge.remove();
+  const reel2 = env.doc.createElement('ytm-reel-video-renderer');
+  reel2.setAttribute('is-active', '');
+  const normalVid = env.doc.createElement('video');
+  normalVid.duration = 30;
+  normalVid.currentTime = 2;
+  normalVid.muted = false;
+  reel2.appendChild(normalVid);
+  reel.remove();
+  env.doc.body.appendChild(reel2);
+
+  env.win.history.pushState({}, '', '/shorts/normal1');
+  normalVid.play();
+  normalVid.dispatchEvent(new env.MockEvent('timeupdate'));
+  assert.equal(normalVid.muted, false, 'normal Short must NOT be muted');
+  assert.equal(nextClicks, 1, 'normal Short must NOT trigger next-reel click');
 });
 
 // ============================================================================

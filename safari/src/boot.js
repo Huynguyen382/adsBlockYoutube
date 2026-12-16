@@ -1,4 +1,16 @@
-// --- 4. Unified Boot & Windowed Event-Driven Route Watcher ---
+import { cfg, safe } from './core/helpers.js';
+import { getWatchVideoId, hookedVideos, isWatchOrShortsPath, st } from './core/state.js';
+import { getActiveVideo } from './core/video.js';
+import { bindAdPlayerObserver, skipSponsoredShort } from './modules/adblock.js';
+import { enforceTopScrollFloor, hideOpenAppPrompts, initBannerScrollLock, removeSmartAppMeta, triggerSafariToolbarCollapse, unlockTopbar } from './modules/banner-lock.js';
+import { hookVideo, setupMediaSession } from './modules/bg-play-core.js';
+import { guardMoviePlayerForPip, releasePipProtection, syncPipHomeOverlayClass } from './modules/pip-guard.js';
+import { closeAppSearchOverlay, initAppSearchOverlay } from './modules/search-overlay.js';
+import { claimActiveYouTubeTab } from './modules/single-tab.js';
+import { injectStyle } from './modules/styles.js';
+import { applyPremiumLogo, ensureInlineControls, initSwipeDownToPip } from './modules/ui-controls.js';
+import { checkForGitHubUpdate } from './modules/updater.js';
+
 function boot() {
   if (!st.getRealHidden() && isWatchOrShortsPath()) claimActiveYouTubeTab('boot');
   removeSmartAppMeta(); hideOpenAppPrompts(); injectStyle();
@@ -6,10 +18,11 @@ function boot() {
   hookVideo(getActiveVideo(true));
   guardMoviePlayerForPip();
   bindAdPlayerObserver();
+  skipSponsoredShort();
   setupMediaSession();
   applyPremiumLogo(); ensureInlineControls(); initSwipeDownToPip(); initAppSearchOverlay();
 
-  [200, 900].forEach((ms) => setTimeout(() => { enforceTopScrollFloor(false); bindAdPlayerObserver(); applyPremiumLogo(false); ensureInlineControls(); }, ms));
+  [200, 900].forEach((ms) => setTimeout(() => { enforceTopScrollFloor(false); bindAdPlayerObserver(); skipSponsoredShort(); applyPremiumLogo(false); ensureInlineControls(); }, ms));
   setTimeout(() => checkForGitHubUpdate(false), 3000);
 
   let domObs = null, domObsStopId = null, domDebounceId = null, selfMutating = false;
@@ -33,6 +46,7 @@ function boot() {
             if (v && !hookedVideos.has(v)) hookVideo(v);
             guardMoviePlayerForPip();
             bindAdPlayerObserver();
+            skipSponsoredShort();
             applyPremiumLogo(false);
             ensureInlineControls();
           } finally {
@@ -83,6 +97,7 @@ function boot() {
       syncPipHomeOverlayClass();
     }
     bindAdPlayerObserver();
+    skipSponsoredShort();
     armDomObserver(4500);
     setupMediaSession();
     if (isWatchOrShortsPath()) claimActiveYouTubeTab('route');
@@ -94,5 +109,7 @@ function boot() {
   safe(() => window.addEventListener('yt-navigate-finish', handleRouteChange));
 }
 
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
-else boot();
+export function initBoot() {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
+  else boot();
+}

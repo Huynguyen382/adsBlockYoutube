@@ -1,5 +1,14 @@
-// --- 0a. Sleep Timer (Wall-Clock + timeupdate safe for iPhone Lock Screen / PiP) ---
-const saveSleepEnd = (ts) => safe(() => { if (!window.sessionStorage) return; if (ts > 0) window.sessionStorage.setItem(SLEEP_STORAGE_KEY, String(ts)); else window.sessionStorage.removeItem(SLEEP_STORAGE_KEY); });
+import { SLEEP_STORAGE_KEY } from '../core/constants.js';
+import { safe } from '../core/helpers.js';
+import { st } from '../core/state.js';
+import { forcePauseVideo, getActiveVideo, showToast } from '../core/video.js';
+
+const saveSleepEnd = (ts) => safe(() => {
+  if (!window.sessionStorage) return;
+  if (ts > 0) window.sessionStorage.setItem(SLEEP_STORAGE_KEY, String(ts));
+  else window.sessionStorage.removeItem(SLEEP_STORAGE_KEY);
+});
+
 const loadSleepEnd = () => safe(() => {
   const raw = window.sessionStorage && window.sessionStorage.getItem(SLEEP_STORAGE_KEY);
   const ts = Number(raw);
@@ -15,7 +24,7 @@ function formatCountdown(ms) {
   return h > 0 ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
 }
 
-function refreshSleepUi() {
+export function refreshSleepUi() {
   if (st.getRealHidden()) return;
   const rem = st.sleepEndAt > 0 ? Math.max(0, st.sleepEndAt - Date.now()) : 0;
   const on = rem > 0, txt = on ? formatCountdown(rem) : '';
@@ -32,9 +41,9 @@ function clearSleepTimers() {
   if (st.sleepIntervalId) { clearInterval(st.sleepIntervalId); st.sleepIntervalId = null; }
 }
 
-function cancelSleepTimer() { st.sleepEndAt = 0; saveSleepEnd(0); clearSleepTimers(); refreshSleepUi(); }
+export function cancelSleepTimer() { st.sleepEndAt = 0; saveSleepEnd(0); clearSleepTimers(); refreshSleepUi(); }
 
-function triggerSleepStop(v) {
+export function triggerSleepStop(v) {
   if (st.sleepEndAt <= 0) return;
   st.sleepEndAt = 0; saveSleepEnd(0); clearSleepTimers(); st.shouldBePlaying = false;
   if (typeof st.markIntentionalStop === 'function') st.markIntentionalStop();
@@ -48,14 +57,14 @@ function triggerSleepStop(v) {
   showToast('🌙 Đã tự động dừng video theo hẹn giờ ngủ', 6000);
 }
 
-function checkSleepTick(v) {
+export function checkSleepTick(v) {
   if (st.sleepEndAt <= 0) return false;
   if (Date.now() >= st.sleepEndAt) { triggerSleepStop(v || getActiveVideo(true)); return true; }
   refreshSleepUi();
   return false;
 }
 
-function setSleepMinutes(mins) {
+export function setSleepMinutes(mins) {
   const m = Number(mins);
   if (!Number.isFinite(m) || m <= 0 || m > 720) return false;
   st.sleepEndAt = Date.now() + Math.round(m * 60 * 1000);
@@ -69,9 +78,11 @@ function setSleepMinutes(mins) {
   return true;
 }
 
-st.sleepEndAt = loadSleepEnd();
-if (st.sleepEndAt > 0) {
-  const rem = Math.max(0, st.sleepEndAt - Date.now());
-  st.sleepTimeoutId = setTimeout(() => checkSleepTick(getActiveVideo(true)), rem + 50);
-  st.sleepIntervalId = setInterval(() => checkSleepTick(getActiveVideo(true)), 1000);
+export function initSleepTimer() {
+  st.sleepEndAt = loadSleepEnd();
+  if (st.sleepEndAt > 0) {
+    const rem = Math.max(0, st.sleepEndAt - Date.now());
+    st.sleepTimeoutId = setTimeout(() => checkSleepTick(getActiveVideo(true)), rem + 50);
+    st.sleepIntervalId = setInterval(() => checkSleepTick(getActiveVideo(true)), 1000);
+  }
 }
