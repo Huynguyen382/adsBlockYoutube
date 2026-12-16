@@ -87,6 +87,7 @@ let onSafariDocPlay = null;
 function handlePipEnter(v, e) {
   if (!v || v.tagName !== 'VIDEO') return;
   st.activeVideoRef = v;
+  if (!v.paused && !v.ended) st.shouldBePlaying = true;
   st.pipReleasedAt = 0;
   st.lastPipTransitionTime = Date.now();
   st.protectedPipVideo = v;
@@ -95,12 +96,24 @@ function handlePipEnter(v, e) {
     st.protectedWatchIsShorts = /^\/shorts/.test(window.location.pathname || '');
   }
   if (v.classList) v.classList.add('ytp-safari-pip-video');
+  ensureAudioSession();
+  setupMediaSession();
+  if (!v.paused && !v.ended) safe(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'; });
   syncPipHomeOverlayClass();
   if (cfg.bgPlayEnabled && e && e.stopImmediatePropagation) e.stopImmediatePropagation();
 }
 
 function handlePipLeave(v, prev) {
   if (!v || v.tagName !== 'VIDEO') return;
+  if (st.getRealHidden()) {
+    if (cfg.bgPlayEnabled && !v.ended && st.shouldBePlaying && !isUserPause(Date.now())) {
+      lastBgAt = Date.now();
+      ensureAudioSession();
+      safe(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'; });
+      safeResumeVideo(v, [60, 220, 550, 1100, 1800]);
+    }
+    return;
+  }
   const wasPipNonWatch = (prev === 'picture-in-picture' || v === st.protectedPipVideo) && !isWatchOrShortsPath() &&
     Boolean(st.protectedWatchVideoId) && (Date.now() - st.lastHomePipNavTime > (prev === 'picture-in-picture' ? 250 : 800));
   if (wasPipNonWatch) {
@@ -195,7 +208,7 @@ if (isSafari) {
     });
     patchProp(mediaProto, 'muted', {
       set(val, origSet) {
-        if (this && this.tagName === 'VIDEO' && val === true && !st.allowAdMute && isPipStreamLocked(this)) return;
+        if (this && this.tagName === 'VIDEO' && val === true && !st.allowAdMute && (isPipStreamLocked(this) || (isPipProtectedNow(this) && getRealHidden()))) return;
         return origSet.call(this, val);
       }
     });
@@ -363,8 +376,8 @@ if (isSafari) {
   const shouldBlockJsPause = (v, now) => Boolean(cfg.bgPlayEnabled && v && !v.ended && st.shouldBePlaying && !isUserPause(now) &&
     (v === getActiveVideo(true) || v === st.protectedPipVideo) &&
     (now - lastBgAt < 4500 || now - lastFsExitAt < 1200 || now - st.lastPipTransitionTime < 1200 || now - st.lastPipExitRestoreTime < 1200 || isPipStreamLocked(v)));
-  shouldResumeNativePause = (v, now) => Boolean(cfg.bgPlayEnabled && v && !v.ended && st.shouldBePlaying && !isUserPause(now) && !isInPipMode(v) &&
-    v === getActiveVideo(true) &&
+  shouldResumeNativePause = (v, now) => Boolean(cfg.bgPlayEnabled && v && !v.ended && st.shouldBePlaying && !isUserPause(now) && (!isInPipMode(v) || getRealHidden()) &&
+    (v === getActiveVideo(true) || v === st.protectedPipVideo) &&
     (now - lastBgAt < 4500 || now - lastFsExitAt < 1200 || now - st.lastPipExitRestoreTime < 1200));
 
   if (mediaProto) {
@@ -407,7 +420,16 @@ if (isSafari) {
     safe(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'; });
     safe(() => {
       const p = v.play();
-      if (p && p.catch) p.catch(() => safe(() => { const mp = getMoviePlayer(); if (mp && mp.playVideo) mp.playVideo(); }));
+      if (p && p.catch) p.catch(() => safe(() => {
+        if (getRealHidden() && isInPipMode(v) && st.shouldBePlaying && !isUserPause(Date.now())) {
+          exitVideoPip(v);
+          const p2 = v.play();
+          if (p2 && p2.catch) p2.catch(() => safe(() => { const mp = getMoviePlayer(); if (mp && mp.playVideo) mp.playVideo(); }));
+          return;
+        }
+        const mp = getMoviePlayer();
+        if (mp && mp.playVideo) mp.playVideo();
+      }));
     });
   };
 
@@ -504,7 +526,10 @@ if (isSafari) {
       if (now - lastWakeHandledAt < 80) return;
       lastWakeHandledAt = now;
       clearBgWatchdog();
-      if (st.protectedPipVideo && !isInPipMode(st.protectedPipVideo) && now - st.lastHomePipNavTime > 5000) releasePipProtection(false);
+      if (st.protectedPipVideo && !isInPipMode(st.protectedPipVideo) && now - st.lastHomePipNavTime > 5000 &&
+        (st.protectedPipVideo.paused || st.protectedPipVideo.ended || isWatchOrShortsPath())) {
+        releasePipProtection(false);
+      }
       if (v && v.paused && !isInPipMode(v) && now - st.lastVideoPauseAt > BG_GRACE_MS) { st.shouldBePlaying = false; resumeAttempts = 0; intentionalMsPause = false; }
       const h = document.getElementById('ytp-safari-swipe-hint');
       if (h) { h.style.display = 'none'; h.style.opacity = '0'; }
@@ -515,17 +540,28 @@ if (isSafari) {
       return;
     }
     if (!cfg.bgPlayEnabled || !isBgPlayActiveNow()) return;
-    if (v && isInPipMode(v)) { if (e && e.stopImmediatePropagation) e.stopImmediatePropagation(); return; }
     if (e.type === 'pagehide' || e.type === 'freeze' || e.type === 'blur' || hiddenNow) {
       const now = Date.now();
       if (now - lastBgAt > 300) resumeAttempts = 0;
       lastBgAt = now; ensureAudioSession();
       safe(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'; });
       if (v && st.shouldBePlaying && !v.ended) {
+        const pipHideTime = Number(v.currentTime) || 0;
         if (v.paused) tryPlaySync(v);
         clearBgWatchdog();
-        bgWatchdogIds = [120, 400, 900, 1600].map((ms) => setTimeout(() => {
-          if (cfg.bgPlayEnabled && st.shouldBePlaying && v && !v.ended && !isInPipMode(v) && !isUserPause(Date.now()) && v.paused) tryPlaySync(v);
+        bgWatchdogIds = [100, 350, 750, 1400, 2400].map((ms) => setTimeout(() => {
+          if (!cfg.bgPlayEnabled || !st.shouldBePlaying || !v || v.ended || isUserPause(Date.now())) return;
+          if (v.paused) {
+            if (!isInPipMode(v) || getRealHidden()) {
+              if (ms >= 350 && getRealHidden() && isInPipMode(v)) exitVideoPip(v);
+              tryPlaySync(v);
+            }
+          } else if (ms >= 750 && getRealHidden() && isInPipMode(v) && (Number(v.currentTime) || 0) <= pipHideTime + 0.05) {
+            exitVideoPip(v);
+            ensureAudioSession();
+            safe(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'; });
+            safe(() => { const p = v.play(); if (p && p.catch) p.catch(() => {}); });
+          }
         }, ms));
       }
     }

@@ -68,12 +68,14 @@ function triggerIosPip(forceEnter) {
     v.removeAttribute('disablepictureinpicture');
     const markEnter = () => {
       st.activeVideoRef = v;
+      if (!v.paused && !v.ended) st.shouldBePlaying = true;
       st.pipReleasedAt = 0; st.lastPipTransitionTime = Date.now(); st.protectedPipVideo = v;
       if (!st.protectedWatchVideoId) {
         st.protectedWatchVideoId = getWatchVideoId();
         st.protectedWatchIsShorts = /^\/shorts/.test(window.location.pathname || '');
       }
       if (v.classList) v.classList.add('ytp-safari-pip-video');
+      ensureAudioSession();
     };
     if (typeof v.webkitSetPresentationMode === 'function') {
       const already = v.webkitPresentationMode === 'picture-in-picture';
