@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (iPhone Safari)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.3.11
+// @version      2.3.12
 // @description  Tối ưu riêng cho Safari iPhone: Chặn quảng cáo YouTube đa tầng luôn bật (mạng + JSON + CSS + 0ms fallback), thanh 1x–8x, PiP & Hẹn giờ ngủ dưới video, vuốt xuống hoặc bấm logo Premium để PiP về Trang chủ, phát tắt màn hình, tìm kiếm kiểu app và báo cập nhật từ GitHub.
 // @author       Huynguyen382
 // @match        https://youtube.com/*
@@ -24,11 +24,11 @@
     if (window.top && window.self && window.self !== window.top) return;
     if (window.location && window.location.hostname === 'music.youtube.com') return;
     if (window.__ytpSafariShieldActiveVersion) return;
-    window.__ytpSafariShieldActiveVersion = '2.3.11';
+    window.__ytpSafariShieldActiveVersion = '2.3.12';
   } catch (e) {
     return;
   }
-const SCRIPT_VERSION = '2.3.11';
+const SCRIPT_VERSION = '2.3.12';
 const STORAGE_KEY = '__ytp_safari_shield_v1';
 const SEARCH_HIST_KEY = '__ytp_safari_search_hist_v1';
 const SLEEP_STORAGE_KEY = '__ytp_safari_sleep_end_v1';
@@ -2113,6 +2113,11 @@ const op = clampOpacity(cfg.collapsedOpacity);
 bar.classList.toggle('is-collapsed', collapsed);
 safe(() => bar.style.setProperty('--ytp-collapsed-opacity', String(op)));
 bar.style.opacity = collapsed ? String(op) : '1';
+const items = bar.querySelector('#ytp-safari-menu-items');
+if (items) {
+items.hidden = collapsed;
+safe(() => items.style.setProperty('display', collapsed ? 'none' : 'flex', 'important'));
+}
 const toggle = bar.querySelector('#ytp-safari-menu-toggle');
 if (toggle) {
 const sleepOn = st.sleepEndAt > Date.now();
@@ -2127,11 +2132,25 @@ if (legacy) legacy.remove();
 const path = window.location.pathname || '', isWatch = /^\/(?:watch(?:\/|$)|live\/[^/?#]+)/.test(path), isShorts = /^\/shorts(?:\/|$)/.test(path);
 let bar = document.getElementById('ytp-safari-watch-bar');
 if (!isWatch && !isShorts) { if (bar) bar.remove(); return; }
+if (!document.getElementById('ytp-shield-safari-css') && typeof injectStyle === 'function') injectStyle();
+if (bar && (!bar.querySelector('#ytp-safari-menu-toggle') || !bar.querySelector('#ytp-safari-menu-items'))) {
+bar.remove();
+bar = null;
+}
 if (!bar) {
 bar = el('div', { id: 'ytp-safari-watch-bar', on: { click: (e) => e.stopPropagation() } }, [
 el('button', {
 id: 'ytp-safari-menu-toggle', type: 'button',
-on: { click: (e) => { e.preventDefault(); e.stopPropagation(); cfg.menuCollapsed = !cfg.menuCollapsed; saveCfg(); syncWatchBarState(); } }
+on: {
+click: (e) => {
+e.preventDefault();
+e.stopPropagation();
+if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+cfg.menuCollapsed = !(cfg.menuCollapsed !== false);
+saveCfg();
+syncWatchBarState();
+}
+}
 }),
 el('div', { id: 'ytp-safari-menu-items', className: 'ytp-safari-menu-items' }, [
 el('button', { id: 'ytp-safari-speed-btn', type: 'button', textContent: `⚡ ${formatSpeed(cfg.speed)}`, on: { click: (e) => { e.preventDefault(); e.stopPropagation(); openControlSheet(); } } }),
@@ -2392,9 +2411,12 @@ openAppSearchOverlay(readCurrentSearchQuery());
 }
 function injectStyle() {
 ['ytp-shield-safari-css-v18', 'ytp-shield-safari-css-v19', 'ytp-shield-safari-css-v20', 'ytp-shield-safari-css-v21'].forEach((id) => { const n = document.getElementById(id); if (n) n.remove(); });
-if (document.getElementById('ytp-shield-safari-css')) return;
+const existing = document.getElementById('ytp-shield-safari-css');
+if (existing && existing.dataset && existing.dataset.ver === SCRIPT_VERSION) return;
+if (existing) existing.remove();
 (document.head || document.documentElement).appendChild(el('style', {
 id: 'ytp-shield-safari-css',
+dataset: { ver: SCRIPT_VERSION },
 textContent: [
 'ytm-ad-slot-renderer,ytm-in-feed-ad-layout-renderer,ytm-statement-banner-renderer,ytm-brand-video-shelf-renderer,ytm-brand-video-singleton-renderer,ytm-enforcement-message-view-model,ytm-promoted-sparkles-web-renderer,ytm-promoted-video-renderer,ytm-companion-ad-renderer,ytm-mealbar-promo-renderer,ytm-open-app-banner-renderer,ytm-app-banner,ytm-upsell-dialog-renderer,yt-mealbar-promo-renderer,.mobile-topbar-header-open-app-button,.open-app-button,a[href^="vnd.youtube"],a[href^="intent://"],a[href*="applinks"],#player-ads,#masthead-ad,.ad-showing .ytp-ad-overlay-container{display:none!important}',
 'html.ytp-safari-banner-lock,html.ytp-safari-banner-lock body{overscroll-behavior-y:none!important}',
@@ -2407,12 +2429,13 @@ textContent: [
 '#ytp-safari-return-watch-btn{position:fixed;left:12px;bottom:calc(64px + env(safe-area-inset-bottom,0px));z-index:2147483641;background:#0A84FF!important;color:#fff!important;border:none!important;border-radius:20px;padding:9px 15px;font:800 13px -apple-system,sans-serif;box-shadow:0 4px 16px rgba(10,132,255,.45)}',
 '.ytp-safari-orig-logo-hidden{display:none!important}',
 '.ytp-safari-logo-host{display:inline-flex!important;align-items:center!important;min-width:97px!important;min-height:36px!important;width:auto!important;max-width:none!important;overflow:visible!important;pointer-events:auto!important;cursor:pointer!important;touch-action:manipulation!important}',
-'#ytp-safari-watch-bar.ytp-safari-bar-inline{display:flex!important;align-items:center;gap:6px;padding:6px 12px 4px;width:fit-content;max-width:100%;box-sizing:border-box;position:relative;z-index:20;transition:opacity .2s ease}',
-'#ytp-safari-watch-bar.ytp-safari-bar-floating{position:fixed;top:calc(54px + env(safe-area-inset-top,0px));left:10px;z-index:2147483640;display:flex!important;align-items:center;gap:6px;padding:4px 6px;border-radius:22px;background:rgba(20,20,22,.72);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);transition:opacity .2s ease}',
+'#ytp-safari-watch-bar.ytp-safari-bar-inline{display:flex!important;align-items:center;gap:6px;padding:6px 12px 4px;width:fit-content;max-width:100%;box-sizing:border-box;position:relative;z-index:20;pointer-events:auto!important;touch-action:manipulation!important;transition:opacity .2s ease}',
+'#ytp-safari-watch-bar.ytp-safari-bar-floating{position:fixed;top:calc(54px + env(safe-area-inset-top,0px));left:10px;z-index:2147483640;display:flex!important;align-items:center;gap:6px;padding:4px 6px;border-radius:22px;background:rgba(20,20,22,.72);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);pointer-events:auto!important;touch-action:manipulation!important;transition:opacity .2s ease}',
 '#ytp-safari-watch-bar.is-collapsed{opacity:var(--ytp-collapsed-opacity,.45)}',
-'#ytp-safari-watch-bar.is-collapsed:hover,#ytp-safari-watch-bar.is-collapsed:active{opacity:1!important}',
+'#ytp-safari-watch-bar.is-collapsed:active{opacity:1!important}',
+'@media (hover:hover){#ytp-safari-watch-bar.is-collapsed:hover{opacity:1!important}}',
 '#ytp-safari-watch-bar.is-collapsed.ytp-safari-bar-floating{padding:2px!important;background:transparent!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}',
-'#ytp-safari-menu-toggle{background:rgba(28,28,30,.9)!important;color:#fff!important;border:1px solid rgba(255,255,255,.22)!important;border-radius:20px;padding:6px 11px;font:800 12px -apple-system,sans-serif;letter-spacing:.2px;white-space:nowrap;flex-shrink:0;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.35)}',
+'#ytp-safari-menu-toggle{display:inline-flex!important;align-items:center;justify-content:center;min-width:34px;min-height:32px;background:rgba(28,28,30,.9)!important;color:#fff!important;border:1px solid rgba(255,255,255,.22)!important;border-radius:20px;padding:6px 11px;font:800 12px -apple-system,sans-serif;letter-spacing:.2px;white-space:nowrap;flex-shrink:0;cursor:pointer;pointer-events:auto!important;touch-action:manipulation!important;-webkit-tap-highlight-color:transparent;box-shadow:0 2px 8px rgba(0,0,0,.35)}',
 '#ytp-safari-watch-bar:not(.is-collapsed) #ytp-safari-menu-toggle{padding:6px 9px!important;background:rgba(44,44,46,.88)!important}',
 '.ytp-safari-menu-items{display:flex!important;align-items:center;gap:6px}',
 '#ytp-safari-watch-bar.is-collapsed .ytp-safari-menu-items{display:none!important}',

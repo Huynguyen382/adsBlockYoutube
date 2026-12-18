@@ -6,7 +6,7 @@ Userscript chuyên biệt và tối ưu riêng cho **Safari trên iPhone** (nhá
 
 ---
 
-## Tính năng nổi bật (`v2.3.11`)
+## Tính năng nổi bật (`v2.3.12`)
 
 1. **Chặn quảng cáo đa tầng luôn bật (Always-On Multi-Layer Adblock — Ưu tiên #1)**
    - **Tầng mạng (`fetch`, `XMLHttpRequest`, `navigator.sendBeacon`)**: Ngắt mạch tức thì các endpoint quảng cáo & đo lường (`/youtubei/v1/player/ad_break`, `/get_midroll_info`, `/pagead/`, `/api/stats/ads`, `/ptracking`, `/pcs/activeview`, `doubleclick.net`, `googlesyndication.com`, `googleadservices.com`, `adservice.google.com`, `s0.2mdn.net`, `googletagmanager.com`, `google-analytics.com`, `googlevideo.com/initplayback?*oad=`, `/api/stats/qoe?*adformat=`, `/get_video_info?*ad`, `google.com/pagead|ads/`).

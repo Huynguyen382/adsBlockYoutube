@@ -381,6 +381,11 @@ function syncWatchBarState() {
   bar.classList.toggle('is-collapsed', collapsed);
   safe(() => bar.style.setProperty('--ytp-collapsed-opacity', String(op)));
   bar.style.opacity = collapsed ? String(op) : '1';
+  const items = bar.querySelector('#ytp-safari-menu-items');
+  if (items) {
+    items.hidden = collapsed;
+    safe(() => items.style.setProperty('display', collapsed ? 'none' : 'flex', 'important'));
+  }
   const toggle = bar.querySelector('#ytp-safari-menu-toggle');
   if (toggle) {
     const sleepOn = st.sleepEndAt > Date.now();
@@ -396,11 +401,25 @@ function ensureInlineControls() {
   const path = window.location.pathname || '', isWatch = /^\/(?:watch(?:\/|$)|live\/[^/?#]+)/.test(path), isShorts = /^\/shorts(?:\/|$)/.test(path);
   let bar = document.getElementById('ytp-safari-watch-bar');
   if (!isWatch && !isShorts) { if (bar) bar.remove(); return; }
+  if (!document.getElementById('ytp-shield-safari-css') && typeof injectStyle === 'function') injectStyle();
+  if (bar && (!bar.querySelector('#ytp-safari-menu-toggle') || !bar.querySelector('#ytp-safari-menu-items'))) {
+    bar.remove();
+    bar = null;
+  }
   if (!bar) {
     bar = el('div', { id: 'ytp-safari-watch-bar', on: { click: (e) => e.stopPropagation() } }, [
       el('button', {
         id: 'ytp-safari-menu-toggle', type: 'button',
-        on: { click: (e) => { e.preventDefault(); e.stopPropagation(); cfg.menuCollapsed = !cfg.menuCollapsed; saveCfg(); syncWatchBarState(); } }
+        on: {
+          click: (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+            cfg.menuCollapsed = !(cfg.menuCollapsed !== false);
+            saveCfg();
+            syncWatchBarState();
+          }
+        }
       }),
       el('div', { id: 'ytp-safari-menu-items', className: 'ytp-safari-menu-items' }, [
         el('button', { id: 'ytp-safari-speed-btn', type: 'button', textContent: `⚡ ${formatSpeed(cfg.speed)}`, on: { click: (e) => { e.preventDefault(); e.stopPropagation(); openControlSheet(); } } }),

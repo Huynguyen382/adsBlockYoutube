@@ -979,7 +979,7 @@ test('1b. Clean boot on iPhone Safari UA sets version, audioSession, watch bar, 
 
   env.loadScript(scriptCode);
 
-  assert.equal(env.win.__ytpSafariShieldActiveVersion, '2.3.11', 'active version should be 2.3.11');
+  assert.equal(env.win.__ytpSafariShieldActiveVersion, '2.3.12', 'active version should be 2.3.12');
   assert.equal(env.navigator.audioSession.type, 'playback', 'audioSession should be playback');
   assert.ok(env.doc.getElementById('ytp-safari-watch-bar'), 'watch bar should be created on /watch');
   assert.ok(env.doc.head.querySelector('style'), 'CSS style tag should be injected');
@@ -1003,9 +1003,9 @@ test('1d. Early exit inside embedded iframe', () => {
   assert.equal(env.ctx.JSON.parse, origParse, 'should NOT patch JSON.parse inside iframe');
 });
 
-test('1e. Single-source-of-truth version sync (safari/version.json === @version === SCRIPT_VERSION === 2.3.11)', () => {
+test('1e. Single-source-of-truth version sync (safari/version.json === @version === SCRIPT_VERSION === 2.3.12)', () => {
   const verJson = JSON.parse(fs.readFileSync(VERSION_JSON_PATH, 'utf8'));
-  assert.equal(verJson.version, '2.3.11', 'safari/version.json must be 2.3.11');
+  assert.equal(verJson.version, '2.3.12', 'safari/version.json must be 2.3.12');
   const headerMatch = scriptCode.match(/\/\/\s*@version\s+([0-9]+(?:\.[0-9]+)*)/);
   assert.ok(headerMatch, '@version header must exist');
   assert.equal(headerMatch[1], verJson.version, '@version header must match safari/version.json');
@@ -2367,8 +2367,8 @@ test('35. Control sheet update button disables during check and re-enables in fi
     status: 200,
     url: 'version.json',
     headers: { get: () => 'application/json' },
-    async json() { return { version: '2.3.11' }; },
-    async text() { return '{"version":"2.3.11"}'; },
+    async json() { return { version: '2.3.12' }; },
+    async text() { return '{"version":"2.3.12"}'; },
     clone() { return this; },
   });
   await env.flushMicrotasks(15);
@@ -2926,16 +2926,24 @@ test('51. Watch bar collapses 3 buttons into toggle pill with default 0.45 opaci
   assert.ok(items.querySelector('#ytp-safari-pip-btn'), 'PiP button must be inside menu items');
   assert.ok(items.querySelector('#ytp-safari-sleep-btn'), 'sleep button must be inside menu items');
 
-  // Default state: collapsed with opacity 0.45
+  // Default state: collapsed with opacity 0.45 and inline display:none
   assert.equal(bar.classList.contains('is-collapsed'), true, 'menu must start collapsed by default');
   assert.equal(bar.style.opacity, '0.45', 'default collapsed opacity must be 0.45');
+  assert.equal(items.hidden, true, 'menu items must have hidden=true when collapsed');
+  assert.equal(items.style.getPropertyValue('display'), 'none', 'menu items must enforce inline display:none when collapsed');
   assert.equal(toggle.getAttribute('aria-expanded'), 'false', 'aria-expanded must be false when collapsed');
   assert.ok(toggle.textContent.includes('1x'), 'collapsed toggle should display current speed');
+
+  // CSS wraps :hover in @media (hover:hover) to avoid sticky iOS Safari hover keeping opacity at 1
+  const styleText = (env.doc.getElementById('ytp-shield-safari-css') || {}).textContent || '';
+  assert.ok(styleText.includes('@media (hover:hover){#ytp-safari-watch-bar.is-collapsed:hover'), ':hover must be gated behind @media (hover:hover)');
 
   // Expand
   toggle.click();
   assert.equal(bar.classList.contains('is-collapsed'), false, 'menu must expand on toggle click');
   assert.equal(bar.style.opacity, '1', 'expanded menu opacity must be 1');
+  assert.equal(items.hidden, false, 'menu items must have hidden=false when expanded');
+  assert.equal(items.style.getPropertyValue('display'), 'flex', 'menu items must enforce inline display:flex when expanded');
   assert.equal(toggle.getAttribute('aria-expanded'), 'true', 'aria-expanded must be true when expanded');
   let saved = JSON.parse(env.localStorage.getItem('__ytp_safari_shield_v1') || '{}');
   assert.equal(saved.menuCollapsed, false, 'menuCollapsed=false must persist to localStorage');
@@ -2944,8 +2952,19 @@ test('51. Watch bar collapses 3 buttons into toggle pill with default 0.45 opaci
   toggle.click();
   assert.equal(bar.classList.contains('is-collapsed'), true, 'menu must collapse again on second toggle click');
   assert.equal(bar.style.opacity, '0.45', 're-collapsed menu must restore collapsed opacity');
+  assert.equal(items.hidden, true, 'menu items must be hidden=true again on collapse');
+  assert.equal(items.style.getPropertyValue('display'), 'none', 'menu items must be display:none again on collapse');
   saved = JSON.parse(env.localStorage.getItem('__ytp_safari_shield_v1') || '{}');
   assert.equal(saved.menuCollapsed, true, 'menuCollapsed=true must persist to localStorage');
+
+  // Stale #ytp-safari-watch-bar without toggle/items gets replaced cleanly
+  const envStale = createMockEnv({ url: 'https://m.youtube.com/watch?v=menustale' });
+  const staleBar = envStale.doc.createElement('div');
+  staleBar.id = 'ytp-safari-watch-bar';
+  envStale.doc.body.appendChild(staleBar);
+  envStale.loadScript(scriptCode);
+  const freshBar = envStale.doc.getElementById('ytp-safari-watch-bar');
+  assert.ok(freshBar && freshBar !== staleBar && freshBar.querySelector('#ytp-safari-menu-toggle'), 'stale watch bar without toggle must be replaced');
 });
 
 // ----------------------------------------------------------------------------
