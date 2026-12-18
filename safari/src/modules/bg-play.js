@@ -8,7 +8,7 @@ function addInt(target, type, fn, opts) {
 
 const ensureAudioSession = () => safe(() => { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; });
 let lastBgAt = 0, lastFsExitAt = 0, lastPauseTapAt = 0, resumeAttempts = 0, intentionalMsPause = false, lastMode = 'inline';
-let lastPauseIntentAt = 0;
+let lastPauseIntentAt = 0, lastHiddenPipPauseAt = 0, lastResumeAttemptAt = 0;
 
 // Wrap navigator.mediaSession.setActionHandler so YouTube can never overwrite our intentional pause tracking
 const origSetActionHandler = safe(() => (navigator.mediaSession && typeof navigator.mediaSession.setActionHandler === 'function')
@@ -106,11 +106,13 @@ function handlePipEnter(v, e) {
 function handlePipLeave(v, prev) {
   if (!v || v.tagName !== 'VIDEO') return;
   if (st.getRealHidden()) {
-    if (cfg.bgPlayEnabled && !v.ended && st.shouldBePlaying && !isUserPause(Date.now())) {
-      lastBgAt = Date.now();
+    const now = Date.now();
+    if (cfg.bgPlayEnabled && !v.ended && !isUserPause(now) && (st.shouldBePlaying || now - lastHiddenPipPauseAt < 1500)) {
+      st.shouldBePlaying = true;
+      lastBgAt = now;
       ensureAudioSession();
       safe(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'; });
-      safeResumeVideo(v, [60, 220, 550, 1100, 1800]);
+      safeResumeVideo(v, [60, 200, 500, 1000, 1800]);
     }
     return;
   }
@@ -373,12 +375,13 @@ if (isSafari) {
     lastPauseIntentAt = Date.now();
   }, true);
 
+  const isHiddenPipVideo = (v) => Boolean(getRealHidden() && (isInPipMode(v) || v === st.protectedPipVideo));
   const shouldBlockJsPause = (v, now) => Boolean(cfg.bgPlayEnabled && v && !v.ended && st.shouldBePlaying && !isUserPause(now) &&
     (v === getActiveVideo(true) || v === st.protectedPipVideo) &&
-    (now - lastBgAt < 4500 || now - lastFsExitAt < 1200 || now - st.lastPipTransitionTime < 1200 || now - st.lastPipExitRestoreTime < 1200 || isPipStreamLocked(v)));
+    (now - lastBgAt < 4500 || now - lastFsExitAt < 1200 || now - st.lastPipTransitionTime < 1200 || now - st.lastPipExitRestoreTime < 1200 || isPipStreamLocked(v) || isHiddenPipVideo(v)));
   shouldResumeNativePause = (v, now) => Boolean(cfg.bgPlayEnabled && v && !v.ended && st.shouldBePlaying && !isUserPause(now) && (!isInPipMode(v) || getRealHidden()) &&
     (v === getActiveVideo(true) || v === st.protectedPipVideo) &&
-    (now - lastBgAt < 4500 || now - lastFsExitAt < 1200 || now - st.lastPipExitRestoreTime < 1200));
+    (now - lastBgAt < 4500 || now - lastFsExitAt < 1200 || now - st.lastPipExitRestoreTime < 1200 || isHiddenPipVideo(v)));
 
   if (mediaProto) {
     st.origMediaPause = patchMethod(mediaProto, 'pause', (orig) => function () {
@@ -540,7 +543,8 @@ if (isSafari) {
       return;
     }
     if (!cfg.bgPlayEnabled || !isBgPlayActiveNow()) return;
-    if (e.type === 'pagehide' || e.type === 'freeze' || e.type === 'blur' || hiddenNow) {
+    if (e.type === 'blur' && !hiddenNow) return;
+    if (e.type === 'pagehide' || e.type === 'freeze' || hiddenNow) {
       const now = Date.now();
       if (now - lastBgAt > 300) resumeAttempts = 0;
       lastBgAt = now; ensureAudioSession();
@@ -549,14 +553,14 @@ if (isSafari) {
         const pipHideTime = Number(v.currentTime) || 0;
         if (v.paused) tryPlaySync(v);
         clearBgWatchdog();
-        bgWatchdogIds = [100, 350, 750, 1400, 2400].map((ms) => setTimeout(() => {
+        bgWatchdogIds = [120, 350, 750, 1400, 2400].map((ms) => setTimeout(() => {
           if (!cfg.bgPlayEnabled || !st.shouldBePlaying || !v || v.ended || isUserPause(Date.now())) return;
           if (v.paused) {
             if (!isInPipMode(v) || getRealHidden()) {
-              if (ms >= 350 && getRealHidden() && isInPipMode(v)) exitVideoPip(v);
+              if (ms >= 120 && getRealHidden() && isInPipMode(v)) exitVideoPip(v);
               tryPlaySync(v);
             }
-          } else if (ms >= 750 && getRealHidden() && isInPipMode(v) && (Number(v.currentTime) || 0) <= pipHideTime + 0.05) {
+          } else if (ms >= 750 && getRealHidden() && isInPipMode(v) && (v.readyState || 0) >= 2 && v.networkState !== 2 && (Number(v.currentTime) || 0) <= pipHideTime + 0.05) {
             exitVideoPip(v);
             ensureAudioSession();
             safe(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'; });
@@ -699,15 +703,31 @@ function hookVideo(v) {
   if (isSafari) {
     addInt(v, 'webkitendfullscreen', () => { lastFsExitAt = Date.now(); if (st.shouldBePlaying) safeResumeVideo(v, [60, 220, 480]); }, true);
     addInt(v, 'pause', (e) => {
-      st.lastVideoPauseAt = Date.now();
+      const now = Date.now();
+      st.lastVideoPauseAt = now;
       if (!cfg.bgPlayEnabled || v.ended) { st.shouldBePlaying = false; return; }
       if (intentionalMsPause) { intentionalMsPause = false; st.shouldBePlaying = false; return; }
-      const now = Date.now();
       if (isUserPause(now)) { st.shouldBePlaying = false; return; }
+      if (now - lastResumeAttemptAt > 5000) resumeAttempts = 0;
       if (shouldResumeNativePause(v, now) && resumeAttempts < 6) {
+        const wasHiddenPip = Boolean(st.getRealHidden() && (isInPipMode(v) || v === st.protectedPipVideo));
+        if (wasHiddenPip) {
+          lastHiddenPipPauseAt = now;
+          lastBgAt = now;
+        }
         resumeAttempts++;
+        lastResumeAttemptAt = now;
         if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
-        safeResumeVideo(v, [80, 260, 600, 1100, 1800]);
+        if (wasHiddenPip && isInPipMode(v)) {
+          tryPlaySync(v);
+          [120, 350, 800, 1500].forEach((ms) => setTimeout(() => {
+            if (!cfg.bgPlayEnabled || !st.shouldBePlaying || v.ended || isUserPause(Date.now()) || !v.paused) return;
+            if (ms === 120 && st.getRealHidden() && isInPipMode(v)) exitVideoPip(v);
+            tryPlaySync(v);
+          }, ms));
+        } else {
+          safeResumeVideo(v, [80, 260, 600, 1100, 1800]);
+        }
       } else st.shouldBePlaying = false;
     }, true);
   }

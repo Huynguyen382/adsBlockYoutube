@@ -979,7 +979,7 @@ test('1b. Clean boot on iPhone Safari UA sets version, audioSession, watch bar, 
 
   env.loadScript(scriptCode);
 
-  assert.equal(env.win.__ytpSafariShieldActiveVersion, '2.3.10', 'active version should be 2.3.10');
+  assert.equal(env.win.__ytpSafariShieldActiveVersion, '2.3.11', 'active version should be 2.3.11');
   assert.equal(env.navigator.audioSession.type, 'playback', 'audioSession should be playback');
   assert.ok(env.doc.getElementById('ytp-safari-watch-bar'), 'watch bar should be created on /watch');
   assert.ok(env.doc.head.querySelector('style'), 'CSS style tag should be injected');
@@ -1003,9 +1003,9 @@ test('1d. Early exit inside embedded iframe', () => {
   assert.equal(env.ctx.JSON.parse, origParse, 'should NOT patch JSON.parse inside iframe');
 });
 
-test('1e. Single-source-of-truth version sync (safari/version.json === @version === SCRIPT_VERSION === 2.3.10)', () => {
+test('1e. Single-source-of-truth version sync (safari/version.json === @version === SCRIPT_VERSION === 2.3.11)', () => {
   const verJson = JSON.parse(fs.readFileSync(VERSION_JSON_PATH, 'utf8'));
-  assert.equal(verJson.version, '2.3.10', 'safari/version.json must be 2.3.10');
+  assert.equal(verJson.version, '2.3.11', 'safari/version.json must be 2.3.11');
   const headerMatch = scriptCode.match(/\/\/\s*@version\s+([0-9]+(?:\.[0-9]+)*)/);
   assert.ok(headerMatch, '@version header must exist');
   assert.equal(headerMatch[1], verJson.version, '@version header must match safari/version.json');
@@ -2367,8 +2367,8 @@ test('35. Control sheet update button disables during check and re-enables in fi
     status: 200,
     url: 'version.json',
     headers: { get: () => 'application/json' },
-    async json() { return { version: '2.3.10' }; },
-    async text() { return '{"version":"2.3.10"}'; },
+    async json() { return { version: '2.3.11' }; },
+    async text() { return '{"version":"2.3.11"}'; },
     clone() { return this; },
   });
   await env.flushMicrotasks(15);
@@ -2786,6 +2786,129 @@ test('47. Premium logo syncs stale initial fill on post-boot 200ms timer without
   env.doc.documentElement.setAttribute('dark', '');
   env.advanceTime(250);
   assert.equal(svg.dataset.ytpFill, '#FFFFFF', 'post-boot 200ms applyPremiumLogo(false) MUST update stale fill to #FFFFFF');
+});
+
+// ----------------------------------------------------------------------------
+// 48. Exact user scenario: PiP -> iPhone Home Screen (>60s) -> Lock Screen (NO new visibilitychange!)
+// ----------------------------------------------------------------------------
+test('48. PiP -> iPhone Home Screen (>60s) -> Lock Screen resumes audio immediately and exits frozen PiP at 120ms', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=piphomelock1' });
+  const mp = env.doc.createElement('div');
+  mp.id = 'movie_player';
+  const video = env.doc.createElement('video');
+  video.classList.add('html5-main-video');
+  video.currentTime = 15;
+  mp.appendChild(video);
+  env.doc.body.appendChild(mp);
+
+  env.loadScript(scriptCode);
+  video.play();
+
+  // 1. Tap PiP
+  env.doc.getElementById('ytp-safari-pip-btn').click();
+  assert.equal(video.webkitPresentationMode, 'picture-in-picture');
+
+  // 2. Swipe to iPhone Home Screen (Safari goes hidden) and keep watching PiP on Home Screen for 60s!
+  env.setRealHidden(true);
+  env.doc.dispatchEvent(new env.MockEvent('visibilitychange', { bubbles: true }));
+  video.currentTime = 75;
+  env.advanceTime(60000); // way past 4500ms lastBgAt window!
+  assert.equal(video.webkitPresentationMode, 'picture-in-picture', 'PiP stays active on iPhone Home Screen');
+
+  // 3. Press Power button to LOCK screen -> Safari does NOT fire visibilitychange again, iOS fires native pause!
+  // Simulate iOS blocking play() while still stuck in PiP (resolved Promise but stays paused) until PiP exits to inline
+  const origPlay = video.play.bind(video);
+  video.play = function () {
+    if (this.webkitPresentationMode === 'picture-in-picture') {
+      return Promise.resolve(); // silently ignored by frozen AVPictureInPictureController
+    }
+    return origPlay();
+  };
+  video.paused = true;
+  video.dispatchEvent(new env.MockEvent('pause', { bubbles: true }));
+
+  // Within 120ms (before iOS suspends WebContent), script must exit frozen PiP to inline and resume audio!
+  env.advanceTime(130);
+  assert.equal(video.webkitPresentationMode, 'inline', 'must exit frozen PiP at 120ms when paused on lock screen after >60s on Home');
+  assert.equal(video.paused, false, 'audio MUST resume playing after locking screen from iPhone Home Screen');
+
+  // JS pause() from YouTube while hidden+PiP after >60s must also be blocked
+  video.pause();
+  assert.equal(video.paused, false, 'YouTube JS pause() must remain blocked while hidden PiP is active');
+});
+
+// ----------------------------------------------------------------------------
+// 49. PiP -> iPhone Home (>60s) -> Lock Screen: pause BEFORE webkitpresentationmodechanged + Lock Screen MediaSession pause
+// ----------------------------------------------------------------------------
+test('49. PiP -> iPhone Home (>60s) -> Lock Screen handles pause-before-pip-leave and respects MediaSession pause', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=piphomelock2' });
+  const mp = env.doc.createElement('div');
+  mp.id = 'movie_player';
+  const video = env.doc.createElement('video');
+  video.classList.add('html5-main-video');
+  video.currentTime = 30;
+  mp.appendChild(video);
+  env.doc.body.appendChild(mp);
+
+  env.loadScript(scriptCode);
+  video.play();
+  env.doc.getElementById('ytp-safari-pip-btn').click();
+
+  // Go to iPhone Home Screen for 30s
+  env.setRealHidden(true);
+  env.doc.dispatchEvent(new env.MockEvent('visibilitychange', { bubbles: true }));
+  video.currentTime = 60;
+  env.advanceTime(30000);
+
+  // Lock screen: iOS fires native pause FIRST, then 20ms later exits PiP -> inline
+  video.paused = true;
+  video.dispatchEvent(new env.MockEvent('pause', { bubbles: true }));
+  env.advanceTime(20);
+  video.paused = true;
+  video.webkitPresentationMode = 'inline';
+  video.dispatchEvent(new env.MockEvent('webkitpresentationmodechanged', { bubbles: true }));
+  env.advanceTime(100);
+  assert.equal(video.paused, false, 'audio MUST stay playing when pause precedes webkitpresentationmodechanged after 30s on Home');
+
+  // User presses Pause on Lock Screen MediaSession -> MUST stay paused!
+  env.mediaSessionHandlers.pause();
+  env.advanceTime(1000);
+  assert.equal(video.paused, true, 'intentional Lock Screen MediaSession pause MUST stay paused');
+});
+
+// ----------------------------------------------------------------------------
+// 50. Repeated hidden PiP pauses reset resumeAttempts (>5s apart), and 4G buffering does NOT exit PiP on app switch
+// ----------------------------------------------------------------------------
+test('50. Hidden PiP pauses reset resumeAttempts after >5s, and 4G buffering does NOT falsely exit PiP at 750ms', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=pipbuf1' });
+  const mp = env.doc.createElement('div');
+  mp.id = 'movie_player';
+  const video = env.doc.createElement('video');
+  video.classList.add('html5-main-video');
+  video.currentTime = 10;
+  mp.appendChild(video);
+  env.doc.body.appendChild(mp);
+
+  env.loadScript(scriptCode);
+  video.play();
+  env.doc.getElementById('ytp-safari-pip-btn').click();
+
+  // Switch to another app while video is buffering on 4G (networkState === 2)
+  video.networkState = 2;
+  env.setRealHidden(true);
+  env.doc.dispatchEvent(new env.MockEvent('visibilitychange', { bubbles: true }));
+  env.advanceTime(1500);
+  assert.equal(video.webkitPresentationMode, 'picture-in-picture', '4G buffering must NOT cause silent-freeze watchdog to exit PiP');
+
+  // Simulate 7 separate screen-lock pause cycles spaced 10s apart (> 6 max cap if never reset)
+  video.networkState = 1;
+  for (let i = 0; i < 7; i++) {
+    env.advanceTime(10000);
+    video.paused = true;
+    video.dispatchEvent(new env.MockEvent('pause', { bubbles: true }));
+    env.advanceTime(150);
+    assert.equal(video.paused, false, `hidden PiP pause cycle #${i + 1} must still resume (resumeAttempts resets after >5s)`);
+  }
 });
 
 // ============================================================================

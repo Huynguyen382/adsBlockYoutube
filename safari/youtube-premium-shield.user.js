@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (iPhone Safari)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.3.10
+// @version      2.3.11
 // @description  Tối ưu riêng cho Safari iPhone: Chặn quảng cáo YouTube đa tầng luôn bật (mạng + JSON + CSS + 0ms fallback), thanh 1x–8x, PiP & Hẹn giờ ngủ dưới video, vuốt xuống hoặc bấm logo Premium để PiP về Trang chủ, phát tắt màn hình, tìm kiếm kiểu app và báo cập nhật từ GitHub.
 // @author       Huynguyen382
 // @match        https://youtube.com/*
@@ -24,11 +24,11 @@
     if (window.top && window.self && window.self !== window.top) return;
     if (window.location && window.location.hostname === 'music.youtube.com') return;
     if (window.__ytpSafariShieldActiveVersion) return;
-    window.__ytpSafariShieldActiveVersion = '2.3.10';
+    window.__ytpSafariShieldActiveVersion = '2.3.11';
   } catch (e) {
     return;
   }
-const SCRIPT_VERSION = '2.3.10';
+const SCRIPT_VERSION = '2.3.11';
 const STORAGE_KEY = '__ytp_safari_shield_v1';
 const SEARCH_HIST_KEY = '__ytp_safari_search_hist_v1';
 const SLEEP_STORAGE_KEY = '__ytp_safari_sleep_end_v1';
@@ -689,7 +689,7 @@ try { target.addEventListener(type, fn, opts); } finally { internalDepth--; }
 }
 const ensureAudioSession = () => safe(() => { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; });
 let lastBgAt = 0, lastFsExitAt = 0, lastPauseTapAt = 0, resumeAttempts = 0, intentionalMsPause = false, lastMode = 'inline';
-let lastPauseIntentAt = 0;
+let lastPauseIntentAt = 0, lastHiddenPipPauseAt = 0, lastResumeAttemptAt = 0;
 const origSetActionHandler = safe(() => (navigator.mediaSession && typeof navigator.mediaSession.setActionHandler === 'function')
 ? navigator.mediaSession.setActionHandler.bind(navigator.mediaSession)
 : null, null);
@@ -780,11 +780,13 @@ if (cfg.bgPlayEnabled && e && e.stopImmediatePropagation) e.stopImmediatePropaga
 function handlePipLeave(v, prev) {
 if (!v || v.tagName !== 'VIDEO') return;
 if (st.getRealHidden()) {
-if (cfg.bgPlayEnabled && !v.ended && st.shouldBePlaying && !isUserPause(Date.now())) {
-lastBgAt = Date.now();
+const now = Date.now();
+if (cfg.bgPlayEnabled && !v.ended && !isUserPause(now) && (st.shouldBePlaying || now - lastHiddenPipPauseAt < 1500)) {
+st.shouldBePlaying = true;
+lastBgAt = now;
 ensureAudioSession();
 safe(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'; });
-safeResumeVideo(v, [60, 220, 550, 1100, 1800]);
+safeResumeVideo(v, [60, 200, 500, 1000, 1800]);
 }
 return;
 }
@@ -1019,12 +1021,13 @@ if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.isContentEd
 lastPauseTapAt = Date.now();
 lastPauseIntentAt = Date.now();
 }, true);
+const isHiddenPipVideo = (v) => Boolean(getRealHidden() && (isInPipMode(v) || v === st.protectedPipVideo));
 const shouldBlockJsPause = (v, now) => Boolean(cfg.bgPlayEnabled && v && !v.ended && st.shouldBePlaying && !isUserPause(now) &&
 (v === getActiveVideo(true) || v === st.protectedPipVideo) &&
-(now - lastBgAt < 4500 || now - lastFsExitAt < 1200 || now - st.lastPipTransitionTime < 1200 || now - st.lastPipExitRestoreTime < 1200 || isPipStreamLocked(v)));
+(now - lastBgAt < 4500 || now - lastFsExitAt < 1200 || now - st.lastPipTransitionTime < 1200 || now - st.lastPipExitRestoreTime < 1200 || isPipStreamLocked(v) || isHiddenPipVideo(v)));
 shouldResumeNativePause = (v, now) => Boolean(cfg.bgPlayEnabled && v && !v.ended && st.shouldBePlaying && !isUserPause(now) && (!isInPipMode(v) || getRealHidden()) &&
 (v === getActiveVideo(true) || v === st.protectedPipVideo) &&
-(now - lastBgAt < 4500 || now - lastFsExitAt < 1200 || now - st.lastPipExitRestoreTime < 1200));
+(now - lastBgAt < 4500 || now - lastFsExitAt < 1200 || now - st.lastPipExitRestoreTime < 1200 || isHiddenPipVideo(v)));
 if (mediaProto) {
 st.origMediaPause = patchMethod(mediaProto, 'pause', (orig) => function () {
 if (this && this.tagName === 'VIDEO' && shouldBlockJsPause(this, Date.now())) return;
@@ -1175,7 +1178,8 @@ claimActiveYouTubeTab('wake');
 return;
 }
 if (!cfg.bgPlayEnabled || !isBgPlayActiveNow()) return;
-if (e.type === 'pagehide' || e.type === 'freeze' || e.type === 'blur' || hiddenNow) {
+if (e.type === 'blur' && !hiddenNow) return;
+if (e.type === 'pagehide' || e.type === 'freeze' || hiddenNow) {
 const now = Date.now();
 if (now - lastBgAt > 300) resumeAttempts = 0;
 lastBgAt = now; ensureAudioSession();
@@ -1184,14 +1188,14 @@ if (v && st.shouldBePlaying && !v.ended) {
 const pipHideTime = Number(v.currentTime) || 0;
 if (v.paused) tryPlaySync(v);
 clearBgWatchdog();
-bgWatchdogIds = [100, 350, 750, 1400, 2400].map((ms) => setTimeout(() => {
+bgWatchdogIds = [120, 350, 750, 1400, 2400].map((ms) => setTimeout(() => {
 if (!cfg.bgPlayEnabled || !st.shouldBePlaying || !v || v.ended || isUserPause(Date.now())) return;
 if (v.paused) {
 if (!isInPipMode(v) || getRealHidden()) {
-if (ms >= 350 && getRealHidden() && isInPipMode(v)) exitVideoPip(v);
+if (ms >= 120 && getRealHidden() && isInPipMode(v)) exitVideoPip(v);
 tryPlaySync(v);
 }
-} else if (ms >= 750 && getRealHidden() && isInPipMode(v) && (Number(v.currentTime) || 0) <= pipHideTime + 0.05) {
+} else if (ms >= 750 && getRealHidden() && isInPipMode(v) && (v.readyState || 0) >= 2 && v.networkState !== 2 && (Number(v.currentTime) || 0) <= pipHideTime + 0.05) {
 exitVideoPip(v);
 ensureAudioSession();
 safe(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'; });
@@ -1318,15 +1322,31 @@ enforceSavedRate(now);
 if (isSafari) {
 addInt(v, 'webkitendfullscreen', () => { lastFsExitAt = Date.now(); if (st.shouldBePlaying) safeResumeVideo(v, [60, 220, 480]); }, true);
 addInt(v, 'pause', (e) => {
-st.lastVideoPauseAt = Date.now();
+const now = Date.now();
+st.lastVideoPauseAt = now;
 if (!cfg.bgPlayEnabled || v.ended) { st.shouldBePlaying = false; return; }
 if (intentionalMsPause) { intentionalMsPause = false; st.shouldBePlaying = false; return; }
-const now = Date.now();
 if (isUserPause(now)) { st.shouldBePlaying = false; return; }
+if (now - lastResumeAttemptAt > 5000) resumeAttempts = 0;
 if (shouldResumeNativePause(v, now) && resumeAttempts < 6) {
+const wasHiddenPip = Boolean(st.getRealHidden() && (isInPipMode(v) || v === st.protectedPipVideo));
+if (wasHiddenPip) {
+lastHiddenPipPauseAt = now;
+lastBgAt = now;
+}
 resumeAttempts++;
+lastResumeAttemptAt = now;
 if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+if (wasHiddenPip && isInPipMode(v)) {
+tryPlaySync(v);
+[120, 350, 800, 1500].forEach((ms) => setTimeout(() => {
+if (!cfg.bgPlayEnabled || !st.shouldBePlaying || v.ended || isUserPause(Date.now()) || !v.paused) return;
+if (ms === 120 && st.getRealHidden() && isInPipMode(v)) exitVideoPip(v);
+tryPlaySync(v);
+}, ms));
+} else {
 safeResumeVideo(v, [80, 260, 600, 1100, 1800]);
+}
 } else st.shouldBePlaying = false;
 }, true);
 }
