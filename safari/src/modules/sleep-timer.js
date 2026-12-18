@@ -25,6 +25,7 @@ function refreshSleepUi() {
   upd('ytp-safari-ctrl-sleep-btn', on ? `🌙 Hẹn giờ ngủ: ${txt}` : '🌙 Hẹn giờ dừng video', on);
   const c = document.getElementById('ytp-safari-sleep-cancel');
   if (c) c.style.display = on ? 'block' : 'none';
+  if (typeof syncWatchBarState === 'function') syncWatchBarState();
 }
 
 function clearSleepTimers() {

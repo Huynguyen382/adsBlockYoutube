@@ -46,7 +46,9 @@ bgPlayEnabled: true,
 hideBannerScrollLock: true,
 singleTabEnabled: true,
 speed: 1.0,
-logoEnabled: true
+logoEnabled: true,
+menuCollapsed: true,
+collapsedOpacity: 0.45
 };
 const safe = (fn, fb) => { try { return fn(); } catch (e) { return fb; } };
 const safeAsync = async (fn, fb) => { try { return await fn(); } catch (e) { return fb; } };
@@ -67,6 +69,7 @@ return p && typeof p === 'object' ? p : fb;
 }, fb);
 const writeJson = (k, v) => safe(() => { if (window.localStorage) window.localStorage.setItem(k, JSON.stringify(v)); });
 const clampSpeed = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.min(8, Math.max(0.25, n)) * 100) / 100 : 1; };
+const clampOpacity = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.min(1, Math.max(0.15, n)) * 100) / 100 : 0.45; };
 const formatSpeed = (v) => { const c = clampSpeed(v); return Number.isInteger(c) ? `${c}x` : `${c.toFixed(2).replace(/\.?0+$/, '')}x`; };
 const extractRemoteVersion = (s) => { const m = typeof s === 'string' && s.slice(0, 1200).match(/\/\/\s*@version\s+([0-9]+(?:\.[0-9]+)*)/); return m ? m[1] : null; };
 const isSafeUpdateUrl = (u) => typeof u === 'string' && u.startsWith(ALLOWED_UPDATE_PREFIX);
@@ -118,6 +121,8 @@ return orig;
 }
 const cfg = Object.assign({}, DEFAULT_CFG, readJson(STORAGE_KEY, null));
 cfg.speed = clampSpeed(cfg.speed);
+cfg.menuCollapsed = cfg.menuCollapsed !== false;
+cfg.collapsedOpacity = clampOpacity(cfg.collapsedOpacity);
 const saveCfg = () => writeJson(STORAGE_KEY, cfg);
 const ua = String(navigator.userAgent || '');
 const isIosDevice = /(?:iPhone|iPad|iPod)/i.test(ua) || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints) > 1);
@@ -415,6 +420,7 @@ upd('ytp-safari-sleep-readout', on ? txt : 'Đang tắt', on);
 upd('ytp-safari-ctrl-sleep-btn', on ? `🌙 Hẹn giờ ngủ: ${txt}` : '🌙 Hẹn giờ dừng video', on);
 const c = document.getElementById('ytp-safari-sleep-cancel');
 if (c) c.style.display = on ? 'block' : 'none';
+if (typeof syncWatchBarState === 'function') syncWatchBarState();
 }
 function clearSleepTimers() {
 if (st.sleepTimeoutId) { clearTimeout(st.sleepTimeoutId); st.sleepTimeoutId = null; }
@@ -635,6 +641,8 @@ if (next && typeof next === 'object') {
 const prevLogo = cfg.logoEnabled;
 Object.assign(cfg, DEFAULT_CFG, next);
 cfg.speed = clampSpeed(cfg.speed);
+cfg.menuCollapsed = cfg.menuCollapsed !== false;
+cfg.collapsedOpacity = clampOpacity(cfg.collapsedOpacity);
 syncBannerLockClass();
 const v = getActiveVideo(true);
 if (v && Math.abs(v.playbackRate - cfg.speed) > 0.01) {
@@ -643,6 +651,7 @@ safe(() => { v.preservesPitch = true; v.webkitPreservesPitch = true; v.playbackR
 }
 const pill = document.getElementById('ytp-safari-speed-btn');
 if (pill) pill.textContent = `⚡ ${formatSpeed(cfg.speed)}`;
+if (typeof syncWatchBarState === 'function') syncWatchBarState();
 if (prevLogo !== cfg.logoEnabled) {
 if (cfg.logoEnabled) applyPremiumLogo(true);
 else restoreOriginalLogo();
@@ -1314,6 +1323,7 @@ cfg.speed = clampSpeed(v.playbackRate);
 saveCfg();
 const pill = document.getElementById('ytp-safari-speed-btn');
 if (pill) pill.textContent = `⚡ ${formatSpeed(cfg.speed)}`;
+if (typeof syncWatchBarState === 'function') syncWatchBarState();
 } else {
 enforceSavedRate(now);
 }
@@ -1991,6 +2001,7 @@ safe(() => { v.preservesPitch = true; v.webkitPreservesPitch = true; v.playbackR
 }
 const pill = document.getElementById('ytp-safari-speed-btn');
 if (pill) pill.textContent = `⚡ ${formatSpeed(cfg.speed)}`;
+syncWatchBarState();
 }
 function openSleepSheet() {
 ['ytp-safari-sheet-backdrop', 'ytp-safari-sleep-backdrop'].forEach((id) => { const n = document.getElementById(id); if (n) n.remove(); });
@@ -2044,6 +2055,18 @@ const tabBtn = el('button', { id: 'ytp-safari-single-tab-btn', type: 'button', c
 const syncTab = () => { const on = cfg.singleTabEnabled !== false; tabBtn.textContent = on ? '📑 1 tab YT: BẬT' : '📑 1 tab YT: TẮT'; tabBtn.classList.toggle('active', on); };
 tabBtn.addEventListener('click', () => { cfg.singleTabEnabled = cfg.singleTabEnabled === false; saveCfg(); syncTab(); });
 syncTab();
+const opVal = el('span', { id: 'ytp-safari-opacity-val', textContent: `${Math.round(cfg.collapsedOpacity * 100)}%` });
+const opSlider = el('input', {
+id: 'ytp-safari-opacity-slider', type: 'range', min: '0.15', max: '1', step: '0.05',
+value: String(cfg.collapsedOpacity), className: 'ytp-ss-slider ytp-ss-opacity-slider'
+});
+opSlider.addEventListener('input', () => {
+cfg.collapsedOpacity = clampOpacity(opSlider.value);
+saveCfg();
+opSlider.value = String(cfg.collapsedOpacity);
+opVal.textContent = `${Math.round(cfg.collapsedOpacity * 100)}%`;
+syncWatchBarState();
+});
 const updBtn = el('button', {
 type: 'button', className: 'ytp-ss-update-btn', textContent: '🔄 Kiểm tra cập nhật từ GitHub',
 on: { click: async () => {
@@ -2070,6 +2093,10 @@ bgBtn
 ]),
 el('div', { className: 'ytp-ss-actions' }, [lockBtn, tabBtn]),
 logoBtn,
+el('div', { className: 'ytp-ss-opacity-box' }, [
+el('div', { className: 'ytp-ss-opacity-row' }, [el('span', { textContent: '👁 Độ mờ khi thu gọn' }), opVal]),
+opSlider
+]),
 el('button', { id: 'ytp-safari-ctrl-sleep-btn', type: 'button', className: 'ytp-ss-sleep-btn', on: { click: () => { close(); openSleepSheet(); } } }),
 updBtn,
 el('button', { type: 'button', className: 'ytp-ss-close', textContent: 'Đóng', on: { click: close } })
@@ -2077,6 +2104,22 @@ el('button', { type: 'button', className: 'ytp-ss-close', textContent: 'Đóng',
 ]);
 (document.body || document.documentElement).appendChild(backdrop);
 refreshSleepUi();
+}
+function syncWatchBarState() {
+const bar = document.getElementById('ytp-safari-watch-bar');
+if (!bar) return;
+const collapsed = cfg.menuCollapsed !== false;
+const op = clampOpacity(cfg.collapsedOpacity);
+bar.classList.toggle('is-collapsed', collapsed);
+safe(() => bar.style.setProperty('--ytp-collapsed-opacity', String(op)));
+bar.style.opacity = collapsed ? String(op) : '1';
+const toggle = bar.querySelector('#ytp-safari-menu-toggle');
+if (toggle) {
+const sleepOn = st.sleepEndAt > Date.now();
+toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+toggle.setAttribute('aria-label', collapsed ? 'Mở menu điều khiển' : 'Thu gọn menu điều khiển');
+toggle.textContent = collapsed ? `⚡ ${formatSpeed(cfg.speed)}${sleepOn ? ' 🌙' : ''} ▸` : '◂';
+}
 }
 function ensureInlineControls() {
 const legacy = document.getElementById('ytp-safari-mini-bar');
@@ -2086,9 +2129,15 @@ let bar = document.getElementById('ytp-safari-watch-bar');
 if (!isWatch && !isShorts) { if (bar) bar.remove(); return; }
 if (!bar) {
 bar = el('div', { id: 'ytp-safari-watch-bar', on: { click: (e) => e.stopPropagation() } }, [
+el('button', {
+id: 'ytp-safari-menu-toggle', type: 'button',
+on: { click: (e) => { e.preventDefault(); e.stopPropagation(); cfg.menuCollapsed = !cfg.menuCollapsed; saveCfg(); syncWatchBarState(); } }
+}),
+el('div', { id: 'ytp-safari-menu-items', className: 'ytp-safari-menu-items' }, [
 el('button', { id: 'ytp-safari-speed-btn', type: 'button', textContent: `⚡ ${formatSpeed(cfg.speed)}`, on: { click: (e) => { e.preventDefault(); e.stopPropagation(); openControlSheet(); } } }),
 el('button', { id: 'ytp-safari-pip-btn', type: 'button', textContent: '⧉ PiP', on: { click: (e) => { e.preventDefault(); e.stopPropagation(); triggerIosPip(false); } } }),
 el('button', { id: 'ytp-safari-sleep-btn', type: 'button', textContent: '🌙 Hẹn giờ', on: { click: (e) => { e.preventDefault(); e.stopPropagation(); openSleepSheet(); } } })
+])
 ]);
 }
 const spBtn = bar.querySelector('#ytp-safari-speed-btn');
@@ -2099,12 +2148,14 @@ const target = document.querySelector('ytm-slim-video-metadata-section-renderer,
 if (target) {
 bar.classList.remove('ytp-safari-bar-floating'); bar.classList.add('ytp-safari-bar-inline');
 if (bar.parentNode !== target || target.firstChild !== bar) target.insertBefore(bar, target.firstChild);
+syncWatchBarState();
 return;
 }
 }
 bar.classList.remove('ytp-safari-bar-inline'); bar.classList.add('ytp-safari-bar-floating');
 const body = document.body || document.documentElement;
 if (body && bar.parentNode !== body) body.appendChild(bar);
+syncWatchBarState();
 }
 const suggestCache = new Map();
 function mkUiSvg(d, size = 20) {
@@ -2356,13 +2407,20 @@ textContent: [
 '#ytp-safari-return-watch-btn{position:fixed;left:12px;bottom:calc(64px + env(safe-area-inset-bottom,0px));z-index:2147483641;background:#0A84FF!important;color:#fff!important;border:none!important;border-radius:20px;padding:9px 15px;font:800 13px -apple-system,sans-serif;box-shadow:0 4px 16px rgba(10,132,255,.45)}',
 '.ytp-safari-orig-logo-hidden{display:none!important}',
 '.ytp-safari-logo-host{display:inline-flex!important;align-items:center!important;min-width:97px!important;min-height:36px!important;width:auto!important;max-width:none!important;overflow:visible!important;pointer-events:auto!important;cursor:pointer!important;touch-action:manipulation!important}',
-'#ytp-safari-watch-bar.ytp-safari-bar-inline{display:flex!important;align-items:center;gap:10px;padding:10px 14px 6px;width:100%;box-sizing:border-box;position:relative;z-index:20}',
-'#ytp-safari-watch-bar.ytp-safari-bar-floating{position:fixed;top:calc(54px + env(safe-area-inset-top,0px));left:10px;z-index:2147483640;display:flex!important;align-items:center;gap:6px;padding:4px 6px;border-radius:22px;background:rgba(20,20,22,.72);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}',
-'#ytp-safari-watch-bar.ytp-safari-bar-floating button{padding:6px 10px!important;font-size:12px!important}',
-'#ytp-safari-speed-btn,#ytp-safari-pip-btn,#ytp-safari-sleep-btn{color:#fff!important;border-radius:20px;padding:8px 15px;font:800 13px -apple-system,sans-serif;letter-spacing:.2px}',
+'#ytp-safari-watch-bar.ytp-safari-bar-inline{display:flex!important;align-items:center;gap:6px;padding:6px 12px 4px;width:fit-content;max-width:100%;box-sizing:border-box;position:relative;z-index:20;transition:opacity .2s ease}',
+'#ytp-safari-watch-bar.ytp-safari-bar-floating{position:fixed;top:calc(54px + env(safe-area-inset-top,0px));left:10px;z-index:2147483640;display:flex!important;align-items:center;gap:6px;padding:4px 6px;border-radius:22px;background:rgba(20,20,22,.72);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);transition:opacity .2s ease}',
+'#ytp-safari-watch-bar.is-collapsed{opacity:var(--ytp-collapsed-opacity,.45)}',
+'#ytp-safari-watch-bar.is-collapsed:hover,#ytp-safari-watch-bar.is-collapsed:active{opacity:1!important}',
+'#ytp-safari-watch-bar.is-collapsed.ytp-safari-bar-floating{padding:2px!important;background:transparent!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}',
+'#ytp-safari-menu-toggle{background:rgba(28,28,30,.9)!important;color:#fff!important;border:1px solid rgba(255,255,255,.22)!important;border-radius:20px;padding:6px 11px;font:800 12px -apple-system,sans-serif;letter-spacing:.2px;white-space:nowrap;flex-shrink:0;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.35)}',
+'#ytp-safari-watch-bar:not(.is-collapsed) #ytp-safari-menu-toggle{padding:6px 9px!important;background:rgba(44,44,46,.88)!important}',
+'.ytp-safari-menu-items{display:flex!important;align-items:center;gap:6px}',
+'#ytp-safari-watch-bar.is-collapsed .ytp-safari-menu-items{display:none!important}',
+'#ytp-safari-watch-bar.ytp-safari-bar-floating button{padding:5px 10px!important;font-size:12px!important}',
+'#ytp-safari-speed-btn,#ytp-safari-pip-btn,#ytp-safari-sleep-btn{color:#fff!important;border-radius:20px;padding:6px 12px;font:800 12px -apple-system,sans-serif;letter-spacing:.2px;white-space:nowrap}',
 '#ytp-safari-speed-btn{background:#FF0000!important;border:none!important;box-shadow:0 2px 10px rgba(255,0,0,.4)}',
 '#ytp-safari-pip-btn{background:#0A84FF!important;border:none!important;box-shadow:0 2px 10px rgba(10,132,255,.4)}',
-'#ytp-safari-sleep-btn{background:#2C2C2E!important;border:1px solid rgba(255,255,255,.22)!important;padding:8px 14px}',
+'#ytp-safari-sleep-btn{background:#2C2C2E!important;border:1px solid rgba(255,255,255,.22)!important;padding:6px 11px}',
 '#ytp-safari-sleep-btn.active{background:#5E5CE6!important;border-color:#818CF8!important;box-shadow:0 2px 10px rgba(94,92,230,.45)}',
 '#ytp-safari-sheet-backdrop,#ytp-safari-sleep-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2147483646;display:flex;align-items:flex-end;justify-content:center}',
 '#ytp-safari-sleep-backdrop{z-index:2147483647}',
@@ -2391,6 +2449,9 @@ textContent: [
 '.ytp-ss-action{background:#2a2a2a;color:#fff;border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:10px 8px;font-size:12px;font-weight:700}',
 '.ytp-ss-action-pip{background:#0A84FF;border-color:#0A84FF}.ytp-ss-action.active{border-color:#22c55e;color:#86efac}.ytp-ss-action-full{width:100%;margin-bottom:10px}',
 '.ytp-ss-update-btn{width:100%;background:#262626;color:#93C5FD;border:1px solid rgba(147,197,253,.3);border-radius:10px;padding:10px;font-size:13px;font-weight:700;margin-bottom:10px}',
+'.ytp-ss-opacity-box{background:#222;border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:8px 12px 4px;margin-bottom:10px}',
+'.ytp-ss-opacity-row{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:700;color:#ddd;margin-bottom:4px}',
+'.ytp-ss-opacity-slider{margin-bottom:4px!important}',
 '.ytp-ss-close{width:100%;background:#333;color:#fff;border:none;border-radius:10px;padding:11px;font-size:14px;font-weight:700}',
 '#ytp-safari-search-overlay{position:fixed;inset:0;z-index:2147483644;display:flex;flex-direction:column;background:#0F0F0F;color:#F1F1F1;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,sans-serif}',
 '#ytp-safari-search-overlay.ytp-search-light{background:#FFFFFF;color:#0F0F0F}',

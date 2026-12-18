@@ -39,6 +39,8 @@ safe(() => window.addEventListener('storage', (e) => {
         const prevLogo = cfg.logoEnabled;
         Object.assign(cfg, DEFAULT_CFG, next);
         cfg.speed = clampSpeed(cfg.speed);
+        cfg.menuCollapsed = cfg.menuCollapsed !== false;
+        cfg.collapsedOpacity = clampOpacity(cfg.collapsedOpacity);
         syncBannerLockClass();
         const v = getActiveVideo(true);
         if (v && Math.abs(v.playbackRate - cfg.speed) > 0.01) {
@@ -47,6 +49,7 @@ safe(() => window.addEventListener('storage', (e) => {
         }
         const pill = document.getElementById('ytp-safari-speed-btn');
         if (pill) pill.textContent = `⚡ ${formatSpeed(cfg.speed)}`;
+        if (typeof syncWatchBarState === 'function') syncWatchBarState();
         if (prevLogo !== cfg.logoEnabled) {
           if (cfg.logoEnabled) applyPremiumLogo(true);
           else restoreOriginalLogo();

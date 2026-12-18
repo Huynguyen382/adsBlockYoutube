@@ -2911,6 +2911,90 @@ test('50. Hidden PiP pauses reset resumeAttempts after >5s, and 4G buffering doe
   }
 });
 
+// ----------------------------------------------------------------------------
+// 51. Collapsible watch bar menu groups 3 buttons & persists expand/collapse state
+// ----------------------------------------------------------------------------
+test('51. Watch bar collapses 3 buttons into toggle pill with default 0.45 opacity and persists state', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=menu1' });
+  env.loadScript(scriptCode);
+
+  const bar = env.doc.getElementById('ytp-safari-watch-bar');
+  const toggle = env.doc.getElementById('ytp-safari-menu-toggle');
+  const items = env.doc.getElementById('ytp-safari-menu-items');
+  assert.ok(bar && toggle && items, 'watch bar, toggle button, and menu items container must exist');
+  assert.ok(items.querySelector('#ytp-safari-speed-btn'), 'speed button must be inside menu items');
+  assert.ok(items.querySelector('#ytp-safari-pip-btn'), 'PiP button must be inside menu items');
+  assert.ok(items.querySelector('#ytp-safari-sleep-btn'), 'sleep button must be inside menu items');
+
+  // Default state: collapsed with opacity 0.45
+  assert.equal(bar.classList.contains('is-collapsed'), true, 'menu must start collapsed by default');
+  assert.equal(bar.style.opacity, '0.45', 'default collapsed opacity must be 0.45');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false', 'aria-expanded must be false when collapsed');
+  assert.ok(toggle.textContent.includes('1x'), 'collapsed toggle should display current speed');
+
+  // Expand
+  toggle.click();
+  assert.equal(bar.classList.contains('is-collapsed'), false, 'menu must expand on toggle click');
+  assert.equal(bar.style.opacity, '1', 'expanded menu opacity must be 1');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true', 'aria-expanded must be true when expanded');
+  let saved = JSON.parse(env.localStorage.getItem('__ytp_safari_shield_v1') || '{}');
+  assert.equal(saved.menuCollapsed, false, 'menuCollapsed=false must persist to localStorage');
+
+  // Collapse back
+  toggle.click();
+  assert.equal(bar.classList.contains('is-collapsed'), true, 'menu must collapse again on second toggle click');
+  assert.equal(bar.style.opacity, '0.45', 're-collapsed menu must restore collapsed opacity');
+  saved = JSON.parse(env.localStorage.getItem('__ytp_safari_shield_v1') || '{}');
+  assert.equal(saved.menuCollapsed, true, 'menuCollapsed=true must persist to localStorage');
+});
+
+// ----------------------------------------------------------------------------
+// 52. Control sheet opacity slider configures collapsed opacity (clamped 0.15-1.0)
+// ----------------------------------------------------------------------------
+test('52. Control sheet opacity slider updates collapsed opacity, clamps to 0.15-1.0, and persists', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=menuop1' });
+  env.loadScript(scriptCode);
+
+  const bar = env.doc.getElementById('ytp-safari-watch-bar');
+  env.doc.getElementById('ytp-safari-speed-btn').click();
+
+  const slider = env.doc.getElementById('ytp-safari-opacity-slider');
+  const valLabel = env.doc.getElementById('ytp-safari-opacity-val');
+  assert.ok(slider && valLabel, 'opacity slider and value readout must exist in control sheet');
+  assert.equal(valLabel.textContent, '45%', 'initial opacity label must be 45%');
+
+  // Set to 0.25
+  slider.value = '0.25';
+  slider.dispatchEvent(new env.MockEvent('input', { bubbles: true }));
+  assert.equal(valLabel.textContent, '25%', 'opacity label must update to 25%');
+  assert.equal(bar.style.opacity, '0.25', 'collapsed watch bar opacity must update live to 0.25');
+  assert.equal(JSON.parse(env.localStorage.getItem('__ytp_safari_shield_v1') || '{}').collapsedOpacity, 0.25);
+
+  // Clamp below min (0.15)
+  slider.value = '0.02';
+  slider.dispatchEvent(new env.MockEvent('input', { bubbles: true }));
+  assert.equal(valLabel.textContent, '15%', 'opacity below 0.15 must clamp to 15%');
+  assert.equal(bar.style.opacity, '0.15');
+
+  // Clamp above max (1.0)
+  slider.value = '1.8';
+  slider.dispatchEvent(new env.MockEvent('input', { bubbles: true }));
+  assert.equal(valLabel.textContent, '100%', 'opacity above 1.0 must clamp to 100%');
+  assert.equal(bar.style.opacity, '1');
+
+  // Reload with saved expanded state + custom opacity 0.3
+  const env2 = createMockEnv({
+    url: 'https://m.youtube.com/watch?v=menuop2',
+    localStorageInit: { __ytp_safari_shield_v1: JSON.stringify({ menuCollapsed: false, collapsedOpacity: 0.3 }) },
+  });
+  env2.loadScript(scriptCode);
+  const bar2 = env2.doc.getElementById('ytp-safari-watch-bar');
+  assert.equal(bar2.classList.contains('is-collapsed'), false, 'saved expanded state must be restored');
+  assert.equal(bar2.style.opacity, '1', 'expanded bar must have opacity 1');
+  env2.doc.getElementById('ytp-safari-menu-toggle').click();
+  assert.equal(bar2.style.opacity, '0.3', 'collapsing bar must apply saved collapsedOpacity 0.3');
+});
+
 // ============================================================================
 // Execute All Tests
 // ============================================================================

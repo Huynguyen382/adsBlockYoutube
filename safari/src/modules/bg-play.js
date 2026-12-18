@@ -693,6 +693,7 @@ function hookVideo(v) {
         saveCfg();
         const pill = document.getElementById('ytp-safari-speed-btn');
         if (pill) pill.textContent = `⚡ ${formatSpeed(cfg.speed)}`;
+        if (typeof syncWatchBarState === 'function') syncWatchBarState();
       } else {
         // Non-menu playbackRate reset (video switch, quality/buffer recovery, unflagged ad) -> restore saved speed
         enforceSavedRate(now);

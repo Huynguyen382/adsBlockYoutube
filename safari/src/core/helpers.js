@@ -20,6 +20,7 @@ const readJson = (k, fb) => safe(() => {
 }, fb);
 const writeJson = (k, v) => safe(() => { if (window.localStorage) window.localStorage.setItem(k, JSON.stringify(v)); });
 const clampSpeed = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.min(8, Math.max(0.25, n)) * 100) / 100 : 1; };
+const clampOpacity = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.min(1, Math.max(0.15, n)) * 100) / 100 : 0.45; };
 const formatSpeed = (v) => { const c = clampSpeed(v); return Number.isInteger(c) ? `${c}x` : `${c.toFixed(2).replace(/\.?0+$/, '')}x`; };
 const extractRemoteVersion = (s) => { const m = typeof s === 'string' && s.slice(0, 1200).match(/\/\/\s*@version\s+([0-9]+(?:\.[0-9]+)*)/); return m ? m[1] : null; };
 const isSafeUpdateUrl = (u) => typeof u === 'string' && u.startsWith(ALLOWED_UPDATE_PREFIX);
@@ -76,6 +77,8 @@ function patchMethod(obj, prop, wrap) {
 
 const cfg = Object.assign({}, DEFAULT_CFG, readJson(STORAGE_KEY, null));
 cfg.speed = clampSpeed(cfg.speed);
+cfg.menuCollapsed = cfg.menuCollapsed !== false;
+cfg.collapsedOpacity = clampOpacity(cfg.collapsedOpacity);
 const saveCfg = () => writeJson(STORAGE_KEY, cfg);
 
 const ua = String(navigator.userAgent || '');

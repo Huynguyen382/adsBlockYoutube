@@ -259,6 +259,7 @@ function applySpeed(next) {
   }
   const pill = document.getElementById('ytp-safari-speed-btn');
   if (pill) pill.textContent = `⚡ ${formatSpeed(cfg.speed)}`;
+  syncWatchBarState();
 }
 
 function openSleepSheet() {
@@ -319,6 +320,19 @@ function openControlSheet() {
   tabBtn.addEventListener('click', () => { cfg.singleTabEnabled = cfg.singleTabEnabled === false; saveCfg(); syncTab(); });
   syncTab();
 
+  const opVal = el('span', { id: 'ytp-safari-opacity-val', textContent: `${Math.round(cfg.collapsedOpacity * 100)}%` });
+  const opSlider = el('input', {
+    id: 'ytp-safari-opacity-slider', type: 'range', min: '0.15', max: '1', step: '0.05',
+    value: String(cfg.collapsedOpacity), className: 'ytp-ss-slider ytp-ss-opacity-slider'
+  });
+  opSlider.addEventListener('input', () => {
+    cfg.collapsedOpacity = clampOpacity(opSlider.value);
+    saveCfg();
+    opSlider.value = String(cfg.collapsedOpacity);
+    opVal.textContent = `${Math.round(cfg.collapsedOpacity * 100)}%`;
+    syncWatchBarState();
+  });
+
   const updBtn = el('button', {
     type: 'button', className: 'ytp-ss-update-btn', textContent: '🔄 Kiểm tra cập nhật từ GitHub',
     on: { click: async () => {
@@ -346,6 +360,10 @@ function openControlSheet() {
       ]),
       el('div', { className: 'ytp-ss-actions' }, [lockBtn, tabBtn]),
       logoBtn,
+      el('div', { className: 'ytp-ss-opacity-box' }, [
+        el('div', { className: 'ytp-ss-opacity-row' }, [el('span', { textContent: '👁 Độ mờ khi thu gọn' }), opVal]),
+        opSlider
+      ]),
       el('button', { id: 'ytp-safari-ctrl-sleep-btn', type: 'button', className: 'ytp-ss-sleep-btn', on: { click: () => { close(); openSleepSheet(); } } }),
       updBtn,
       el('button', { type: 'button', className: 'ytp-ss-close', textContent: 'Đóng', on: { click: close } })
@@ -353,6 +371,23 @@ function openControlSheet() {
   ]);
   (document.body || document.documentElement).appendChild(backdrop);
   refreshSleepUi();
+}
+
+function syncWatchBarState() {
+  const bar = document.getElementById('ytp-safari-watch-bar');
+  if (!bar) return;
+  const collapsed = cfg.menuCollapsed !== false;
+  const op = clampOpacity(cfg.collapsedOpacity);
+  bar.classList.toggle('is-collapsed', collapsed);
+  safe(() => bar.style.setProperty('--ytp-collapsed-opacity', String(op)));
+  bar.style.opacity = collapsed ? String(op) : '1';
+  const toggle = bar.querySelector('#ytp-safari-menu-toggle');
+  if (toggle) {
+    const sleepOn = st.sleepEndAt > Date.now();
+    toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    toggle.setAttribute('aria-label', collapsed ? 'Mở menu điều khiển' : 'Thu gọn menu điều khiển');
+    toggle.textContent = collapsed ? `⚡ ${formatSpeed(cfg.speed)}${sleepOn ? ' 🌙' : ''} ▸` : '◂';
+  }
 }
 
 function ensureInlineControls() {
@@ -363,9 +398,15 @@ function ensureInlineControls() {
   if (!isWatch && !isShorts) { if (bar) bar.remove(); return; }
   if (!bar) {
     bar = el('div', { id: 'ytp-safari-watch-bar', on: { click: (e) => e.stopPropagation() } }, [
-      el('button', { id: 'ytp-safari-speed-btn', type: 'button', textContent: `⚡ ${formatSpeed(cfg.speed)}`, on: { click: (e) => { e.preventDefault(); e.stopPropagation(); openControlSheet(); } } }),
-      el('button', { id: 'ytp-safari-pip-btn', type: 'button', textContent: '⧉ PiP', on: { click: (e) => { e.preventDefault(); e.stopPropagation(); triggerIosPip(false); } } }),
-      el('button', { id: 'ytp-safari-sleep-btn', type: 'button', textContent: '🌙 Hẹn giờ', on: { click: (e) => { e.preventDefault(); e.stopPropagation(); openSleepSheet(); } } })
+      el('button', {
+        id: 'ytp-safari-menu-toggle', type: 'button',
+        on: { click: (e) => { e.preventDefault(); e.stopPropagation(); cfg.menuCollapsed = !cfg.menuCollapsed; saveCfg(); syncWatchBarState(); } }
+      }),
+      el('div', { id: 'ytp-safari-menu-items', className: 'ytp-safari-menu-items' }, [
+        el('button', { id: 'ytp-safari-speed-btn', type: 'button', textContent: `⚡ ${formatSpeed(cfg.speed)}`, on: { click: (e) => { e.preventDefault(); e.stopPropagation(); openControlSheet(); } } }),
+        el('button', { id: 'ytp-safari-pip-btn', type: 'button', textContent: '⧉ PiP', on: { click: (e) => { e.preventDefault(); e.stopPropagation(); triggerIosPip(false); } } }),
+        el('button', { id: 'ytp-safari-sleep-btn', type: 'button', textContent: '🌙 Hẹn giờ', on: { click: (e) => { e.preventDefault(); e.stopPropagation(); openSleepSheet(); } } })
+      ])
     ]);
   }
   const spBtn = bar.querySelector('#ytp-safari-speed-btn');
@@ -376,10 +417,12 @@ function ensureInlineControls() {
     if (target) {
       bar.classList.remove('ytp-safari-bar-floating'); bar.classList.add('ytp-safari-bar-inline');
       if (bar.parentNode !== target || target.firstChild !== bar) target.insertBefore(bar, target.firstChild);
+      syncWatchBarState();
       return;
     }
   }
   bar.classList.remove('ytp-safari-bar-inline'); bar.classList.add('ytp-safari-bar-floating');
   const body = document.body || document.documentElement;
   if (body && bar.parentNode !== body) body.appendChild(bar);
+  syncWatchBarState();
 }

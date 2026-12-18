@@ -16,5 +16,7 @@ const DEFAULT_CFG = {
   hideBannerScrollLock: true,
   singleTabEnabled: true,
   speed: 1.0,
-  logoEnabled: true
+  logoEnabled: true,
+  menuCollapsed: true,
+  collapsedOpacity: 0.45
 };
