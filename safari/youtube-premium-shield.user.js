@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (iPhone Safari)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.3.12
+// @version      2.3.13
 // @description  Tối ưu riêng cho Safari iPhone: Chặn quảng cáo YouTube đa tầng luôn bật (mạng + JSON + CSS + 0ms fallback), thanh 1x–8x, PiP & Hẹn giờ ngủ dưới video, vuốt xuống hoặc bấm logo Premium để PiP về Trang chủ, phát tắt màn hình, tìm kiếm kiểu app và báo cập nhật từ GitHub.
 // @author       Huynguyen382
 // @match        https://youtube.com/*
@@ -24,11 +24,11 @@
     if (window.top && window.self && window.self !== window.top) return;
     if (window.location && window.location.hostname === 'music.youtube.com') return;
     if (window.__ytpSafariShieldActiveVersion) return;
-    window.__ytpSafariShieldActiveVersion = '2.3.12';
+    window.__ytpSafariShieldActiveVersion = '2.3.13';
   } catch (e) {
     return;
   }
-const SCRIPT_VERSION = '2.3.12';
+const SCRIPT_VERSION = '2.3.13';
 const STORAGE_KEY = '__ytp_safari_shield_v1';
 const SEARCH_HIST_KEY = '__ytp_safari_search_hist_v1';
 const SLEEP_STORAGE_KEY = '__ytp_safari_sleep_end_v1';
@@ -698,7 +698,10 @@ try { target.addEventListener(type, fn, opts); } finally { internalDepth--; }
 }
 const ensureAudioSession = () => safe(() => { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; });
 let lastBgAt = 0, lastFsExitAt = 0, lastPauseTapAt = 0, resumeAttempts = 0, intentionalMsPause = false, lastMode = 'inline';
-let lastPauseIntentAt = 0, lastHiddenPipPauseAt = 0, lastResumeAttemptAt = 0;
+let lastPauseIntentAt = 0, lastHiddenPipPauseAt = 0, lastResumeAttemptAt = 0, playInFlightSince = 0, lastPlayTryAt = 0;
+let bgWatchdogIds = [], resumeTimerIds = [];
+const clearBgWatchdog = () => { bgWatchdogIds.forEach((id) => clearTimeout(id)); bgWatchdogIds = []; };
+const clearResumeTimers = () => { resumeTimerIds.forEach((id) => clearTimeout(id)); resumeTimerIds = []; };
 const origSetActionHandler = safe(() => (navigator.mediaSession && typeof navigator.mediaSession.setActionHandler === 'function')
 ? navigator.mediaSession.setActionHandler.bind(navigator.mediaSession)
 : null, null);
@@ -710,6 +713,7 @@ const wrappedPause = function () {
 intentionalMsPause = true;
 st.shouldBePlaying = false;
 lastPauseIntentAt = Date.now();
+clearResumeTimers(); clearBgWatchdog();
 return handler.apply(this, arguments);
 };
 return orig.call(this, action, wrappedPause);
@@ -719,6 +723,7 @@ return orig.call(this, action, function () {
 intentionalMsPause = true;
 st.shouldBePlaying = false;
 lastPauseIntentAt = Date.now();
+clearResumeTimers(); clearBgWatchdog();
 forcePauseVideo(getActiveVideo(true));
 });
 }
@@ -756,12 +761,13 @@ if (v) { st.shouldBePlaying = true; intentionalMsPause = false; ensureAudioSessi
 });
 setH('pause', () => {
 intentionalMsPause = true; st.shouldBePlaying = false; lastPauseIntentAt = Date.now();
+clearResumeTimers(); clearBgWatchdog();
 forcePauseVideo(getActiveVideo(true));
 });
 setH('seekbackward', (d) => { const v = getActiveVideo(true); if (v) v.currentTime = Math.max(0, v.currentTime - ((d && d.seekOffset) || 10)); });
 setH('seekforward', (d) => { const v = getActiveVideo(true); if (v && Number.isFinite(v.duration) && v.duration > 0) v.currentTime = Math.min(v.duration, v.currentTime + ((d && d.seekOffset) || 10)); });
 }
-st.markIntentionalStop = () => { intentionalMsPause = true; st.shouldBePlaying = false; lastPauseIntentAt = Date.now(); };
+st.markIntentionalStop = () => { intentionalMsPause = true; st.shouldBePlaying = false; lastPauseIntentAt = Date.now(); clearResumeTimers(); clearBgWatchdog(); };
 let tryPlaySync = () => {};
 let safeResumeVideo = () => {};
 let shouldResumeNativePause = () => false;
@@ -794,8 +800,8 @@ if (cfg.bgPlayEnabled && !v.ended && !isUserPause(now) && (st.shouldBePlaying ||
 st.shouldBePlaying = true;
 lastBgAt = now;
 ensureAudioSession();
-safe(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'; });
-safeResumeVideo(v, [60, 200, 500, 1000, 1800]);
+safe(() => { if (navigator.mediaSession && navigator.mediaSession.playbackState !== 'playing') navigator.mediaSession.playbackState = 'playing'; });
+if (v.paused) safeResumeVideo(v, [160, 500, 1100], true);
 }
 return;
 }
@@ -1068,28 +1074,41 @@ return orig.call(this, n, v);
 });
 }
 addInt(window, 'navigate', (e) => { if (e && e.detail && e.detail.href === '/') st.lastHomeNavigateEventTime = Date.now(); }, true);
-tryPlaySync = (v) => {
-if (!cfg.bgPlayEnabled || !v || !v.paused || v.ended || !st.shouldBePlaying || isUserPause(Date.now())) return;
+tryPlaySync = (v, bypassThrottle) => {
+const now = Date.now();
+if (!cfg.bgPlayEnabled || !v || !v.paused || v.ended || !st.shouldBePlaying || isUserPause(now)) return;
+if (!bypassThrottle && ((playInFlightSince && now - playInFlightSince < 600) || now - lastPlayTryAt < 140)) return;
+lastPlayTryAt = now;
 ensureAudioSession();
-safe(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'; });
+safe(() => { if (navigator.mediaSession && navigator.mediaSession.playbackState !== 'playing') navigator.mediaSession.playbackState = 'playing'; });
 safe(() => {
 const p = v.play();
-if (p && p.catch) p.catch(() => safe(() => {
-if (getRealHidden() && isInPipMode(v) && st.shouldBePlaying && !isUserPause(Date.now())) {
-exitVideoPip(v);
-const p2 = v.play();
-if (p2 && p2.catch) p2.catch(() => safe(() => { const mp = getMoviePlayer(); if (mp && mp.playVideo) mp.playVideo(); }));
-return;
+if (p && typeof p.then === 'function') {
+if (v.paused) playInFlightSince = now;
+p.then(
+() => { playInFlightSince = 0; },
+(err) => {
+playInFlightSince = 0;
+if (err && err.name === 'AbortError') return;
+if (!getRealHidden() && !isInPipMode(v) && st.shouldBePlaying && !isUserPause(Date.now()) && v.paused) {
+safe(() => { const mp = getMoviePlayer(); if (mp && mp.playVideo) mp.playVideo(); });
 }
-const mp = getMoviePlayer();
-if (mp && mp.playVideo) mp.playVideo();
-}));
+}
+);
+}
 });
 };
-safeResumeVideo = (v, delays) => {
+safeResumeVideo = (v, delays, bypassThrottle) => {
+clearResumeTimers();
 if (!v || v.ended || !st.shouldBePlaying) return;
+tryPlaySync(v, bypassThrottle);
+resumeTimerIds = delays.map((ms) => setTimeout(() => {
+if (!cfg.bgPlayEnabled || !v || !v.paused || v.ended || !st.shouldBePlaying || isUserPause(Date.now())) {
+clearResumeTimers();
+return;
+}
 tryPlaySync(v);
-delays.forEach((ms) => setTimeout(() => tryPlaySync(v), ms));
+}, ms));
 };
 let hiddenSince = 0, pausedAtHide = false, recoveryArmedUntil = 0, recoveryRunning = false;
 st.resetRecovery = () => { recoveryArmedUntil = 0; };
@@ -1154,8 +1173,6 @@ else stopFloatingPipForNewVideo(fp);
 }
 if (isRecoveryArmed() && t === getActiveVideo(true)) scheduleResumeRecovery(t);
 };
-let bgWatchdogIds = [];
-const clearBgWatchdog = () => { bgWatchdogIds.forEach((id) => clearTimeout(id)); bgWatchdogIds = []; };
 let lastWakeHandledAt = 0;
 const WAKE_EVENTS = new Set(['visibilitychange', 'webkitvisibilitychange', 'pageshow', 'focus', 'resume']);
 const onBgEvent = (e) => {
@@ -1173,6 +1190,7 @@ const now = Date.now();
 if (now - lastWakeHandledAt < 80) return;
 lastWakeHandledAt = now;
 clearBgWatchdog();
+clearResumeTimers();
 if (st.protectedPipVideo && !isInPipMode(st.protectedPipVideo) && now - st.lastHomePipNavTime > 5000 &&
 (st.protectedPipVideo.paused || st.protectedPipVideo.ended || isWatchOrShortsPath())) {
 releasePipProtection(false);
@@ -1190,26 +1208,19 @@ if (!cfg.bgPlayEnabled || !isBgPlayActiveNow()) return;
 if (e.type === 'blur' && !hiddenNow) return;
 if (e.type === 'pagehide' || e.type === 'freeze' || hiddenNow) {
 const now = Date.now();
-if (now - lastBgAt > 300) resumeAttempts = 0;
+if (now - lastBgAt < 250) {
+if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+return;
+}
+if (now - lastBgAt > 5000) resumeAttempts = 0;
 lastBgAt = now; ensureAudioSession();
-safe(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'; });
+safe(() => { if (navigator.mediaSession && navigator.mediaSession.playbackState !== 'playing') navigator.mediaSession.playbackState = 'playing'; });
 if (v && st.shouldBePlaying && !v.ended) {
-const pipHideTime = Number(v.currentTime) || 0;
 if (v.paused) tryPlaySync(v);
 clearBgWatchdog();
-bgWatchdogIds = [120, 350, 750, 1400, 2400].map((ms) => setTimeout(() => {
-if (!cfg.bgPlayEnabled || !st.shouldBePlaying || !v || v.ended || isUserPause(Date.now())) return;
-if (v.paused) {
-if (!isInPipMode(v) || getRealHidden()) {
-if (ms >= 120 && getRealHidden() && isInPipMode(v)) exitVideoPip(v);
-tryPlaySync(v);
-}
-} else if (ms >= 750 && getRealHidden() && isInPipMode(v) && (v.readyState || 0) >= 2 && v.networkState !== 2 && (Number(v.currentTime) || 0) <= pipHideTime + 0.05) {
-exitVideoPip(v);
-ensureAudioSession();
-safe(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'; });
-safe(() => { const p = v.play(); if (p && p.catch) p.catch(() => {}); });
-}
+bgWatchdogIds = [250, 750, 1500].map((ms) => setTimeout(() => {
+if (!cfg.bgPlayEnabled || !st.shouldBePlaying || !v || v.ended || isUserPause(Date.now())) { clearBgWatchdog(); return; }
+if (v.paused && (!isInPipMode(v) || getRealHidden())) tryPlaySync(v);
 }, ms));
 }
 }
@@ -1284,23 +1295,38 @@ safe(() => { v.preservesPitch = true; v.webkitPreservesPitch = true; v.playbackR
 addInt(v, 'loadedmetadata', () => { st.lastVideoLoadAt = Date.now(); st.activeVideoRef = v; syncRate(); runFallbackAdSkipper(); });
 addInt(v, 'play', () => {
 st.activeVideoRef = v;
-resumeAttempts = 0; intentionalMsPause = false; st.shouldBePlaying = true;
-ensureAudioSession(); syncRate(); runFallbackAdSkipper(); claimActiveYouTubeTab('play');
+playInFlightSince = 0;
+intentionalMsPause = false; st.shouldBePlaying = true;
+clearResumeTimers();
+clearBgWatchdog();
+ensureAudioSession(); syncRate(); runFallbackAdSkipper();
+if (!st.getRealHidden()) {
+resumeAttempts = 0;
+claimActiveYouTubeTab('play');
 setupMediaSession();
-safe(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'; });
+}
+safe(() => { if (navigator.mediaSession && navigator.mediaSession.playbackState !== 'playing') navigator.mediaSession.playbackState = 'playing'; });
 });
 addInt(v, 'playing', () => {
 st.activeVideoRef = v;
-resumeAttempts = 0; intentionalMsPause = false; st.shouldBePlaying = true; ensureAudioSession();
+playInFlightSince = 0;
+intentionalMsPause = false; st.shouldBePlaying = true;
+clearResumeTimers();
+clearBgWatchdog();
+if (!st.getRealHidden() || Date.now() - lastResumeAttemptAt > 1500) resumeAttempts = 0;
+ensureAudioSession();
 runFallbackAdSkipper();
 });
 addInt(v, 'ended', () => {
 st.shouldBePlaying = false;
+clearResumeTimers();
+clearBgWatchdog();
 if (v === st.protectedPipVideo && !isWatchOrShortsPath()) {
 setTimeout(() => { if (v === st.protectedPipVideo && v.ended && !isInPipMode(v)) releasePipProtection(false); else syncPipHomeOverlayClass(); }, 1200);
 }
 });
 addInt(v, 'timeupdate', () => {
+if (resumeAttempts > 0 && !v.paused && Date.now() - lastResumeAttemptAt > 2000) resumeAttempts = 0;
 if (st.sleepEndAt > 0 && Date.now() >= st.sleepEndAt) triggerSleepStop(v);
 runFallbackAdSkipper();
 });
@@ -1334,11 +1360,11 @@ addInt(v, 'webkitendfullscreen', () => { lastFsExitAt = Date.now(); if (st.shoul
 addInt(v, 'pause', (e) => {
 const now = Date.now();
 st.lastVideoPauseAt = now;
-if (!cfg.bgPlayEnabled || v.ended) { st.shouldBePlaying = false; return; }
-if (intentionalMsPause) { intentionalMsPause = false; st.shouldBePlaying = false; return; }
-if (isUserPause(now)) { st.shouldBePlaying = false; return; }
+if (!cfg.bgPlayEnabled || v.ended) { st.shouldBePlaying = false; clearResumeTimers(); return; }
+if (intentionalMsPause) { intentionalMsPause = false; st.shouldBePlaying = false; clearResumeTimers(); clearBgWatchdog(); return; }
+if (isUserPause(now)) { st.shouldBePlaying = false; clearResumeTimers(); clearBgWatchdog(); return; }
 if (now - lastResumeAttemptAt > 5000) resumeAttempts = 0;
-if (shouldResumeNativePause(v, now) && resumeAttempts < 6) {
+if (shouldResumeNativePause(v, now) && resumeAttempts < 4) {
 const wasHiddenPip = Boolean(st.getRealHidden() && (isInPipMode(v) || v === st.protectedPipVideo));
 if (wasHiddenPip) {
 lastHiddenPipPauseAt = now;
@@ -1347,17 +1373,12 @@ lastBgAt = now;
 resumeAttempts++;
 lastResumeAttemptAt = now;
 if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
-if (wasHiddenPip && isInPipMode(v)) {
-tryPlaySync(v);
-[120, 350, 800, 1500].forEach((ms) => setTimeout(() => {
-if (!cfg.bgPlayEnabled || !st.shouldBePlaying || v.ended || isUserPause(Date.now()) || !v.paused) return;
-if (ms === 120 && st.getRealHidden() && isInPipMode(v)) exitVideoPip(v);
-tryPlaySync(v);
-}, ms));
+safeResumeVideo(v, wasHiddenPip ? [200, 600, 1200] : [120, 350, 800, 1500]);
 } else {
-safeResumeVideo(v, [80, 260, 600, 1100, 1800]);
+st.shouldBePlaying = false;
+clearResumeTimers();
+clearBgWatchdog();
 }
-} else st.shouldBePlaying = false;
 }, true);
 }
 syncRate();

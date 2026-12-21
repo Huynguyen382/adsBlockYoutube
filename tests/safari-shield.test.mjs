@@ -979,7 +979,7 @@ test('1b. Clean boot on iPhone Safari UA sets version, audioSession, watch bar, 
 
   env.loadScript(scriptCode);
 
-  assert.equal(env.win.__ytpSafariShieldActiveVersion, '2.3.12', 'active version should be 2.3.12');
+  assert.equal(env.win.__ytpSafariShieldActiveVersion, '2.3.13', 'active version should be 2.3.13');
   assert.equal(env.navigator.audioSession.type, 'playback', 'audioSession should be playback');
   assert.ok(env.doc.getElementById('ytp-safari-watch-bar'), 'watch bar should be created on /watch');
   assert.ok(env.doc.head.querySelector('style'), 'CSS style tag should be injected');
@@ -1003,9 +1003,9 @@ test('1d. Early exit inside embedded iframe', () => {
   assert.equal(env.ctx.JSON.parse, origParse, 'should NOT patch JSON.parse inside iframe');
 });
 
-test('1e. Single-source-of-truth version sync (safari/version.json === @version === SCRIPT_VERSION === 2.3.12)', () => {
+test('1e. Single-source-of-truth version sync (safari/version.json === @version === SCRIPT_VERSION === 2.3.13)', () => {
   const verJson = JSON.parse(fs.readFileSync(VERSION_JSON_PATH, 'utf8'));
-  assert.equal(verJson.version, '2.3.12', 'safari/version.json must be 2.3.12');
+  assert.equal(verJson.version, '2.3.13', 'safari/version.json must be 2.3.13');
   const headerMatch = scriptCode.match(/\/\/\s*@version\s+([0-9]+(?:\.[0-9]+)*)/);
   assert.ok(headerMatch, '@version header must exist');
   assert.equal(headerMatch[1], verJson.version, '@version header must match safari/version.json');
@@ -2367,8 +2367,8 @@ test('35. Control sheet update button disables during check and re-enables in fi
     status: 200,
     url: 'version.json',
     headers: { get: () => 'application/json' },
-    async json() { return { version: '2.3.12' }; },
-    async text() { return '{"version":"2.3.12"}'; },
+    async json() { return { version: '2.3.13' }; },
+    async text() { return '{"version":"2.3.13"}'; },
     clone() { return this; },
   });
   await env.flushMicrotasks(15);
@@ -2519,12 +2519,14 @@ test('40. compactJs() preserves multiline template literals, ++/-- division, and
 });
 
 // ----------------------------------------------------------------------------
-// 41. PiP + Lock Screen: native pause in PiP resumes audio (and exits PiP on play() rejection/stall)
+// 41. PiP + Lock Screen: resumes native pause cleanly WITHOUT tearing down PiP or calling mp.playVideo()
 // ----------------------------------------------------------------------------
-test('41. PiP + Lock Screen resumes native pause and falls back to inline audio if PiP play() stalls/rejects', async () => {
+test('41. PiP + Lock Screen resumes native pause without destroying PiP or escalating play() rejection', async () => {
   const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=piplock1' });
   const mp = env.doc.createElement('div');
   mp.id = 'movie_player';
+  let mpPlayVideoCalls = 0;
+  mp.playVideo = () => { mpPlayVideoCalls++; };
   const video = env.doc.createElement('video');
   video.classList.add('html5-main-video');
   video.currentTime = 42;
@@ -2547,70 +2549,58 @@ test('41. PiP + Lock Screen resumes native pause and falls back to inline audio 
   // Simulate iOS natively pausing the PiP video on lock screen (not user pause!)
   video.paused = true;
   video.dispatchEvent(new env.MockEvent('pause', { bubbles: true }));
-  env.advanceTime(150);
+  env.advanceTime(250);
   assert.equal(video.paused, false, 'PiP video paused by iOS on lock screen MUST auto-resume');
+  assert.equal(video.webkitPresentationMode, 'picture-in-picture', 'PiP session MUST stay intact (never forcibly torn down while locked)');
 
-  // Now simulate iOS frozen PiP where play() rejects while still in picture-in-picture
+  // Even if play() momentarily rejects while locked in PiP, must NOT call exitVideoPip() or mp.playVideo()
   const origPlay = video.play.bind(video);
-  let rejectWhilePip = true;
+  let failOnce = true;
   video.play = function () {
-    if (rejectWhilePip && this.webkitPresentationMode === 'picture-in-picture') {
-      return Promise.reject(new Error('AVPictureInPictureController suspended'));
+    if (failOnce) {
+      failOnce = false;
+      return Promise.reject(Object.assign(new Error('interrupted'), { name: 'AbortError' }));
     }
     return origPlay();
   };
+  env.advanceTime(6000);
   video.paused = true;
   video.dispatchEvent(new env.MockEvent('pause', { bubbles: true }));
-  env.advanceTime(400);
   await env.flushMicrotasks();
-  assert.equal(video.webkitPresentationMode, 'inline', 'frozen PiP on lock screen should cleanly exit to inline for background audio');
-  assert.equal(video.paused, false, 'audio must resume playing after exiting frozen PiP on lock screen');
+  env.advanceTime(250);
+  assert.equal(video.webkitPresentationMode, 'picture-in-picture', 'AbortError/rejection while locked must NOT tear down PiP');
+  assert.equal(mpPlayVideoCalls, 0, 'must NOT hammer YouTube mp.playVideo() while hidden in PiP');
+  assert.equal(video.paused, false, 'retry cleanly resumes audio after transient rejection');
 });
 
 // ----------------------------------------------------------------------------
-// 42. PiP + Lock Screen silent freeze (paused=false, currentTime stuck) vs app switch (currentTime advancing)
+// 42. PiP background throttling & duplicate hide events do NOT destroy PiP or spawn timer storms
 // ----------------------------------------------------------------------------
-test('42. PiP silent lock-screen freeze exits PiP & replays audio, while app-switch with advancing time keeps PiP', () => {
-  // Case A: App switch (Safari hidden, PiP keeps advancing currentTime) -> PiP stays intact
-  const envA = createMockEnv({ url: 'https://m.youtube.com/watch?v=pipapp1' });
-  const mpA = envA.doc.createElement('div');
-  mpA.id = 'movie_player';
-  const vA = envA.doc.createElement('video');
-  vA.classList.add('html5-main-video');
-  vA.currentTime = 20;
-  mpA.appendChild(vA);
-  envA.doc.body.appendChild(mpA);
-  envA.loadScript(scriptCode);
-  vA.play();
-  envA.doc.getElementById('ytp-safari-pip-btn').click();
-  assert.equal(vA.webkitPresentationMode, 'picture-in-picture');
+test('42. PiP with throttled background currentTime keeps PiP intact and deduplicates hide event bursts', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=pipapp1' });
+  const mp = env.doc.createElement('div');
+  mp.id = 'movie_player';
+  const v = env.doc.createElement('video');
+  v.classList.add('html5-main-video');
+  v.currentTime = 20;
+  mp.appendChild(v);
+  env.doc.body.appendChild(mp);
+  env.loadScript(scriptCode);
+  v.play();
+  env.doc.getElementById('ytp-safari-pip-btn').click();
+  assert.equal(v.webkitPresentationMode, 'picture-in-picture');
 
-  envA.setRealHidden(true);
-  envA.doc.dispatchEvent(new envA.MockEvent('visibilitychange', { bubbles: true }));
-  vA.currentTime = 21.5; // advancing normally while floating over another app
-  envA.advanceTime(1500);
-  assert.equal(vA.webkitPresentationMode, 'picture-in-picture', 'PiP advancing over another app must NOT be exited');
+  const playCallsBefore = v._playCalls;
+  // Simulate Safari firing visibilitychange + webkitvisibilitychange + pagehide back-to-back on screen lock
+  env.setRealHidden(true);
+  env.doc.dispatchEvent(new env.MockEvent('visibilitychange', { bubbles: true }));
+  env.doc.dispatchEvent(new env.MockEvent('webkitvisibilitychange', { bubbles: true }));
+  env.win.dispatchEvent(new env.MockEvent('pagehide', { bubbles: true }));
 
-  // Case B: Lock screen silent freeze (Safari hidden, paused=false, currentTime frozen at 20)
-  const envB = createMockEnv({ url: 'https://m.youtube.com/watch?v=pipfreeze1' });
-  const mpB = envB.doc.createElement('div');
-  mpB.id = 'movie_player';
-  const vB = envB.doc.createElement('video');
-  vB.classList.add('html5-main-video');
-  vB.currentTime = 20;
-  mpB.appendChild(vB);
-  envB.doc.body.appendChild(mpB);
-  envB.loadScript(scriptCode);
-  vB.play();
-  envB.doc.getElementById('ytp-safari-pip-btn').click();
-  const playCountBefore = vB._playCalls;
-
-  envB.setRealHidden(true);
-  envB.doc.dispatchEvent(new envB.MockEvent('visibilitychange', { bubbles: true }));
-  // currentTime does NOT advance at all for 800ms -> silent PiP stall on lock screen
-  envB.advanceTime(800);
-  assert.equal(vB.webkitPresentationMode, 'inline', 'silently frozen PiP on lock screen should drop to inline');
-  assert.ok(vB._playCalls > playCountBefore, 'should call play() to restore background audio');
+  // Even if WebKit throttles currentTime updates in background (stays at 20 for 2s), PiP must NOT be exited!
+  env.advanceTime(2000);
+  assert.equal(v.webkitPresentationMode, 'picture-in-picture', 'throttled background currentTime must NEVER tear down PiP');
+  assert.equal(v._playCalls, playCallsBefore, 'already-playing PiP must not be spammed with redundant play() calls');
 });
 
 // ----------------------------------------------------------------------------
@@ -2789,9 +2779,9 @@ test('47. Premium logo syncs stale initial fill on post-boot 200ms timer without
 });
 
 // ----------------------------------------------------------------------------
-// 48. Exact user scenario: PiP -> iPhone Home Screen (>60s) -> Lock Screen (NO new visibilitychange!)
+// 48. PiP -> iPhone Home Screen (>60s) -> Lock Screen resumes cleanly & halts infinite pause<->play bounce
 // ----------------------------------------------------------------------------
-test('48. PiP -> iPhone Home Screen (>60s) -> Lock Screen resumes audio immediately and exits frozen PiP at 120ms', () => {
+test('48. PiP -> iPhone Home (>60s) -> Lock Screen resumes audio without exiting PiP and caps rapid pause/play bounces', () => {
   const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=piphomelock1' });
   const mp = env.doc.createElement('div');
   mp.id = 'movie_player';
@@ -2816,25 +2806,26 @@ test('48. PiP -> iPhone Home Screen (>60s) -> Lock Screen resumes audio immediat
   assert.equal(video.webkitPresentationMode, 'picture-in-picture', 'PiP stays active on iPhone Home Screen');
 
   // 3. Press Power button to LOCK screen -> Safari does NOT fire visibilitychange again, iOS fires native pause!
-  // Simulate iOS blocking play() while still stuck in PiP (resolved Promise but stays paused) until PiP exits to inline
-  const origPlay = video.play.bind(video);
-  video.play = function () {
-    if (this.webkitPresentationMode === 'picture-in-picture') {
-      return Promise.resolve(); // silently ignored by frozen AVPictureInPictureController
-    }
-    return origPlay();
-  };
   video.paused = true;
   video.dispatchEvent(new env.MockEvent('pause', { bubbles: true }));
-
-  // Within 120ms (before iOS suspends WebContent), script must exit frozen PiP to inline and resume audio!
-  env.advanceTime(130);
-  assert.equal(video.webkitPresentationMode, 'inline', 'must exit frozen PiP at 120ms when paused on lock screen after >60s on Home');
-  assert.equal(video.paused, false, 'audio MUST resume playing after locking screen from iPhone Home Screen');
+  env.advanceTime(250);
+  assert.equal(video.paused, false, 'audio MUST resume cleanly after locking screen from iPhone Home Screen');
+  assert.equal(video.webkitPresentationMode, 'picture-in-picture', 'PiP must stay intact without destructive exitVideoPip');
 
   // JS pause() from YouTube while hidden+PiP after >60s must also be blocked
   video.pause();
   assert.equal(video.paused, false, 'YouTube JS pause() must remain blocked while hidden PiP is active');
+
+  // 4. Anti-lag guard: simulate iOS violently re-pausing right after every play() in background (must cap at 4 attempts, never infinite loop!)
+  env.advanceTime(6000);
+  const callsBeforeStorm = video._playCalls;
+  for (let i = 0; i < 10; i++) {
+    video.paused = true;
+    video.dispatchEvent(new env.MockEvent('pause', { bubbles: true }));
+    env.advanceTime(200);
+  }
+  const stormCalls = video._playCalls - callsBeforeStorm;
+  assert.ok(stormCalls <= 4, `rapid background pause/play storm MUST be capped at <=4 attempts to prevent Safari lag (got ${stormCalls})`);
 });
 
 // ----------------------------------------------------------------------------
