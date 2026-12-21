@@ -24,6 +24,7 @@ const st = {
   sleepEndAt: 0,
   sleepTimeoutId: null,
   sleepIntervalId: null,
+  menuCollapseTimeoutId: null,
   bannerLockBound: false,
   bannerRafPending: false,
   lastSnapAt: 0,

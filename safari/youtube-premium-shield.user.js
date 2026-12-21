@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Premium Shield (iPhone Safari)
 // @namespace    https://github.com/Huynguyen382/adsBlockYoutube
-// @version      2.3.13
+// @version      2.3.14
 // @description  Tối ưu riêng cho Safari iPhone: Chặn quảng cáo YouTube đa tầng luôn bật (mạng + JSON + CSS + 0ms fallback), thanh 1x–8x, PiP & Hẹn giờ ngủ dưới video, vuốt xuống hoặc bấm logo Premium để PiP về Trang chủ, phát tắt màn hình, tìm kiếm kiểu app và báo cập nhật từ GitHub.
 // @author       Huynguyen382
 // @match        https://youtube.com/*
@@ -24,11 +24,11 @@
     if (window.top && window.self && window.self !== window.top) return;
     if (window.location && window.location.hostname === 'music.youtube.com') return;
     if (window.__ytpSafariShieldActiveVersion) return;
-    window.__ytpSafariShieldActiveVersion = '2.3.13';
+    window.__ytpSafariShieldActiveVersion = '2.3.14';
   } catch (e) {
     return;
   }
-const SCRIPT_VERSION = '2.3.13';
+const SCRIPT_VERSION = '2.3.14';
 const STORAGE_KEY = '__ytp_safari_shield_v1';
 const SEARCH_HIST_KEY = '__ytp_safari_search_hist_v1';
 const SLEEP_STORAGE_KEY = '__ytp_safari_sleep_end_v1';
@@ -153,6 +153,7 @@ adObservedIsShorts: false,
 sleepEndAt: 0,
 sleepTimeoutId: null,
 sleepIntervalId: null,
+menuCollapseTimeoutId: null,
 bannerLockBound: false,
 bannerRafPending: false,
 lastSnapAt: 0,
@@ -2126,10 +2127,35 @@ el('button', { type: 'button', className: 'ytp-ss-close', textContent: 'Đóng',
 (document.body || document.documentElement).appendChild(backdrop);
 refreshSleepUi();
 }
+const MENU_AUTO_COLLAPSE_MS = 5000;
+function clearMenuAutoCollapse() {
+if (st.menuCollapseTimeoutId) {
+clearTimeout(st.menuCollapseTimeoutId);
+st.menuCollapseTimeoutId = null;
+}
+}
+function scheduleMenuAutoCollapse(reset = true) {
+if (cfg.menuCollapsed !== false) { clearMenuAutoCollapse(); return; }
+if (!reset && st.menuCollapseTimeoutId) return;
+clearMenuAutoCollapse();
+st.menuCollapseTimeoutId = setTimeout(() => {
+st.menuCollapseTimeoutId = null;
+if (cfg.menuCollapsed !== false) return;
+if (document.getElementById('ytp-safari-sheet-backdrop') || document.getElementById('ytp-safari-sleep-backdrop')) {
+scheduleMenuAutoCollapse(true);
+return;
+}
+if (!document.getElementById('ytp-safari-watch-bar')) return;
+cfg.menuCollapsed = true;
+saveCfg();
+syncWatchBarState();
+}, MENU_AUTO_COLLAPSE_MS);
+}
 function syncWatchBarState() {
 const bar = document.getElementById('ytp-safari-watch-bar');
-if (!bar) return;
+if (!bar) { clearMenuAutoCollapse(); return; }
 const collapsed = cfg.menuCollapsed !== false;
+if (collapsed) clearMenuAutoCollapse();
 const op = clampOpacity(cfg.collapsedOpacity);
 bar.classList.toggle('is-collapsed', collapsed);
 safe(() => bar.style.setProperty('--ytp-collapsed-opacity', String(op)));
@@ -2152,7 +2178,7 @@ const legacy = document.getElementById('ytp-safari-mini-bar');
 if (legacy) legacy.remove();
 const path = window.location.pathname || '', isWatch = /^\/(?:watch(?:\/|$)|live\/[^/?#]+)/.test(path), isShorts = /^\/shorts(?:\/|$)/.test(path);
 let bar = document.getElementById('ytp-safari-watch-bar');
-if (!isWatch && !isShorts) { if (bar) bar.remove(); return; }
+if (!isWatch && !isShorts) { clearMenuAutoCollapse(); if (bar) bar.remove(); return; }
 if (!document.getElementById('ytp-shield-safari-css') && typeof injectStyle === 'function') injectStyle();
 if (bar && (!bar.querySelector('#ytp-safari-menu-toggle') || !bar.querySelector('#ytp-safari-menu-items'))) {
 bar.remove();
@@ -2170,13 +2196,14 @@ if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation
 cfg.menuCollapsed = !(cfg.menuCollapsed !== false);
 saveCfg();
 syncWatchBarState();
+if (!cfg.menuCollapsed) scheduleMenuAutoCollapse(true);
 }
 }
 }),
 el('div', { id: 'ytp-safari-menu-items', className: 'ytp-safari-menu-items' }, [
-el('button', { id: 'ytp-safari-speed-btn', type: 'button', textContent: `⚡ ${formatSpeed(cfg.speed)}`, on: { click: (e) => { e.preventDefault(); e.stopPropagation(); openControlSheet(); } } }),
-el('button', { id: 'ytp-safari-pip-btn', type: 'button', textContent: '⧉ PiP', on: { click: (e) => { e.preventDefault(); e.stopPropagation(); triggerIosPip(false); } } }),
-el('button', { id: 'ytp-safari-sleep-btn', type: 'button', textContent: '🌙 Hẹn giờ', on: { click: (e) => { e.preventDefault(); e.stopPropagation(); openSleepSheet(); } } })
+el('button', { id: 'ytp-safari-speed-btn', type: 'button', textContent: `⚡ ${formatSpeed(cfg.speed)}`, on: { click: (e) => { e.preventDefault(); e.stopPropagation(); scheduleMenuAutoCollapse(true); openControlSheet(); } } }),
+el('button', { id: 'ytp-safari-pip-btn', type: 'button', textContent: '⧉ PiP', on: { click: (e) => { e.preventDefault(); e.stopPropagation(); scheduleMenuAutoCollapse(true); triggerIosPip(false); } } }),
+el('button', { id: 'ytp-safari-sleep-btn', type: 'button', textContent: '🌙 Hẹn giờ', on: { click: (e) => { e.preventDefault(); e.stopPropagation(); scheduleMenuAutoCollapse(true); openSleepSheet(); } } })
 ])
 ]);
 }
@@ -2189,6 +2216,7 @@ if (target) {
 bar.classList.remove('ytp-safari-bar-floating'); bar.classList.add('ytp-safari-bar-inline');
 if (bar.parentNode !== target || target.firstChild !== bar) target.insertBefore(bar, target.firstChild);
 syncWatchBarState();
+if (cfg.menuCollapsed === false) scheduleMenuAutoCollapse(false);
 return;
 }
 }
@@ -2196,6 +2224,7 @@ bar.classList.remove('ytp-safari-bar-inline'); bar.classList.add('ytp-safari-bar
 const body = document.body || document.documentElement;
 if (body && bar.parentNode !== body) body.appendChild(bar);
 syncWatchBarState();
+if (cfg.menuCollapsed === false) scheduleMenuAutoCollapse(false);
 }
 const suggestCache = new Map();
 function mkUiSvg(d, size = 20) {

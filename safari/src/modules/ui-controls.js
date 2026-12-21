@@ -373,10 +373,38 @@ function openControlSheet() {
   refreshSleepUi();
 }
 
+const MENU_AUTO_COLLAPSE_MS = 5000;
+
+function clearMenuAutoCollapse() {
+  if (st.menuCollapseTimeoutId) {
+    clearTimeout(st.menuCollapseTimeoutId);
+    st.menuCollapseTimeoutId = null;
+  }
+}
+
+function scheduleMenuAutoCollapse(reset = true) {
+  if (cfg.menuCollapsed !== false) { clearMenuAutoCollapse(); return; }
+  if (!reset && st.menuCollapseTimeoutId) return;
+  clearMenuAutoCollapse();
+  st.menuCollapseTimeoutId = setTimeout(() => {
+    st.menuCollapseTimeoutId = null;
+    if (cfg.menuCollapsed !== false) return;
+    if (document.getElementById('ytp-safari-sheet-backdrop') || document.getElementById('ytp-safari-sleep-backdrop')) {
+      scheduleMenuAutoCollapse(true);
+      return;
+    }
+    if (!document.getElementById('ytp-safari-watch-bar')) return;
+    cfg.menuCollapsed = true;
+    saveCfg();
+    syncWatchBarState();
+  }, MENU_AUTO_COLLAPSE_MS);
+}
+
 function syncWatchBarState() {
   const bar = document.getElementById('ytp-safari-watch-bar');
-  if (!bar) return;
+  if (!bar) { clearMenuAutoCollapse(); return; }
   const collapsed = cfg.menuCollapsed !== false;
+  if (collapsed) clearMenuAutoCollapse();
   const op = clampOpacity(cfg.collapsedOpacity);
   bar.classList.toggle('is-collapsed', collapsed);
   safe(() => bar.style.setProperty('--ytp-collapsed-opacity', String(op)));
@@ -400,7 +428,7 @@ function ensureInlineControls() {
   if (legacy) legacy.remove();
   const path = window.location.pathname || '', isWatch = /^\/(?:watch(?:\/|$)|live\/[^/?#]+)/.test(path), isShorts = /^\/shorts(?:\/|$)/.test(path);
   let bar = document.getElementById('ytp-safari-watch-bar');
-  if (!isWatch && !isShorts) { if (bar) bar.remove(); return; }
+  if (!isWatch && !isShorts) { clearMenuAutoCollapse(); if (bar) bar.remove(); return; }
   if (!document.getElementById('ytp-shield-safari-css') && typeof injectStyle === 'function') injectStyle();
   if (bar && (!bar.querySelector('#ytp-safari-menu-toggle') || !bar.querySelector('#ytp-safari-menu-items'))) {
     bar.remove();
@@ -418,13 +446,14 @@ function ensureInlineControls() {
             cfg.menuCollapsed = !(cfg.menuCollapsed !== false);
             saveCfg();
             syncWatchBarState();
+            if (!cfg.menuCollapsed) scheduleMenuAutoCollapse(true);
           }
         }
       }),
       el('div', { id: 'ytp-safari-menu-items', className: 'ytp-safari-menu-items' }, [
-        el('button', { id: 'ytp-safari-speed-btn', type: 'button', textContent: `⚡ ${formatSpeed(cfg.speed)}`, on: { click: (e) => { e.preventDefault(); e.stopPropagation(); openControlSheet(); } } }),
-        el('button', { id: 'ytp-safari-pip-btn', type: 'button', textContent: '⧉ PiP', on: { click: (e) => { e.preventDefault(); e.stopPropagation(); triggerIosPip(false); } } }),
-        el('button', { id: 'ytp-safari-sleep-btn', type: 'button', textContent: '🌙 Hẹn giờ', on: { click: (e) => { e.preventDefault(); e.stopPropagation(); openSleepSheet(); } } })
+        el('button', { id: 'ytp-safari-speed-btn', type: 'button', textContent: `⚡ ${formatSpeed(cfg.speed)}`, on: { click: (e) => { e.preventDefault(); e.stopPropagation(); scheduleMenuAutoCollapse(true); openControlSheet(); } } }),
+        el('button', { id: 'ytp-safari-pip-btn', type: 'button', textContent: '⧉ PiP', on: { click: (e) => { e.preventDefault(); e.stopPropagation(); scheduleMenuAutoCollapse(true); triggerIosPip(false); } } }),
+        el('button', { id: 'ytp-safari-sleep-btn', type: 'button', textContent: '🌙 Hẹn giờ', on: { click: (e) => { e.preventDefault(); e.stopPropagation(); scheduleMenuAutoCollapse(true); openSleepSheet(); } } })
       ])
     ]);
   }
@@ -437,6 +466,7 @@ function ensureInlineControls() {
       bar.classList.remove('ytp-safari-bar-floating'); bar.classList.add('ytp-safari-bar-inline');
       if (bar.parentNode !== target || target.firstChild !== bar) target.insertBefore(bar, target.firstChild);
       syncWatchBarState();
+      if (cfg.menuCollapsed === false) scheduleMenuAutoCollapse(false);
       return;
     }
   }
@@ -444,4 +474,5 @@ function ensureInlineControls() {
   const body = document.body || document.documentElement;
   if (body && bar.parentNode !== body) body.appendChild(bar);
   syncWatchBarState();
+  if (cfg.menuCollapsed === false) scheduleMenuAutoCollapse(false);
 }

@@ -1,6 +1,6 @@
 # Hướng dẫn Cài đặt & Sử dụng YouTube Premium Shield trên iPhone Safari
 
-Nhánh `feat/safari-background-play` được xây dựng **thuần túy và tối ưu riêng cho Safari trên iPhone** dưới dạng Userscript (`v2.3.13`). Bạn chỉ cần mất **2 phút cài trực tiếp trên iPhone** — **miễn phí, dùng vĩnh viễn, không cần máy Mac hay Xcode**.
+Nhánh `feat/safari-background-play` được xây dựng **thuần túy và tối ưu riêng cho Safari trên iPhone** dưới dạng Userscript (`v2.3.14`). Bạn chỉ cần mất **2 phút cài trực tiếp trên iPhone** — **miễn phí, dùng vĩnh viễn, không cần máy Mac hay Xcode**.
 
 ---
 

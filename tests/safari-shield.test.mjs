@@ -979,7 +979,7 @@ test('1b. Clean boot on iPhone Safari UA sets version, audioSession, watch bar, 
 
   env.loadScript(scriptCode);
 
-  assert.equal(env.win.__ytpSafariShieldActiveVersion, '2.3.13', 'active version should be 2.3.13');
+  assert.equal(env.win.__ytpSafariShieldActiveVersion, '2.3.14', 'active version should be 2.3.14');
   assert.equal(env.navigator.audioSession.type, 'playback', 'audioSession should be playback');
   assert.ok(env.doc.getElementById('ytp-safari-watch-bar'), 'watch bar should be created on /watch');
   assert.ok(env.doc.head.querySelector('style'), 'CSS style tag should be injected');
@@ -1003,9 +1003,9 @@ test('1d. Early exit inside embedded iframe', () => {
   assert.equal(env.ctx.JSON.parse, origParse, 'should NOT patch JSON.parse inside iframe');
 });
 
-test('1e. Single-source-of-truth version sync (safari/version.json === @version === SCRIPT_VERSION === 2.3.13)', () => {
+test('1e. Single-source-of-truth version sync (safari/version.json === @version === SCRIPT_VERSION === 2.3.14)', () => {
   const verJson = JSON.parse(fs.readFileSync(VERSION_JSON_PATH, 'utf8'));
-  assert.equal(verJson.version, '2.3.13', 'safari/version.json must be 2.3.13');
+  assert.equal(verJson.version, '2.3.14', 'safari/version.json must be 2.3.14');
   const headerMatch = scriptCode.match(/\/\/\s*@version\s+([0-9]+(?:\.[0-9]+)*)/);
   assert.ok(headerMatch, '@version header must exist');
   assert.equal(headerMatch[1], verJson.version, '@version header must match safari/version.json');
@@ -2367,8 +2367,8 @@ test('35. Control sheet update button disables during check and re-enables in fi
     status: 200,
     url: 'version.json',
     headers: { get: () => 'application/json' },
-    async json() { return { version: '2.3.13' }; },
-    async text() { return '{"version":"2.3.13"}'; },
+    async json() { return { version: '2.3.14' }; },
+    async text() { return '{"version":"2.3.14"}'; },
     clone() { return this; },
   });
   await env.flushMicrotasks(15);
@@ -3003,6 +3003,62 @@ test('52. Control sheet opacity slider updates collapsed opacity, clamps to 0.15
   assert.equal(bar2.style.opacity, '1', 'expanded bar must have opacity 1');
   env2.doc.getElementById('ytp-safari-menu-toggle').click();
   assert.equal(bar2.style.opacity, '0.3', 'collapsing bar must apply saved collapsedOpacity 0.3');
+});
+
+// ----------------------------------------------------------------------------
+// 53. Watch bar auto-collapses after 5s of inactivity
+// ----------------------------------------------------------------------------
+test('53. Watch bar auto-collapses after 5s idle, resets on interaction, and defers while sheet is open', () => {
+  const env = createMockEnv({ url: 'https://m.youtube.com/watch?v=menuauto1' });
+  env.loadScript(scriptCode);
+
+  const bar = env.doc.getElementById('ytp-safari-watch-bar');
+  const toggle = env.doc.getElementById('ytp-safari-menu-toggle');
+  const pipBtn = env.doc.getElementById('ytp-safari-pip-btn');
+  const speedBtn = env.doc.getElementById('ytp-safari-speed-btn');
+
+  // Expand menu
+  toggle.click();
+  assert.equal(bar.classList.contains('is-collapsed'), false, 'menu should be expanded');
+
+  // Advance 4s -> still expanded
+  env.advanceTime(4000);
+  assert.equal(bar.classList.contains('is-collapsed'), false, 'menu must stay expanded before 5s');
+
+  // Interact with PiP button -> resets 5s timer
+  pipBtn.click();
+  env.advanceTime(4000);
+  assert.equal(bar.classList.contains('is-collapsed'), false, 'interaction must reset 5s auto-collapse timer');
+
+  // Advance remaining 1.1s -> auto-collapses
+  env.advanceTime(1100);
+  assert.equal(bar.classList.contains('is-collapsed'), true, 'menu must auto-collapse after 5s idle');
+  assert.equal(bar.style.opacity, '0.45', 'auto-collapse must restore collapsed opacity');
+  assert.equal(JSON.parse(env.localStorage.getItem('__ytp_safari_shield_v1') || '{}').menuCollapsed, true);
+
+  // Expand and open control sheet -> must NOT collapse while sheet is open
+  toggle.click();
+  speedBtn.click();
+  env.advanceTime(5100);
+  assert.equal(bar.classList.contains('is-collapsed'), false, 'menu must NOT collapse while control sheet is open');
+
+  // Close sheet -> collapses after next 5s cycle
+  const backdrop = env.doc.getElementById('ytp-safari-sheet-backdrop');
+  if (backdrop) backdrop.remove();
+  env.advanceTime(5100);
+  assert.equal(bar.classList.contains('is-collapsed'), true, 'menu must collapse after sheet closes and 5s elapse');
+
+  // Reload with saved expanded state -> should also auto-collapse after 5s
+  const env2 = createMockEnv({
+    url: 'https://m.youtube.com/watch?v=menuauto2',
+    localStorageInit: { __ytp_safari_shield_v1: JSON.stringify({ menuCollapsed: false, collapsedOpacity: 0.4 }) },
+  });
+  env2.loadScript(scriptCode);
+  const bar2 = env2.doc.getElementById('ytp-safari-watch-bar');
+  assert.equal(bar2.classList.contains('is-collapsed'), false, 'initially expanded from saved state');
+  env2.advanceTime(5100);
+  assert.equal(bar2.classList.contains('is-collapsed'), true, 'saved expanded bar must auto-collapse after 5s');
+  assert.equal(bar2.style.opacity, '0.4', 'must apply saved collapsedOpacity after auto-collapse');
 });
 
 // ============================================================================
